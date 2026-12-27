@@ -36,7 +36,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 
 ## 2. 兩種編輯視圖共通
 
-- 點譜面只移動 Cursor，不移動播放位置：設定 `enableSeekToClick = false` 與 `enablePlaybackRangeSelection = false`（`alphaTab.d.ts:14309,14316`；`enableUserInteraction` 已經 deprecated，:14295）。
+- 點譜面不移動播放位置，由 2.1 的規則處理：設定 `enableSeekToClick = false` 與 `enablePlaybackRangeSelection = false`（`alphaTab.d.ts:14309,14316`；`enableUserInteraction` 已經 deprecated，:14295）。
 - 播放從 Cursor 所在小節開始；有 Selection 時，用選取範圍當循環區間（[`playback.md`](playback.md)）。
 - 自動跟隨播放位置：成員按任何鍵或手動捲動時暫停，直到下一次按播放。
 - alphaTab 的捲動已經關掉（`alphaTabEngine.ts` 的 `ScrollMode.Off`），跟隨由殼自己做，所以 `ScoreRenderer` 有「由播放位置（tick）查座標」的方法 `boundsAtTick`（#31，細節見 [`playback.md`](playback.md) 4.1）。
@@ -45,18 +45,64 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
   - **補充**（#33）：有循環時，點擊位置夾在循環範圍內（`seek` 本身就夾，見 [`playback.md`](playback.md) 第 4 節）。目前沒有任何視圖同時有 `seekOnClick` 與循環（Read view 沒有選取，編輯視圖點譜面不跳），所以只在 `engine.test.ts` 測，沒有 e2e。
 - 排版：Page 版面、lazy loading、`useWorkers: false`、以小節為單位就地更新（ADR 0003）。
 
+### 2.1 滑鼠
+
+點到哪裡由 `ScoreRenderer.hitTest(x, y, options?)` 決定，回傳 `Hit`：游標、點到的是不是音符頭（`onNote`）、是不是空小節（`empty`）。畫出來的音符頭優先於最近的譜表，所以加線上的音點得到；放音符時（帶著 `grid`）拍點照音符頭，線照滑鼠的位置，所以音符頭上下各一格放得進二度音。
+
+| | 一般模式 | 輸入模式（只有可編輯視圖） |
+|---|---|---|
+| 點一下 | 選取那個音或休止（`moveTo`）；點在空小節選取整個小節（`{ bar: true }`；弱起小節已有音之後的那一段除外，只移動游標） | 放一個音（`placeNote`），規則見 [`commands.md`](commands.md) 5.1 |
+| `Shift`＋點 | 把選取延伸到那裡（`{ extend: true }`），可以跨小節與譜表 | 取代那裡的音或和弦（`{ replace: true }`），和 MuseScore 相同 |
+| 移動滑鼠 | 沒有作用 | 顯示預覽音符 |
+
+- 輸入模式的 `hitTest` 帶著目前的聲線與所選時值（含附點）的長度當格線（`HitOptions`）：休止裡面每隔一個時值就是一個可以放的位置，連音裡只有它的拍點，弱起小節畫出來的結尾也算。
+- **預覽音符**：跟著滑鼠顯示放下去會是什麼、在哪裡（空小節的第一拍在小節開頭，不在畫在正中間的休止上；輸入模式的游標也是，`boundsOf` 的 `placing`）：五線譜是音符頭，鼓是那條線的鼓件自己的符頭（鈸、hi-hat 與 side stick 是 ×；一條線有好幾個鼓件時是最近用鍵或按鈕輸入的那個），TAB 是最近輸入的格號。鼓件與格號問 `EditorSession.noteOn`，和放下去的是同一個。滑鼠離開譜面、離開輸入模式、捲動中，以及觸控或沒有 hover 的筆都不顯示；不進保留區域（第 9 節）、不接收滑鼠、對螢幕閱讀器隱藏（`data-note-preview`）。
+- 寫法在 `apps/web/src/scorePointer.ts`（`useScorePointer`）與 `notePreview.ts`，團譜與樂句編輯器共用。
+- 只處理主要按鈕；點在「＋小節」按鈕、其他互動元素或捲軸上不算。
+- 兩種編輯視圖與樂句編輯器裡，拖曳、`Shift`＋點與連點都不選取譜面的文字（`user-select: none`）：選取的是音，不是畫出來的字。拍點文字與歌詞的輸入框照常。
+- 模式看得出來：主要區域帶 `data-input-mode="normal"` 或 `"input"`，輸入模式的游標樣子不同，不只是顏色不同。
+
 ## 3. 可編輯視圖
 
 - 所有 Command（[`commands.md`](commands.md)）、剪貼簿的複製、剪下、貼上。
 - 樂句側欄（只有這個視圖有，見 [`phrases.md`](phrases.md)）。
-- 小節屬性面板。
+- 屬性面板、記號面板、音符工具列、鼓墊（3.2）。
 - 聲部管理（新增、刪除、排序、屬性）與改標題、演出者。
+
+### 3.1 焦點
+
+- 打譜的焦點在譜面（`[data-scroller]`）。用**滑鼠**按音符工具列、鼓墊，或記號面板與屬性面板的按鈕之後焦點回到譜面，可以接著打，不論焦點原本在哪裡（例如記號面板的搜尋框）；用**鍵盤**按則留在原處，方向鍵才能繼續走。用滑鼠打開的連音選單按 `Esc` 關閉，焦點也回到譜面；按 `Tab` 則從選單的按鈕往下走。用滑鼠摺疊或展開面板的一節不改變焦點。點面板的欄位時焦點進那個欄位；小節欄位的「套用」與旁邊的清除按鈕留在面板，好接著填下一欄。用鍵盤按的按鈕隨著它拿掉的東西一起消失時（移除連音、清除歌詞），焦點到那一節的標題。
+- 面板用鍵或按鈕打開時焦點進面板，混音也是；例外是鼓墊（焦點留在譜面，在旁邊按）。載入頁面時自動打開的不搶焦點。關閉後焦點回到譜面。
+
+### 3.2 版面與面板
+
+由上而下：
+
+1. 標題列：標題、同步狀態、成員、連結。
+2. 頁面工具列：播放、顯示選項、混音、匯出、加減小節、聲部、樂句、存成樂句、記號面板與屬性面板的開關、標記；游標在鼓的聲部時另有鼓墊的開關。
+3. 音符工具列（`NoteToolbar.vue`）自成一行：輸入模式、時值、附點、休止、連結線、升降還原、連音、聲線、復原、重做。輸入模式裡按下的是下一個音的設定；一般模式裡是選取的音共有的，不一致時標成混合。現在用不到的按鈕停用但不消失，所以按鈕不會移動。
+4. 主體：左邊是記號面板（`PalettePanel.vue`），中間是譜面，右邊**一次只開一個**：平常是屬性面板；聲部、混音、樂句打開時佔它的位置，關閉後屬性面板回來（成員關掉過的話不回來）。記號面板有自己的開關，和右邊互不影響。
+5. 主體下方：鼓墊（`DrumPads.vue`），只在游標位於鼓的聲部而且沒有關掉時顯示，有全部 18 個鼓件。
+
+| 面板 | 內容 |
+|---|---|
+| 記號 | 力度、演奏記號、線條、裝飾音、弦樂技巧（只有 fretted）、反覆與跳房子、拍號、調號、譜號；可以搜尋。這裡只放上去，其他的值與清除在屬性面板。點一下套用到選取的地方，效果同鍵（[`commands.md`](commands.md) 5.4、第 6 節） |
+| 屬性 | 沒有選取時是動作會改的那個拍點：輸入模式裡剛輸入的音，不是游標前進到的位置（[`commands.md`](commands.md) 第 1 節，`EditorSession.target`）；記號面板與音符工具列的按下狀態也照它。例外是時值、附點與升降：輸入模式裡它們改的是下一個音，所以按下的是下一個音的設定，和音符工具列相同。選取的音（音高或弦與格號、技巧、推弦的半音數）、拍點（時值、連音、記號、文字、歌詞）、小節（[`commands.md`](commands.md) 第 6 節的欄位，`BarPanel.vue`）。選到的值不一致時標「不一」。改格號只改那個音，不覆蓋拍點，輸入模式也是。欄位按 `Enter` 或離開時套用，`Esc` 不套用 |
+
+- **第一次打開**：視窗寬度至少 1280 px 時屬性面板開著，至少 1440 px 時記號面板也開著。之後照成員上次的選擇，存在 localStorage（`studio.panels`），所有團譜與樂句共用；聲部、混音、樂句側欄不記。寫法在 `apps/web/src/editorPanels.ts`（`useEditorPanels`）。
+- **旁邊另有一欄時**：審核頁（[`phrases.md`](phrases.md) 第 7 節）的原圖佔 448 px，先從視窗寬度扣掉，所以第一次打開時屬性面板要視窗至少 1728 px、記號面板至少 1888 px 才自己開著（`useEditorPanels` 的 `beside`）。
+- 開關面板的按鈕，面板開著時是按下的樣子，和音符工具列的按鈕相同（`app.css` 的 `[aria-pressed="true"]`）。
+- **文字放大或視窗很小時**：譜面至少保留 20rem × 15rem，放不下的部分用捲動看到，不擠掉譜面。
+- 鼓墊在鼓的聲部開始輸入模式時自動打開，除非成員關掉過（同樣記住）；`O` 切換。
+- 開關的鍵見 [`keymap.md`](keymap.md) 第 5 節。每個開關都有按鈕：`data-toggle-panel`（屬性）、`data-toggle-palette`、`data-toggle-drum-pads`。
+- 結構操作的虛線框（[`commands.md`](commands.md) 第 6 節）只在選取小節、或焦點在屬性面板的小節欄位時畫；面板開著不算，否則它會一直在。
+- 樂句編輯器有同樣的音符工具列、面板與鼓墊，共用同一份記住的選擇；小節欄位只有拍號（[`phrases.md`](phrases.md) 第 5 節）。不能修改的視圖這些都沒有。
 
 ## 4. 唯讀編輯視圖
 
 - 可以：移動游標、選取、複製、存成樂句、從游標處播放、用選取範圍循環。
 - 任何會改動文件的 Command 都由 `EditorSession` 拒絕；第一次按到時提示「檢視者無法修改」，之後不再提示。
-- 沒有樂句側欄，不能剪下或貼上。
+- 沒有輸入模式、音符工具列、記號面板、屬性面板、鼓墊與樂句側欄，不能剪下或貼上。
 - 伺服器本來就會丟棄 Viewer 的更新（readOnly 連線），所以這只是介面層的保護。
 - Presence 的 `mode` 是 `"read"`，游標用淡色畫。
 
@@ -81,6 +127,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 - 兩者存在 localStorage，以團譜 id 區分（補充：鍵是 `studio.display.<scoreId>`）。
   - **補充**（#32）：值是 `{ hidden: string[]; scale: number }`。存的是**隱藏**的聲部，所以之後新增的聲部預設顯示；全部被隱藏時（例如隱藏的聲部之外的都被刪掉）顯示全部。縮放只有 50%、75%、100%、125%、150%、200%，讀不懂的值當成 100%。最後一個顯示中的聲部不能隱藏。實作在 `apps/web/src/display.ts`，介面是工具列的「顯示聲部」選單與「縮放」。
   - **補充**（#32）：在編輯視圖隱藏了游標所在的聲部時，游標移到第一個顯示中的聲部的同一個小節。
+  - **看不到的不會被改到**：隱藏的聲部夾在選取的兩端之間時，不算在選取裡，作用在選取上的動作（刪除、記號、時值、剪下、複製、`R`…）都不碰它；貼上跳過它，寫到下一個顯示中的聲部；`Ctrl+A` 選取的是顯示中的聲部；`Alt+↑/↓`、`Shift+↑/↓` 與 `Ctrl+Home` 不會停在它上面。選取的一端所在的聲部被隱藏時，選取結束。結構操作（小節）照舊影響所有聲部，隱藏的也是：小節是共用的，介面以虛線框標示。殼用 `EditorSession.hide(partIds)` 告訴 session 哪些聲部沒有顯示。
   - **補充**（#32）：排版進行中改了顯示的聲部或縮放，等這次排版完成後整份重新排版（`ScoreRenderer.showParts`、`setScale`）。
 - 寬版的 Read view 預設顯示全部聲部。
 
@@ -123,8 +170,9 @@ interface PresenceState {
 }
 ```
 
-- `Cursor` 與 `Selection` 的形狀見 [`commands.md`](commands.md)。
-- `EditorSession` 只輸出本機的 `{ cursor, selection }`；寫入 `provider.awareness` 由 Vue 殼負責。
+- `Cursor` 與 `Selection` 的形狀見 [`commands.md`](commands.md) 第 2、4 節：拍點以位置（`at`）指，選取的兩端各自帶聲部、聲線、小節，所以可以跨聲部。模式與所選的時值不放進 Presence。
+- 形狀由 `packages/contracts` 的 `presenceCursor`、`presenceSelection` 檢查。舊版分頁送來的形狀（`beatId`、附加位置）不符，當成 null，不猜。
+- `EditorSession` 只輸出本機的 `{ cursor, selection }`；寫入 `provider.awareness` 由 Vue 殼負責。成員隱藏了哪些聲部（`Selection.hidden`，第 6 節）是自己的事，不送出（`localStateOf`）；所以選取跨過他隱藏的聲部時，別人看到的選取框也蓋住那個聲部。
 - 伺服器在 `beforeHandleAwareness` 用連線的 context 覆寫 `accountId`、`displayName`、`color`，並移除訪客的狀態（ADR 0005、[`collab.md`](collab.md)）。
 - **顏色**：把 `accountId` 雜湊到一組 8 色的調色盤，同一個人在每份團譜都是同一個顏色。撞色時靠名牌區分。
   - **補充**：雜湊用 32 位元 FNV-1a，取 `hash mod 8`。
@@ -142,16 +190,16 @@ interface PresenceState {
   - 斷線重連：y-protocols 不套用 clock 沒有變新的狀態，而伺服器移除狀態、provider 丟掉別人的狀態時都不改 clock，重連後雙方要等各自每 15 秒的更新才看得到彼此。所以 provider 關閉時（`onClose`）刪掉別人的 clock（`disconnected`），重新同步時（`onSynced`）再寫一次本機狀態讓 clock 加一（`reconnected`），重連後雙方立刻看得到彼此。
   - 只有自己的狀態變動時（每次移動游標）不重讀別人的狀態；別人的狀態只重新解析變動的那幾個。
   - 讀取：其他分頁的狀態用 `packages/contracts` 的 `presenceState` 解析，形狀不對的略過；成員列表（`membersOf`）每個帳號一列，不列自己的帳號（自己的其他分頁仍畫出游標），任一分頁是 `edit` 就算 `edit`，`read` 的成員標「（檢視中）」。成員也看得到其他人的游標，三種視圖都畫；訪客的 provider 沒有 awareness，什麼都不畫。
-  - 其他人的游標每次排版後與 awareness 改變時重新放置（`peerMarksOf`）：`settleCursor` 不帶位置，聲部、小節或聲線不在時不畫（含 0 小節、0 聲部），`line` 夾在聲部的範圍內。選取照畫，指到的拍點或小節不在時不畫。編輯中的游標用成員的顏色，`read` 的淡色；選取框更淡。
+  - 其他人的游標每次排版後與 awareness 改變時重新放置（`peerMarksOf`）：`settleCursor` 不帶位置，聲部、小節或聲線不在時不畫（含 0 小節、0 聲部），`line` 夾在聲部的範圍內。選取照畫，每個 system 一個框，蓋住它選的譜表；指到的聲部或小節不在時不畫。編輯中的游標用成員的顏色，`read` 的淡色；選取框更淡。
   - 名牌是 HTML 文字（只當文字渲染），大小由 `tagWidth` 估算並以這個大小畫出（名字太長就截斷），放在游標上方、左緣對齊；上方會碰到保留區域或超出頁面頂端時改放游標下方，仍碰到就移到保留區域下方（`tagRect`）。
-  - 小節範圍的選取框（自己的與其他人的）只在保留區域底下的那一段切掉（`overlay.ts` 的 `clearPieces`），同一行的其他小節保持原高度（#21 審查）；拍點範圍仍照 `clearOf`。
+  - 選取框（自己的與其他人的）只在保留區域底下的那一段切掉（`overlay.ts` 的 `clearPieces`），同一行的其他部分保持原高度（#21 審查）。
 
 ## 9. 疊層與 alphaTab 的標記
 
 - `ScoreRenderer.reservedRects(): Rect[]`：疊層不得覆蓋的區域。實作是從 `boundsLookup` 取第一行譜最後一個小節上方的區域，也就是 alphaTab 標記所在的位置；名稱不提 alphaTab（`types.ts:1-2`）。
-- 所有疊層都不得畫進這些區域：游標、名牌、選取框、Flag 框、樂句預覽、固定的播放列、提示訊息（補充）、拍點文字的內嵌輸入框（補充，#30：開在游標下方，以 `overlay.ts` 的 `entryRect` 移到保留區域下方）、歌詞模式的輸入框（補充，#50：同樣以 `entryRect` 開在拍點下方，每次重畫後重新放）。
+- 所有疊層都不得畫進這些區域：游標、預覽音符、名牌、選取框、Flag 框、樂句預覽、固定的播放列、提示訊息（補充）、拍點文字的內嵌輸入框（補充，#30：開在游標下方，以 `overlay.ts` 的 `entryRect` 移到保留區域下方）、歌詞模式的輸入框（補充，#50：同樣以 `entryRect` 開在拍點下方，每次重畫後重新放）。
 - 遇到衝突時，疊層移開（例如名牌改貼在游標下方），不是遮住標記。
-  - **補充**（#19）：標記沒有自己的範圍可查，所以保留區域取保守的範圍：在第一行譜最後一個小節的右端，和標記一樣寬（`geometry.ts` 的 `MARK_WIDTH`），從第一行譜的上緣到最上面那個譜表的第一條線。伸進這個區域的疊層，伸進去的部分切掉；整個在裡面的移到它下方（`apps/web/src/overlay.ts` 的 `clearOf`）。例如游標停在那個小節第一條弦的附加位置時，上緣會伸進去一點，那一截被切掉。
+  - **補充**（#19）：標記沒有自己的範圍可查，所以保留區域取保守的範圍：在第一行譜最後一個小節的右端，和標記一樣寬（`geometry.ts` 的 `MARK_WIDTH`），從第一行譜的上緣到最上面那個譜表的第一條線。伸進這個區域的疊層，伸進去的部分切掉；整個在裡面的移到它下方（`apps/web/src/overlay.ts` 的 `clearOf`）。例如游標停在那個小節第一條弦的最後一個位置時，上緣會伸進去一點，那一截被切掉。
   - **補充**（#19）：疊層層裡每個保留區域放一個看不見、不接收滑鼠的 `<rect data-reserved>`，e2e 從 DOM 讀它，不必擴充 `__studioTest`。
 - e2e 在捲動位置 0 時，斷言所有疊層與 `reservedRects()` 不相交；包含編輯視圖、Read view、窄螢幕、樂句預覽（[`testing.md`](testing.md)）。
 - 標記沒有自己的 DOM 元素，它和譜線畫在同一條 path 裡（`spike-report.md:54`），所以只能這樣斷言；目視確認仍是人工項目。

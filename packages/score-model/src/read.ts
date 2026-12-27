@@ -5,12 +5,14 @@ import * as Y from "yjs";
 import type { z } from "zod";
 
 import type { InvalidContentFlag } from "./flags";
+import { positionOf } from "./positions";
 import {
   barSchema,
   type BarJSON,
   type BeatJSON,
   barsOf,
   COMMON_TIME,
+  type GraceJSON,
   KIND_DEFAULTS,
   kindSchemas,
   metaOf,
@@ -108,7 +110,7 @@ function watch(doc: Y.Doc): void {
     }
     for (const voices of bars) {
       if (!(voices instanceof Y.Map)) continue;
-      for (const beats of voices.values()) if (beats instanceof Y.Array) beats.forEach((beat) => beat instanceof Y.Map && checked.delete(beat));
+      for (const beats of voices.values()) if (beats instanceof Y.Map) beats.forEach((beat: unknown) => beat instanceof Y.Map && checked.delete(beat));
     }
   });
 }
@@ -125,11 +127,11 @@ function readField<T>(schema: z.ZodType<T>, value: unknown, fallback: T, invalid
   return fallback;
 }
 
-/** The fields of a beat but its notes, as they are in the document: only those present. */
+/** The fields of a beat but its notes, as they are in the document: only those present. One that is undefined is not: a command writes that for no tuplet (`setDuration`). */
 function fieldsOf(beat: YBeat): Record<string, unknown> {
   const fields: [string, unknown][] = [];
   beat.forEach((value, name) => {
-    if (name !== "notes") fields.push([name, value]);
+    if (name !== "notes" && value !== undefined) fields.push([name, value]);
   });
   // Built from entries, so that a field named __proto__ is a field like any other.
   return Object.fromEntries(fields);
@@ -143,61 +145,79 @@ function beatFieldsOf(beat: YBeat): { fields: Record<string, unknown>; poppedOff
   return { fields, poppedOff };
 }
 
-/** The fields of a beat but its notes, as reading reads them. */
-export type BeatFields = Omit<BeatJSON, "notes">;
+/** The fields of a beat but its notes and where it stands, as reading reads them. */
+export type BeatFields = Omit<BeatJSON, "at" | "notes">;
 
-/**
- * The fields of a beat of a part of `kind` but its notes, as reading reads them (pop dropped when
- * slap is there too); undefined when reading leaves the beat out (docs/spec/schema.md, section
- * 11): its own fields do not fit the kind, or its notes are not a map.
- */
-export function readBeatFields(kind: PartKind, beat: unknown): BeatFields | undefined {
-  if (!(beat instanceof Y.Map) || !(beat.get("notes") instanceof Y.Map)) return undefined;
-  const parsed = parsePlainFields(kindSchemas[kind].beat, beatFieldsOf(beat).fields);
-  return parsed.success ? parsed.data : undefined;
-}
-
-/** Whether reading keeps a beat of a part of `kind` (docs/spec/schema.md, section 11): its own fields fit the kind and its notes are a map; the notes themselves are read one by one. */
-export function readsAsBeat(kind: PartKind, beat: unknown): beat is YBeat {
-  return readBeatFields(kind, beat) !== undefined;
-}
-
-function checkBeat(beat: YBeat, { kind, strings }: Fit, place: Place): Omit<Checked, "checkedFor"> {
-  const { fields, poppedOff } = beatFieldsOf(beat);
-  const at: Place = typeof fields.id === "string" ? { ...place, beatId: fields.id } : place;
-  const invalid: InvalidContentFlag[] = poppedOff ? [flag(at, "beat.pop")] : [];
-  const notes = beat.get("notes");
-  const parsed = parsePlainFields(kindSchemas[kind].beat, fields);
-  if (!parsed.success || !(notes instanceof Y.Map)) return { beat: null, invalid: [flag(at, "beat")] };
+/** The notes of a map or a record that can be read, on a part of `kind` with `strings` strings; `unread` is told the key of each that cannot. */
+function readNotes(kind: PartKind, strings: number, stored: Iterable<[string, unknown]>, unread: (key: string) => void): Record<string, NoteJSON> {
   const read: Record<string, NoteJSON> = {};
   // Keys in sorted order: members who put notes on a beat at the same time can hold its map in different orders.
-  const entries: [string, unknown][] = [];
-  notes.forEach((value: unknown, key) => entries.push([key, value]));
-  for (const [key, value] of entries.sort(([a], [b]) => (a < b ? -1 : 1))) {
+  for (const [key, value] of [...stored].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const note = readNote(kind, strings, key, value);
     if (note) read[key] = note;
-    else invalid.push(flag({ ...at, noteKey: key }, "note"));
+    else unread(key);
   }
-  return { beat: { ...parsed.data, notes: read }, invalid };
+  return read;
 }
 
-/** The beats of a voice that can be read, checked once and again only after their bar changes. */
-function readBeats(beats: Y.Array<unknown>, fit: Fit, place: Place, invalid: InvalidContentFlag[]): BeatJSON[] {
+/** The fields of a beat as its schema read them, with the notes of its grace chord read as its own are; without the chord when none of them can be. */
+function withGrace(kind: PartKind, strings: number, { grace, ...fields }: z.output<(typeof kindSchemas)[PartKind]["beat"]>, unread: (key: string) => void): BeatFields {
+  if (grace === undefined) return fields;
+  const notes = readNotes(kind, strings, Object.entries(grace.notes), unread);
+  const read: GraceJSON = { type: grace.type, notes };
+  return Object.keys(notes).length > 0 ? { ...fields, grace: read } : fields;
+}
+
+/**
+ * The fields of a beat but its notes, on a part of `kind` with `strings` strings, as reading reads
+ * them (pop dropped when slap is there too, the notes of the grace chord that cannot be read left
+ * out); undefined when reading leaves the beat out (docs/spec/schema.md, section 11): its own
+ * fields do not fit the kind, or its notes are not a map.
+ */
+export function readBeatFields(kind: PartKind, strings: number, beat: unknown): BeatFields | undefined {
+  if (!(beat instanceof Y.Map) || !(beat.get("notes") instanceof Y.Map)) return undefined;
+  const parsed = parsePlainFields(kindSchemas[kind].beat, beatFieldsOf(beat).fields);
+  return parsed.success ? withGrace(kind, strings, parsed.data, () => {}) : undefined;
+}
+
+/** Whether reading keeps a beat of a part of `kind` (docs/spec/schema.md, section 11), at a position that can be read: its own fields fit the kind and its notes are a map; the notes themselves are read one by one. */
+export function readsAsBeat(kind: PartKind, beat: unknown): beat is YBeat {
+  return readBeatFields(kind, 0, beat) !== undefined;
+}
+
+function checkBeat(beat: YBeat, at: string, { kind, strings }: Fit, place: Place): Omit<Checked, "checkedFor"> {
+  const { fields, poppedOff } = beatFieldsOf(beat);
+  const invalid: InvalidContentFlag[] = poppedOff ? [flag(place, "beat.pop")] : [];
+  const notes = beat.get("notes");
+  const parsed = parsePlainFields(kindSchemas[kind].beat, fields);
+  if (!parsed.success || !(notes instanceof Y.Map)) return { beat: null, invalid: [flag(place, "beat")] };
+  const unread = (what: string) => (noteKey: string) => invalid.push(flag({ ...place, noteKey }, what));
+  const own = withGrace(kind, strings, parsed.data, unread("beat.grace"));
+  return { beat: { at, ...own, notes: readNotes(kind, strings, notes.entries(), unread("note")) }, invalid };
+}
+
+/** The beats of a voice that can be read, in order, checked once and again only after their bar changes. */
+function readBeats(beats: Y.Map<unknown>, fit: Fit, voicePlace: Place, invalid: InvalidContentFlag[]): BeatJSON[] {
+  const placed: { at: string; units: number; beat: YBeat }[] = [];
+  // What stands at no position, or is no beat at all. In sorted order, as every member's map can be in another.
+  const strays: string[] = [];
+  beats.forEach((beat, at) => {
+    const units = positionOf(at);
+    if (units !== undefined && beat instanceof Y.Map) placed.push({ at, units, beat });
+    else strays.push(at);
+  });
+  for (const at of strays.sort()) invalid.push(flag({ ...voicePlace, at }, "beat"));
   const read: BeatJSON[] = [];
-  beats.forEach((beat) => {
-    if (!(beat instanceof Y.Map)) {
-      invalid.push(flag(place, "beat"));
-      return;
-    }
+  for (const { at, beat } of placed.sort((a, b) => a.units - b.units)) {
     let result = fit.reuse ? checked.get(beat) : undefined;
     if (result?.checkedFor !== fit.key) {
-      result = { checkedFor: fit.key, ...checkBeat(beat, fit, place) };
+      result = { checkedFor: fit.key, ...checkBeat(beat, at, fit, { ...voicePlace, at }) };
       // Kept only when no transaction is unsettled: one may change this beat, or have made it.
       if (fit.reuse) checked.set(beat, result);
     }
     invalid.push(...result.invalid);
     if (result.beat) read.push(result.beat);
-  });
+  }
   return read;
 }
 
@@ -213,7 +233,7 @@ function readVoices(voices: Y.Map<unknown>, fit: Fit, staves: number, place: Pla
     if (!readable.some(([key]) => key === voice)) invalid.push(flag({ ...place, voice }, "voice"));
   });
   for (const [voice, beats] of readable) {
-    const items = readBeats(beats as Y.Array<unknown>, fit, { ...place, voice }, invalid);
+    const items = readBeats(beats as Y.Map<unknown>, fit, { ...place, voice }, invalid);
     if (items.length > 0 || voice.endsWith(":0")) read[voice] = items;
   }
   return read;

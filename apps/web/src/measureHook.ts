@@ -2,7 +2,7 @@
 // from it (docs/spec/testing.md, sections 2 and 4). Only in a build made with VITE_MEASURE=1: in
 // any other build `measureEditView` gives a measurement that does nothing, the code below it is
 // dead, and the bundle does not even hold the name.
-import { changeBeatAt, type Cursor, cursorAt, docToJson, durationStep, insertBeat, LOCAL, type PartJSON, type ScoreJSON, setFret } from "@studio/score-model";
+import { changeLengthAt, type Cursor, cursorAt, docToJson, durationStep, LOCAL, type PartJSON, type ScoreJSON, setFret, writeBeat } from "@studio/score-model";
 import type { NoteHead, PlayerPosition, PlayerState, Rect, RenderedEvent, RenderTimings, ScoreEngine } from "@studio/score-render";
 import * as Y from "yjs";
 
@@ -51,7 +51,7 @@ export interface StudioMeasureHook {
   cursorRect(): Rect | null;
   /** Where the renderer drew the note heads of the cursor's beat. */
   noteHeads(): NoteHead[];
-  /** Put the cursor on a beat (or, with -1, in the append slot of an empty voice) of a bar of a part, all by index, in a voice ("0:0" unless told). */
+  /** Put the cursor on a beat (or, with -1, at the start of an empty voice) of a bar of a part, all by index, in a voice ("0:0" unless told). */
   placeCursor(part: number, bar: number, beat: number, line: number, voice?: string): Cursor | null;
   /** Change one fret in a bar of a part (by index) as a member would, and wait for the drawing. */
   editBar(part: number, bar: number): Promise<RenderSample>;
@@ -150,8 +150,8 @@ function measuring(view: MeasuredView): Measurement {
     placeCursor(part, bar, beat, line, voice = "0:0") {
       const at = partAndBar(part, bar);
       if (at === null) return null;
-      const beatId = beat < 0 ? null : (at.part.content[at.barId]?.[voice]?.[beat]?.id ?? null);
-      view.moveCursor({ partId: at.part.id, barId: at.barId, voice, beatId, at: beatId === null ? "after" : "on", line });
+      const start = at.part.content[at.barId]?.[voice]?.[beat]?.at ?? "0";
+      view.moveCursor({ partId: at.part.id, barId: at.barId, voice, at: start, line });
       return view.cursor();
     },
     editBar(part, bar) {
@@ -177,12 +177,11 @@ function measuring(view: MeasuredView): Measurement {
           const bar = json.bars[next(json.bars.length)];
           if (part === undefined || bar === undefined) break;
           const beats = part.content[bar.id]?.["0:0"] ?? [];
-          const beatId = beats[next(beats.length)]?.id ?? null;
-          const at: Cursor = { partId: part.id, barId: bar.id, voice: "0:0", beatId, at: beatId === null ? "after" : "on", line: 1 + next(part.tuning.length) };
+          const at: Cursor = { partId: part.id, barId: bar.id, voice: "0:0", at: beats[next(beats.length)]?.at ?? "0", line: 1 + next(part.tuning.length) };
           const kind = next(10);
           if (kind < 7) setFret(doc, at, next(20));
-          else if (kind < 9) changeBeatAt(doc, at, durationStep(next(2) === 0 ? 1 : -1));
-          else insertBeat(doc, at, { value: 8 });
+          else if (kind < 9) changeLengthAt(doc, at, durationStep(next(2) === 0 ? 1 : -1));
+          else writeBeat(doc, at, { value: 8 }, {});
         }
       }, LOCAL);
     },

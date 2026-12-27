@@ -1,9 +1,9 @@
-// The shape of a score as plain data (docs/spec/schema.md): what is legal and every limit.
+// The shape of a score as plain data (docs/spec/schema.md, docs/adr/0007): what is legal and every limit.
 import fc from "fast-check";
 import { expect, test } from "vitest";
 
 import { importedScoreSchema, MAX_BARS, MAX_IMPORT_BYTES, MAX_NON_PERCUSSION_PARTS, MAX_PARTS, SCHEMA_VERSION, type ScoreJSON, scoreSchema } from "../src/index";
-import { score } from "./arbitraries";
+import { fraction, score } from "./arbitraries";
 
 test("every legal score passes the schema", () => {
   fc.assert(
@@ -35,7 +35,7 @@ function band(): ScoreJSON {
         program: 25,
         staves: [{ clef: "tab" }],
         content: {
-          b1: { "0:0": [{ id: "x1", value: 4, dots: 0, notes: { s6: { fret: 3, palmMute: true }, s5: { dead: true } }, stroke: "down", slap: true }] },
+          b1: { "0:0": [{ at: "0", value: 4, dots: 0, notes: { s6: { fret: 3, palmMute: true }, s5: { dead: true, tenuto: true } }, stroke: "down", slap: true, fermata: true, slur: true }] },
           b2: { "0:0": [] },
         },
       },
@@ -47,7 +47,7 @@ function band(): ScoreJSON {
         capo: 0,
         program: 0,
         staves: [{ clef: "neutral" }],
-        content: { b1: { "0:0": [{ id: "x2", value: 8, dots: 1, notes: { p36: {}, p127: { ghost: true } } }], "0:1": [{ id: "x3", value: 2, dots: 0, notes: { p44: {} } }] }, b2: { "0:0": [] } },
+        content: { b1: { "0:0": [{ at: "0", value: 8, dots: 1, notes: { p36: {}, p127: { ghost: true } } }], "0:1": [{ at: "0", value: 2, dots: 0, notes: { p44: {} } }] }, b2: { "0:0": [] } },
       },
       {
         id: "key",
@@ -58,8 +58,8 @@ function band(): ScoreJSON {
         program: 0,
         staves: [{ clef: "treble" }, { clef: "bass" }],
         content: {
-          b1: { "0:0": [{ id: "x4", value: 4, dots: 0, tuplet: { actual: 3, normal: 2 }, notes: { n61: { spell: "Db", tie: true } }, lyric: "", text: "Dm7" }], "1:0": [] },
-          b2: { "0:0": [], "1:0": [], "1:1": [{ id: "x5", value: 1, dots: 0, notes: { n0: {} }, dynamic: "ff" }] },
+          b1: { "0:0": [{ at: "0", value: 4, dots: 0, tuplet: { actual: 3, normal: 2 }, notes: { n61: { spell: "Db", tie: true, marcato: true } }, lyric: "", text: "Dm7", hairpin: "crescendo", grace: { type: "acciaccatura", notes: { n59: { spell: "B" } } } }], "1:0": [] },
+          b2: { "0:0": [], "1:0": [], "1:1": [{ at: "0", value: 1, dots: 0, notes: { n0: {} }, dynamic: "ff" }] },
         },
       },
     ],
@@ -136,7 +136,15 @@ const broken: [string, (json: ScoreJSON) => void][] = [
   ["a voice on a staff the part does not have", (json) => void (guitar(json).content.b1!["1:0"] = [])],
   ["a third voice", (json) => void (guitar(json).content.b1!["0:2"] = [])],
   ["a voice key that is not staff:voice", (json) => void (guitar(json).content.b1!.main = [])],
+  ["a voice whose beats are not in order", (json) => void guitar(json).content.b1!["0:0"]!.unshift({ at: "1/2", value: 4, dots: 0, notes: {} })],
+  ["two beats at the same position", (json) => void guitar(json).content.b1!["0:0"]!.push({ at: "0", value: 8, dots: 0, notes: {} })],
   // beats
+  ["a beat at no position", (json) => void delete (beatOf(guitar(json)) as { at?: string }).at],
+  ["a position that is not in lowest terms", (json) => void (beatOf(guitar(json)).at = "2/8")],
+  ["a position before the bar", (json) => void (beatOf(guitar(json)).at = "-1/4")],
+  ["a position no beat can start at (a thirteenth)", (json) => void (beatOf(guitar(json)).at = "1/13")],
+  ["an empty position", (json) => void (beatOf(guitar(json)).at = "")],
+  ["a position written as a number", (json) => void (beatOf(guitar(json)).at = 0 as unknown as string)],
   ["a note value of 3", (json) => void (beatOf(guitar(json)).value = 3 as 4)],
   ["three dots", (json) => void (beatOf(guitar(json)).dots = 3 as 2)],
   ["a tuplet of 3 in the time of 3", (json) => void (beatOf(guitar(json)).tuplet = { actual: 3, normal: 3 })],
@@ -150,6 +158,14 @@ const broken: [string, (json: ScoreJSON) => void][] = [
   ["a beat text of 65 characters", (json) => void (beatOf(keys(json)).text = "a".repeat(65))],
   ["an empty beat text", (json) => void (beatOf(keys(json)).text = "")],
   ["a dynamic of fff", (json) => void (beatOf(keys(json)).dynamic = "fff" as "ff")],
+  ["a fermata marked false", (json) => void (beatOf(keys(json)).fermata = false as true)],
+  ["a hairpin of an unknown kind", (json) => void (beatOf(keys(json)).hairpin = "diminuendo" as "decrescendo")],
+  ["a slur marked false", (json) => void (beatOf(keys(json)).slur = false as true)],
+  ["a grace chord of an unknown type", (json) => void (beatOf(keys(json)).grace!.type = "grace" as "acciaccatura")],
+  ["a grace chord with no note", (json) => void (beatOf(keys(json)).grace!.notes = {})],
+  ["a grace note of another kind of part", (json) => void (beatOf(keys(json)).grace!.notes = { s1: { fret: 3 } })],
+  ["a grace note on a string the part does not have", (json) => void (beatOf(guitar(json)).grace = { type: "appoggiatura", notes: { s7: { fret: 3 } } })],
+  ["a grace note with a field its kind of part does not have", (json) => void (beatOf(keys(json)).grace!.notes.n59 = { fret: 3 })],
   // notes
   ["a note on string 7 of a six-string guitar", (json) => void (beatOf(guitar(json)).notes.s7 = { fret: 0 })],
   ["a note on string 0", (json) => void (beatOf(guitar(json)).notes.s0 = { fret: 0 })],
@@ -173,6 +189,11 @@ const broken: [string, (json: ScoreJSON) => void][] = [
   ["a tie on a drum", (json) => void (beatOf(drums(json)).notes.p36 = { tie: true })],
   ["palm mute on a pitched note", (json) => void (beatOf(keys(json)).notes.n61 = { palmMute: true })],
   ["a spelling on a guitar note", (json) => void (beatOf(guitar(json)).notes.s6 = { fret: 3, spell: "G" })],
+  ["a tenuto on a drum", (json) => void (beatOf(drums(json)).notes.p36 = { tenuto: true })],
+  ["a marcato marked false", (json) => void (beatOf(drums(json)).notes.p36 = { marcato: false as true })],
+  ["an accent and a marcato on one note", (json) => void (beatOf(drums(json)).notes.p36 = { accent: true, marcato: true })],
+  ["an accent and a tenuto on one note", (json) => void (beatOf(guitar(json)).notes.s6 = { fret: 3, accent: true, tenuto: true })],
+  ["a marcato and a tenuto on one grace note", (json) => void (beatOf(keys(json)).grace!.notes.n59 = { marcato: true, tenuto: true })],
   ["the spelling H", (json) => void (beatOf(keys(json)).notes.n61 = { spell: "H" })],
   ["a spelling with three sharps", (json) => void (beatOf(keys(json)).notes.n61 = { spell: "C###" })],
 ];
@@ -223,15 +244,30 @@ test("fields the schema does not know are left out, not refused", () => {
   expect(beatOf(parsed.parts[0]!).notes.s6).toEqual({ fret: 3 });
 });
 
+test("beats that overlap, and beats past the end of their bar, are legal: a flag, not an error", () => {
+  const json = band();
+  const rest = { dots: 0, notes: {} } as const;
+  // Over one another; past the end of a bar of 4/4, and right at it; a bar away; and none at the start.
+  guitar(json).content.b1!["0:0"] = [{ at: "1/8", value: 1, ...rest }, { at: "1/4", value: 4, ...rest }, { at: "1", value: 4, ...rest }, { at: "9/4", value: 4, ...rest }];
+  expect(scoreSchema.safeParse(json).error?.issues ?? []).toEqual([]);
+});
+
+test("the order of the beats is that of their positions, not that of their keys as text", () => {
+  const json = band();
+  const rest = { value: 16, dots: 0, notes: {} } as const;
+  guitar(json).content.b1!["0:0"] = ["0", "1/12", "1/8", "3/16", "1/4", "5/16", "1"].map((at) => ({ at, ...rest }));
+  expect(scoreSchema.safeParse(json).error?.issues ?? []).toEqual([]);
+});
+
 /** A legal score of 1000 bars whose beats carry 64 CJK characters of text each (3 bytes apiece in UTF-8). */
 function wordy(beatsPerBar: number): ScoreJSON {
   const bars = Array.from({ length: MAX_BARS }, (_, index) => ({ id: `b${index}`, timeSig: { numerator: 4, denominator: 4 as const } }));
-  const beats = (barId: string) => Array.from({ length: beatsPerBar }, (_, index) => ({ id: `${barId}x${index}`, value: 64 as const, dots: 0 as const, notes: {}, text: "譜".repeat(64) }));
+  const beats = Array.from({ length: beatsPerBar }, (_, index) => ({ at: fraction(index, 64), value: 64 as const, dots: 0 as const, notes: {}, text: "譜".repeat(64) }));
   return {
     schemaVersion: SCHEMA_VERSION,
     title: "Wordy",
     bars,
-    parts: [{ id: "gtr", name: "Guitar", kind: "fretted", tuning: [64, 59, 55, 50, 45, 40], capo: 0, program: 25, staves: [{ clef: "tab" }], content: Object.fromEntries(bars.map(({ id }) => [id, { "0:0": beats(id) }])) }],
+    parts: [{ id: "gtr", name: "Guitar", kind: "fretted", tuning: [64, 59, 55, 50, 45, 40], capo: 0, program: 25, staves: [{ clef: "tab" }], content: Object.fromEntries(bars.map(({ id }) => [id, { "0:0": beats }])) }],
   };
 }
 

@@ -14,15 +14,15 @@ import {
   dropFragment,
   flagsOf,
   insertBars,
-  insertBeat,
   MAX_BARS,
   partsOf,
   setFret,
   STANDARD_GUITAR,
   type TimeSignature,
   voiceIn,
+  writeBeat,
 } from "../src/index";
-import { accepted, appendBeat, transactionsOf, undoOf } from "./support";
+import { accepted, drawn, transactionsOf, undoOf } from "./support";
 
 const THREE_FOUR: TimeSignature = { numerator: 3, denominator: 4 };
 const BASS = [43, 38, 33, 28];
@@ -58,9 +58,9 @@ function frets(beats: { notes: Record<string, { fret?: number }> }[] | undefined
 test("a phrase of N bars takes the place of N bars of the part from the bar dropped on, every voice of them, and no other part", () => {
   const { doc, barIds, guitar, bass, content } = band(4);
   // What the guitar held there before, in both voices, and the bass in the same bars.
-  setFret(doc, insertBeat(doc, cursorAt(doc, guitar, barIds[1]!, 1), { value: 2 }), 9);
-  setFret(doc, insertBeat(doc, { ...cursorAt(doc, guitar, barIds[2]!, 1), voice: "0:1" }, { value: 1 }), 7);
-  setFret(doc, insertBeat(doc, cursorAt(doc, bass, barIds[1]!, 1), { value: 1 }), 5);
+  writeBeat(doc, cursorAt(doc, guitar, barIds[1]!, 1), { value: 2 }, { s1: { fret: 9 } });
+  writeBeat(doc, { ...cursorAt(doc, guitar, barIds[2]!, 1), voice: "0:1" }, { value: 1 }, { s1: { fret: 7 } });
+  writeBeat(doc, cursorAt(doc, bass, barIds[1]!, 1), { value: 1 }, { s1: { fret: 5 } });
   const before = content(bass);
 
   const result = accepted(dropFragment(doc, { partId: guitar, barId: barIds[1]! }, guitarPhrase([1, 2, 3, 4], [5, 6, 7, 8])));
@@ -77,20 +77,52 @@ test("a phrase of N bars takes the place of N bars of the part from the bar drop
   expect(content(bass)).toEqual(before);
 });
 
-test("the beats dropped get new ids, each time the phrase is dropped", () => {
+test("the beats of a phrase stand one after the other from the start of their bar; what it leaves of the bar is a rest, what does not fit stands past its end, flagged", () => {
+  const { doc, barIds, guitar, content } = band(3);
+  const beat = (value: 2 | 4 | 8, fret: number, tuplet?: { actual: number; normal: number }) => ({ value, dots: 0 as const, ...(tuplet && { tuplet }), notes: { s1: { fret } } });
+  const triplet = { actual: 3, normal: 2 };
+  const phrase: BarsFragment = {
+    kind: "fretted",
+    tuning: [...STANDARD_GUITAR],
+    bars: [
+      { timeSig: { ...COMMON_TIME }, voices: { "0:0": [beat(4, 1), beat(8, 2, triplet), beat(8, 3, triplet), beat(8, 4, triplet)] } },
+      // A phrase saved when a bar could hold more than it lasts.
+      { timeSig: { ...COMMON_TIME }, voices: { "0:0": [beat(2, 5), beat(2, 6), beat(4, 7), beat(4, 8)] } },
+    ],
+  };
+  accepted(dropFragment(doc, { partId: guitar, barId: barIds[0]! }, phrase));
+  const places = (bar: number) => content(guitar)[barIds[bar]!]!["0:0"]!.map(({ at, notes }) => [at, notes.s1!.fret]);
+  expect(places(0)).toEqual([["0", 1], ["1/4", 2], ["1/3", 3], ["5/12", 4]]);
+  expect(drawn(doc, cursorAt(doc, guitar, barIds[0]!))).toBe("s1=1/4 s1=2/8t s1=3/8t s1=4/8t _/2");
+  expect(places(1)).toEqual([["0", 5], ["1/2", 6], ["1", 7], ["5/4", 8]]);
+  expect(flagsOf(docToJson(doc))).toEqual([{ kind: "overfull", partId: guitar, barId: barIds[1], voice: "0:0" }]);
+});
+
+test("a phrase dropped twice is two pieces of music: changing one leaves the other, and the phrase itself, as they were", () => {
   const { doc, barIds, guitar, content } = band(4);
   const phrase = guitarPhrase([1, 2, 3, 4]);
   dropFragment(doc, { partId: guitar, barId: barIds[0]! }, phrase);
   dropFragment(doc, { partId: guitar, barId: barIds[1]! }, phrase);
-  const ids = [barIds[0]!, barIds[1]!].flatMap((barId) => content(guitar)[barId]!["0:0"]!.map((beat) => beat.id));
-  expect(ids).toHaveLength(8);
-  expect(new Set(ids).size).toBe(8);
-  expect(ids.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
+  setFret(doc, cursorAt(doc, guitar, barIds[0]!, 6), 12);
+  expect(frets(content(guitar)[barIds[0]!]!["0:0"])).toEqual([[12], [2], [3], [4]]);
+  expect(frets(content(guitar)[barIds[1]!]!["0:0"])).toEqual([[1], [2], [3], [4]]);
+  expect(phrase).toEqual(guitarPhrase([1, 2, 3, 4]));
+});
+
+test("a note tied over the end of what a phrase takes the place of is a note of its own then; one tied from before it is not touched by it", () => {
+  const { doc, barIds, guitar, content } = band(4);
+  // A half from the last quarter of each of the first three bars on, over the barline.
+  for (const [bar, fret] of [5, 7, 9].entries()) writeBeat(doc, { ...cursorAt(doc, guitar, barIds[bar]!, 6), at: "3/4" }, { value: 2 }, { s6: { fret } });
+  expect(flagsOf(docToJson(doc))).toEqual([]);
+  accepted(dropFragment(doc, { partId: guitar, barId: barIds[1]! }, guitarPhrase([1, 2, 3, 4])));
+  expect(content(guitar)[barIds[2]!]!["0:0"]![0]!.notes).toEqual({ s6: { fret: 7 } });
+  expect(content(guitar)[barIds[3]!]!["0:0"]![0]!.notes).toEqual({ s6: { fret: 9, tie: true } });
+  expect(flagsOf(docToJson(doc))).toEqual([]);
 });
 
 test("the voices are written over where they are, not replaced: the bar's content and each voice stay the same Yjs types", () => {
   const { doc, barIds, guitar } = band(2);
-  setFret(doc, insertBeat(doc, cursorAt(doc, guitar, barIds[0]!, 1), { value: 1 }), 3);
+  writeBeat(doc, cursorAt(doc, guitar, barIds[0]!, 1), { value: 1 }, { s1: { fret: 3 } });
   const barContent = () => (partsOf(doc).get(guitar)!.get("content") as Y.Map<Y.Map<unknown>>).get(barIds[0]!);
   const content = barContent();
   const voices = ["0:0", "0:1"].map((voice) => voiceIn(doc, { partId: guitar, barId: barIds[0]!, voice }));
@@ -99,7 +131,8 @@ test("the voices are written over where they are, not replaced: the bar's conten
 
   expect(barContent()).toBe(content);
   ["0:0", "0:1"].forEach((voice, index) => expect(voiceIn(doc, { partId: guitar, barId: barIds[0]!, voice })).toBe(voices[index]));
-  expect(voices[0]!.length).toBe(4);
+  expect([...voices[0]!.keys()]).toEqual(["0", "1/4", "1/2", "3/4"]);
+  expect(voices[1]!.size).toBe(0);
 });
 
 test("a phrase dropped past the end of the score appends the bars it needs, to every part, with the time signature of the last bar, and says so", () => {
@@ -183,6 +216,10 @@ test("a fretted phrase that uses a string the part has not is refused; one that 
   const onFourth: BarsFragment = { ...onFifth, bars: [{ timeSig: { ...COMMON_TIME }, voices: { "0:0": quarters(4, [3, 3, 3, 3]) } }] };
   expect(accepted(dropFragment(doc, { partId: bass, barId: barIds[0]! }, onFourth)).hints).toEqual(["tuningDiffers"]);
   expect(frets(content(bass)[barIds[0]!]!["0:0"])).toEqual([[3], [3], [3], [3]]);
+
+  // A grace note counts as any: the bass has no fifth string for one.
+  const graced = { ...quarters(4, [3])[0]!, grace: { type: "acciaccatura" as const, notes: { s5: { fret: 2 } } } };
+  expect(dropFragment(doc, { partId: bass, barId: barIds[0]! }, { ...onFourth, bars: [{ timeSig: { ...COMMON_TIME }, voices: { "0:0": [graced] } }] })).toBe("tooManyStrings");
 });
 
 test("a fretted part whose tuning cannot be read takes a phrase on any string, and the shell is told the tuning differs", () => {
@@ -195,7 +232,7 @@ test("a fretted part whose tuning cannot be read takes a phrase on any string, a
   expect(result.hints).toEqual(["tuningDiffers"]);
   // Reading leaves out notes it cannot place on a string; the document holds them as dropped.
   const voice = voiceIn(doc, { partId: bass, barId: barIds[0]!, voice: "0:0" })!;
-  expect(voice.toArray().map((beat) => (beat.get("notes") as Y.Map<{ fret: number }>).get("s6")?.fret)).toEqual([3, 5, 7, 8]);
+  expect([...voice.values()].map((beat) => (beat.get("notes") as Y.Map<{ fret: number }>).get("s6")?.fret)).toEqual([3, 5, 7, 8]);
 });
 
 test("a pitched phrase using a staff the part has not is refused; a staff the part has and the phrase has not is emptied", () => {
@@ -246,6 +283,8 @@ test("a part or bar that is gone, or a fragment that does not pass the schema, c
   expect(dropFragment(doc, { partId: guitar, barId: "gone" }, guitarPhrase([1]))).toBe("gone");
   const withId = { ...guitarPhrase([1]), bars: [{ timeSig: { ...COMMON_TIME }, voices: { "0:0": [{ ...quarters(6, [1])[0]!, id: "x" }] } }] };
   expect(dropFragment(doc, { partId: guitar, barId: barIds[0]! }, withId as unknown as BarsFragment)).toBe("invalid");
+  const withPlace = { ...guitarPhrase([1]), bars: [{ timeSig: { ...COMMON_TIME }, voices: { "0:0": [{ ...quarters(6, [1])[0]!, at: "0" }] } }] };
+  expect(dropFragment(doc, { partId: guitar, barId: barIds[0]! }, withPlace as unknown as BarsFragment)).toBe("invalid");
   expect(dropFragment(doc, { partId: guitar, barId: barIds[0]! }, { ...guitarPhrase([1]), bars: [] } as unknown as BarsFragment)).toBe("invalid");
   expect(count.count).toBe(0);
   expect(docToJson(doc)).toEqual(before);
@@ -253,7 +292,7 @@ test("a part or bar that is gone, or a fragment that does not pass the schema, c
 
 test("the whole drop, bars appended too, is one transaction and one undo step", () => {
   const { doc, barIds, guitar } = band(2);
-  setFret(doc, insertBeat(doc, cursorAt(doc, guitar, barIds[1]!, 1), { value: 1 }), 9);
+  writeBeat(doc, cursorAt(doc, guitar, barIds[1]!, 1), { value: 1 }, { s1: { fret: 9 } });
   const before = docToJson(doc);
   const undo = undoOf(doc);
   const count = transactionsOf(doc);
@@ -271,48 +310,68 @@ function send(from: Y.Doc, to: Y.Doc): void {
   Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
 }
 
-test("beats another member types into a bar while a phrase is dropped on it stay, and the bar is flagged overfull", () => {
+/** The bar of the guitar as both members have it, once each has sent the other what they did: where its beats stand, with their frets. */
+function agreed(a: Y.Doc, b: Y.Doc, partId: string, barId: string) {
+  send(a, b);
+  send(b, a);
+  const score = docToJson(a);
+  expect(docToJson(b)).toEqual(score);
+  const beats = score.parts.find((part) => part.id === partId)!.content[barId]!["0:0"]!;
+  return { score, beats: beats.map((beat) => [beat.at, Object.values(beat.notes)[0]!.fret!] as const) };
+}
+
+test("a beat another member types in a bar while a phrase is dropped on it stays where nothing of the phrase starts, and the bar is flagged overfull", () => {
   const { doc: a, barIds, guitar } = band(2);
   const b = new Y.Doc();
   send(a, b);
   // Ben has typed a beat there already, which the drop knows of; then both go on at once.
-  const typed = setFret(b, insertBeat(b, cursorAt(b, guitar, barIds[0]!, 1), { value: 4 }), 12);
+  const typed = writeBeat(b, cursorAt(b, guitar, barIds[0]!, 1), { value: 8 }, { s1: { fret: 12 } })!;
   send(b, a);
 
   accepted(dropFragment(a, { partId: guitar, barId: barIds[0]! }, guitarPhrase([1, 2, 3, 4])));
-  setFret(b, appendBeat(b, typed, { value: 8 }), 7);
-  send(a, b);
-  send(b, a);
+  expect(typed.cursor.at).toBe("1/8");
+  writeBeat(b, typed.cursor, { value: 8 }, { s1: { fret: 7 } });
 
-  const score = docToJson(a);
-  expect(docToJson(b)).toEqual(score);
-  const beats = score.parts.find((part) => part.id === guitar)!.content[barIds[0]!]!["0:0"]!;
+  const { score, beats } = agreed(a, b, guitar, barIds[0]!);
   // The beat the drop knew of goes with the bar's old content; the one typed meanwhile stays.
-  expect(beats.map((beat) => Object.values(beat.notes)[0]!.fret!).sort((x, y) => x - y)).toEqual([1, 2, 3, 4, 7]);
+  expect(beats).toEqual([["0", 1], ["1/8", 7], ["1/4", 2], ["1/2", 3], ["3/4", 4]]);
   expect(flagsOf(score)).toContainEqual({ kind: "overfull", partId: guitar, barId: barIds[0], voice: "0:0" });
 });
 
-test("two members dropping phrases on the same bar at once both keep theirs, one run after the other, and the bar is flagged overfull", () => {
+test("a beat another member types where one of the phrase starts, while it is dropped, leaves one of the two there, the same for both (docs/adr/0007)", () => {
   const { doc: a, barIds, guitar } = band(2);
   const b = new Y.Doc();
   send(a, b);
-  setFret(a, insertBeat(a, cursorAt(a, guitar, barIds[0]!, 1), { value: 1 }), 12);
+  accepted(dropFragment(a, { partId: guitar, barId: barIds[0]! }, guitarPhrase([1, 2, 3, 4])));
+  writeBeat(b, cursorAt(b, guitar, barIds[0]!, 1), { value: 4 }, { s1: { fret: 9 } });
+
+  const { score, beats } = agreed(a, b, guitar, barIds[0]!);
+  expect([1, 9]).toContain(beats[0]![1]);
+  expect(beats.slice(1)).toEqual([["1/4", 2], ["1/2", 3], ["3/4", 4]]);
+  expect(flagsOf(score)).toEqual([]);
+});
+
+test("two members dropping phrases on the same bar at once end with one beat at each place, the same for both; those of a phrase where the other has none all stay", () => {
+  const { doc: a, barIds, guitar } = band(2);
+  const b = new Y.Doc();
+  send(a, b);
+  writeBeat(a, cursorAt(a, guitar, barIds[0]!, 1), { value: 1 }, { s1: { fret: 12 } });
   send(a, b);
 
   accepted(dropFragment(a, { partId: guitar, barId: barIds[0]! }, guitarPhrase([1, 2, 3, 4])));
-  accepted(dropFragment(b, { partId: guitar, barId: barIds[0]! }, guitarPhrase([5, 6, 7, 8])));
-  send(a, b);
-  send(b, a);
+  const halves: BarsFragment = { ...guitarPhrase([]), bars: [{ timeSig: { ...COMMON_TIME }, voices: { "0:0": [5, 6].map((fret) => ({ value: 2, dots: 0, notes: { s1: { fret } } })) } }] };
+  accepted(dropFragment(b, { partId: guitar, barId: barIds[0]! }, halves));
 
-  const score = docToJson(a);
-  expect(docToJson(b)).toEqual(score);
-  const fretsThere = frets(score.parts.find((part) => part.id === guitar)!.content[barIds[0]!]!["0:0"]).flat();
-  // The whole note both knew of is gone; each phrase stays together, in an order both agree on.
-  expect([
-    [1, 2, 3, 4, 5, 6, 7, 8],
-    [5, 6, 7, 8, 1, 2, 3, 4],
-  ]).toContainEqual(fretsThere);
-  expect(flagsOf(score)).toContainEqual({ kind: "overfull", partId: guitar, barId: barIds[0], voice: "0:0" });
+  const { score, beats } = agreed(a, b, guitar, barIds[0]!);
+  // The whole note both knew of is gone.
+  expect(beats.map(([at]) => at)).toEqual(["0", "1/4", "1/2", "3/4"]);
+  expect([1, 5]).toContain(beats[0]![1]);
+  expect(beats[1]![1]).toBe(2);
+  expect([3, 6]).toContain(beats[2]![1]);
+  expect(beats[3]![1]).toBe(4);
+  // Flagged when a half is over the quarter after it; quarters alone fill the bar.
+  const overlaps = beats[0]![1] === 5 || beats[2]![1] === 6;
+  expect(flagsOf(score)).toEqual(overlaps ? [{ kind: "overfull", partId: guitar, barId: barIds[0], voice: "0:0" }] : []);
 });
 
 test("two members dropping past the end of the score at once append each their bars together, one run after the other", () => {

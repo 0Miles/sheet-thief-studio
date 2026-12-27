@@ -27,7 +27,7 @@ test("a member's colour is one of the eight, the same every time, and is the has
 });
 
 const ANNA = { accountId: "a6f0c3a4-0000-4000-8000-000000000001", displayName: "安娜" };
-const CURSOR = { partId: "p1", barId: "b1", voice: "0:0", beatId: null, at: "after", line: 1 } as const;
+const CURSOR = { partId: "p1", barId: "b1", voice: "0:0", at: "3/8", line: 1 } as const;
 
 test("a state is rebuilt with the connection's identity, whatever the tab wrote there", () => {
   const sent = { accountId: "someone-else", displayName: "冒名", color: "#000000", mode: "edit", cursor: CURSOR, selection: null, huge: "x".repeat(10_000) };
@@ -35,14 +35,23 @@ test("a state is rebuilt with the connection's identity, whatever the tab wrote 
 });
 
 test("a cursor or a selection not of its shape is none; a mode not known, or a read-only connection, is read", () => {
-  const rebuilt = presenceOf({ mode: "admin", cursor: { bar: 1 }, selection: { kind: "beats", partId: "p1" } }, ANNA, false);
+  const rebuilt = presenceOf({ mode: "admin", cursor: { bar: 1 }, selection: { kind: "beats", anchorPartId: "p1" } }, ANNA, false);
   expect(rebuilt).toMatchObject({ mode: "read", cursor: null, selection: null });
   expect(presenceOf({ mode: "edit", cursor: { ...CURSOR, x: 10, y: 20 } }, ANNA, true)).toMatchObject({ mode: "read", cursor: CURSOR });
   expect(presenceOf({ cursor: { ...CURSOR, barId: "b".repeat(65) } }, ANNA, false).cursor).toBeNull();
   expect(presenceOf({ cursor: { ...CURSOR, line: 1.5 } }, ANNA, false).cursor).toBeNull();
   for (const nothing of [null, undefined, 3, "state", []]) expect(presenceOf(nothing, ANNA, false)).toMatchObject({ ...ANNA, mode: "read", cursor: null, selection: null });
-  const bars = { kind: "bars", partId: "p1", anchorBarId: "b1", focusBarId: "b3" } as const;
+  const bars = { kind: "bars", anchorPartId: "p1", anchorVoice: "0:0", anchorBarId: "b1", focusPartId: "p2", focusVoice: "1:1", focusBarId: "b3" } as const;
   expect(presenceOf({ mode: "edit", selection: { ...bars, extra: 1 } }, ANNA, false).selection).toEqual(bars);
+});
+
+test("a tab of a build older than schema 2 is present, its cursor and its selection, which name beats, none", () => {
+  const old = {
+    mode: "edit",
+    cursor: { partId: "p1", barId: "b1", voice: "0:0", beatId: "x1", at: "on", line: 1 },
+    selection: { kind: "beats", partId: "p1", barId: "b1", voice: "0:0", anchorBeatId: "x1", focusBeatId: "x2" },
+  };
+  expect(presenceOf(old, ANNA, false)).toEqual({ ...ANNA, color: colorOf(ANNA.accountId), mode: "edit", cursor: null, selection: null });
 });
 
 test("a connection speaks for the first client it names and for no other, never for another connection's", () => {

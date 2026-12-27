@@ -271,10 +271,10 @@ export interface OpenScore {
  * Open a score on /collab with a real provider, as the web app does: `token` is a function, asked
  * again at every connection. Resolves once in sync both ways (see `insync`); rejects with the
  * reason when it is refused. `onStateless` hears what the server tells the connection about the
- * document from the start: it does so as the connection is made, before it is in sync.
+ * document from the start: it does so as the connection is made, before it is in sync. `doc` is
+ * the document of a tab that had the score open already, an empty one unless given.
  */
-export function openScore(url: string, scoreId: string, token: () => Promise<string>, onStateless?: (payload: string) => void): Promise<OpenScore> {
-  const doc = new Y.Doc();
+export function openScore(url: string, scoreId: string, token: () => Promise<string>, onStateless?: (payload: string) => void, doc = new Y.Doc()): Promise<OpenScore> {
   return new Promise((resolve, reject) => {
     const provider = new HocuspocusProvider({
       url,

@@ -1,19 +1,15 @@
 <script setup lang="ts">
-// The panel of the cursor's bar, at the side of the score (docs/spec/commands.md, section 6;
-// docs/spec/keymap.md, section 5): its time signature, tempo, key, section, repeat, voltas and,
-// on the first bar, the pickup, shown and changed there. All are structural: they change the bars
-// of every part.
-// Keys in its fields are theirs; Enter applies a field (the form's submit), Esc and F2 close the
-// panel, matched by the keymap's platform layer as every key is.
+// The bar's section of the properties panel (PropertiesPanel.vue; docs/spec/commands.md, section 6):
+// the time signature, tempo, key, section, repeat and voltas of the cursor's bar and, on the first
+// bar, the pickup, shown and changed there. All are structural: they change the bars of every part.
+// Keys in its fields are theirs; Enter applies a field (the form's submit).
 import { AppButton, AppTextField } from "@karyl-chan/ui";
-import { type KeyPlatform, pageEffectOf, textEntryEffectOf } from "@studio/score-editor";
 import { barSchema, type KeySignature, keySigSchema, MAX_SECTION_NAME, type RepeatChange, type TimeSignature, timeSigSchema } from "@studio/score-model";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 import { strings } from "../strings";
 
 const props = defineProps<{
-  platform: KeyPlatform;
   /** The cursor's bar, counted from 1. */
   bar: number;
   /** The bars a time signature goes to when a selection names them, counted from 1; null without one. */
@@ -54,7 +50,6 @@ const emit = defineEmits<{
   repeat: [change: RepeatChange];
   voltas: [passes: number[]];
   anacrusis: [];
-  close: [];
 }>();
 const text = strings.score.bars;
 
@@ -78,7 +73,6 @@ const mode = ref<KeySignature["mode"]>((props.keySig ?? props.keySigInForce).mod
 const section = ref(props.section ?? "");
 const repeatTimes = ref<number | "">(props.repeatEnd ?? REPEAT.min);
 const passes = ref<number[]>([...props.voltas]);
-const first = ref<HTMLInputElement>();
 /** The passes ticked that the repeat is not played that many times for: they never sound. Told, not refused. */
 const unplayedPasses = computed(() => [...passes.value].sort((a, b) => a - b).filter((pass) => pass > props.voltaRepeatTimes));
 
@@ -150,22 +144,10 @@ function applyTempo(): void {
   else emit("tempo", tempo.value);
 }
 
-function onKey(event: KeyboardEvent): void {
-  if (textEntryEffectOf(event, props.platform) === "cancelEntry" || pageEffectOf(event, props.platform) === "barPanel") {
-    event.preventDefault();
-    emit("close");
-  }
-}
-
-onMounted(() => void nextTick(() => first.value?.focus()));
 </script>
 
 <template>
-  <aside class="bar-panel" data-bar-panel :aria-label="text.panel" @keydown="onKey">
-    <header class="bar-panel__header">
-      <h2 class="bar-panel__title">{{ text.panel }}</h2>
-      <AppButton variant="ghost" size="sm" data-close-panel @click="emit('close')">{{ text.close }}</AppButton>
-    </header>
+  <div class="bar-panel" data-bar-panel>
     <p class="bar-panel__where" data-panel-bar :data-bar="bar">
       {{ range && range.first !== range.last ? text.range(range.first, range.last) : text.bar(range?.first ?? bar) }}
       <span v-if="!phrase" class="bar-panel__note">{{ text.allParts }}</span>
@@ -175,7 +157,7 @@ onMounted(() => void nextTick(() => first.value?.focus()));
       <div class="bar-panel__row">
         <label class="native-label">
           <span>{{ strings.newScore.beats }}</span>
-          <input ref="first" v-model.number="numerator" class="bar-panel__number native-input" type="number" name="numerator" :min="BEATS.min" :max="BEATS.max" step="1" required />
+          <input v-model.number="numerator" class="bar-panel__number native-input" type="number" name="numerator" :min="BEATS.min" :max="BEATS.max" step="1" required />
         </label>
         <label class="native-label">
           <span>{{ strings.newScore.beatUnit }}</span>
@@ -261,7 +243,7 @@ onMounted(() => void nextTick(() => first.value?.focus()));
       <p class="bar-panel__note">{{ text.anacrusisHelp }}</p>
     </div>
     </template>
-  </aside>
+  </div>
 </template>
 
 <style scoped>
@@ -269,21 +251,6 @@ onMounted(() => void nextTick(() => first.value?.focus()));
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  width: 16rem;
-  flex: none;
-  padding: var(--space-3) var(--space-4);
-  border-left: 1px solid var(--border);
-  background: var(--bg-surface);
-  overflow-y: auto;
-}
-.bar-panel__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.bar-panel__title {
-  margin: 0;
-  font-size: 1rem;
 }
 .bar-panel__where {
   display: grid;

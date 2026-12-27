@@ -2,7 +2,7 @@
 // the renderer and the measurements read.
 import { expect, test } from "vitest";
 
-import { DRUM_PIECES, drumLineOf } from "../src/index";
+import { DRUM_PIECES, drumLineOf, drumLineOfKey } from "../src/index";
 
 test("the table holds the 18 pieces checked in M0: their key, the MIDI key they sound and their staff position", () => {
   // schema.md 7.1, as the spike checked it against alphaTab (spike-report.md, S6).
@@ -33,4 +33,7 @@ test("the staff position of a piece is told by its id; an id the interface does 
   expect(drumLineOf(DRUM_PIECES.rimShot.id)).toBe(3);
   // Acoustic kick: alphaTab knows it, the interface does not offer it.
   expect(drumLineOf(35)).toBeUndefined();
+  // By the key of a note, and by nothing else that looks like one.
+  expect(drumLineOfKey("p44")).toBe(9);
+  expect(["p35", "p044", "s44", "44", ""].map(drumLineOfKey)).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });

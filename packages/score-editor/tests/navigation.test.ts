@@ -1,247 +1,234 @@
-// Moving through a score with the session's keys (docs/spec/commands.md, section 3; keymap.md,
-// section 2): Home and End, by bar, through staves and parts, and between voices, on one staff,
-// on two, across parts, in the first bar and in the last, with the keys of both platforms.
-import { expect, test } from "vitest";
+// Moving through a score with the session's keys (docs/spec/keymap.md, section 2;
+// docs/spec/commands.md, section 3): place by place, by bar, to either end of the bar and of the
+// score, note by note through the staves and parts, and between voices, on both platforms.
+import { DRUM_PIECES } from "@studio/score-model";
+import { describe, expect, test } from "vitest";
 
 import type { Key } from "../src/index";
-import { band, PLATFORMS } from "./band";
+import { band, DRUMS, GUITAR, KEYS, KEYS_LOWER, KEYS_SECOND } from "./band";
+import { member, PLATFORMS } from "./support";
 
-test.each(PLATFORMS)("on %s, Home and End go to the first place of the bar and to the last one → reaches, on a staff of its own or one of two", (platform) => {
-  const { press, place, goTo } = band(platform);
-  // The guitar's first bar is not full: End is its append slot.
-  expect(press("End")).toBe(true);
-  expect(place()).toEqual(["guitar", 0, "0:0", 1, "after"]);
-  expect(press("Home")).toBe(true);
-  expect(place()).toEqual(["guitar", 0, "0:0", 0, "on"]);
-  // The keyboard's lower staff is full with its whole: End stays on it.
-  goTo("keys", 0, "1:0");
-  press("End");
-  expect(place()).toEqual(["keys", 0, "1:0", 0, "on"]);
-  // The upper staff's second voice holds a half.
-  goTo("keys", 0, "0:1");
-  press("End");
-  expect(place()).toEqual(["keys", 0, "0:1", 0, "after"]);
-  // An empty bar of another part: both are its append slot.
-  goTo("drums", 1, "0:0", -1);
-  press("Home");
-  expect(place()).toEqual(["drums", 1, "0:0", -1, "after"]);
-  press("End");
-  expect(place()).toEqual(["drums", 1, "0:0", -1, "after"]);
-  // The last bar, full.
-  goTo("keys", 2, "0:0", 1);
-  press("Home");
-  expect(place()).toEqual(["keys", 2, "0:0", 0, "on"]);
-  press("End");
-  expect(place()).toEqual(["keys", 2, "0:0", 1, "after"]);
-  goTo("guitar", 2);
-  press("End");
-  expect(place()).toEqual(["guitar", 2, "0:0", 0, "on"]);
+/** The place without its line. */
+const placeOf = ({ place }: ReturnType<typeof member>) => place()!.replace(/ @.*/, "");
+
+describe.each(PLATFORMS)("on %s", (platform) => {
+  /** Where the cursor is after each of the keys, pressed one after the other. */
+  const through = (mine: ReturnType<typeof member>, keys: string) =>
+    keys.split(" ").map((key) => {
+      mine.type(key);
+      return placeOf(mine);
+    });
+
+  test("→ and ← go from place to place, over rests nobody wrote and barlines, and stay at either end of the score, in both modes", () => {
+    for (const mode of [[], ["N"]]) {
+      const mine = band({ platform });
+      mode.forEach((key) => mine.type(key));
+      expect(through(mine, "→ → → → → ←")).toEqual(["0:1/2", "0:3/4", "1:0", "2:0", "2:0", "1:0"]);
+      expect(through(mine, "← ← ← ←")).toEqual(["0:3/4", "0:1/2", "0:0", "0:0"]);
+    }
+  });
+
+  test("Home and End go to the first and the last place of the bar, in a bar of one place nowhere", () => {
+    const mine = band({ platform });
+    expect(through(mine, "End Home")).toEqual(["0:3/4", "0:0"]);
+    mine.session.moveTo(mine.at("1/4", { ...KEYS, bar: 2 }));
+    expect(through(mine, "Home End")).toEqual(["1/0:0 2:0", "1/0:0 2:1/2"]);
+    mine.session.moveTo(mine.at("0", KEYS_LOWER));
+    expect(through(mine, "End Home")).toEqual(["1/1:0 0:0", "1/1:0 0:0"]);
+    mine.session.moveTo(mine.at("0", { ...DRUMS, bar: 1 }));
+    expect(through(mine, "End Home")).toEqual(["2/0:0 1:0", "2/0:0 1:0"]);
+  });
+
+  test("Ctrl+→ and Ctrl+← go to the first place of the bar beside, in the same voice, and stay in the last and the first bar", () => {
+    const mine = band({ platform });
+    expect(through(mine, "→ Ctrl+→ Ctrl+→ Ctrl+→")).toEqual(["0:1/2", "1:0", "2:0", "2:0"]);
+    mine.session.moveTo(mine.at("0", { ...KEYS_LOWER, bar: 2 }));
+    expect(through(mine, "Ctrl+← Ctrl+← Ctrl+←")).toEqual(["1/1:0 1:0", "1/1:0 0:0", "1/1:0 0:0"]);
+  });
+
+  test("Ctrl+Home and Ctrl+End go to the first and the last place of the score, in the same part and staff", () => {
+    const mine = band({ platform });
+    mine.session.moveTo(mine.at("1/4", KEYS));
+    expect(through(mine, "Ctrl+End Ctrl+Home")).toEqual(["1/0:0 2:1/2", "1/0:0 0:0"]);
+  });
+
+  test("Alt+↓ and Alt+↑ go note by note through a chord, then to the staff beside, onto the place that holds the time", () => {
+    const mine = band({ platform });
+    // The half's second beat: the third quarter starts there, the whole of the lower staff holds it.
+    mine.type("→");
+    expect(through(mine, "Alt+↓ Alt+↓ Alt+↓ Alt+↓")).toEqual(["1/0:0 0:1/2", "1/1:0 0:0", "2/0:0 0:0", "2/0:0 0:0"]);
+    expect(through(mine, "Alt+↑ Alt+↑ Alt+↑ Alt+↑")).toEqual(["1/1:0 0:0", "1/0:0 0:0", "0:0", "0:0"]);
+
+    const chord = member({ platform, given: "s1=5+s3=7+s6=2/4" });
+    const strings = "Alt+↓ Alt+↓ Alt+↓ Alt+↑ Alt+↑ Alt+↑".split(" ").map((key) => {
+      chord.type(key);
+      return chord.session.cursor!.line;
+    });
+    expect(strings).toEqual([3, 6, 6, 3, 1, 1]);
+  });
+
+  test("in input mode Alt+↓ and Alt+↑ go through the chord just written, typing going on after it, and only then to the staff beside", () => {
+    const { type, place, shown } = member({ platform, parts: ["grand"] });
+    type("N C Shift+E Alt+↓");
+    expect(place()).toBe("0:1/4 @3");
+    type("↑");
+    expect(shown().split("/")[0]!.split("+").sort()).toEqual(["C#5", "E5"]);
+    type("↓ Alt+↑ ↑");
+    expect(shown().split("/")[0]!.split("+").sort()).toEqual(["C5", "F5"]);
+    type("↓ D");
+    expect(shown().split(" ").slice(1)).toEqual(["D5/4", "_/2", "|", ""]);
+    // To the staff below, at the time of the note gone from: what is typed there sounds with it.
+    type("Alt+↓");
+    expect(place()).toMatch(/^0\/1:0 0:0 /);
+    type("Alt+↑ Esc Home N G Alt+↓ C");
+    expect(shown({ voice: "1:0" })).toMatch(/^C\d\/4 _\/4 _\/2 \| $/);
+
+    const drums = member({ platform, parts: ["percussion"] });
+    drums.type("N B Shift+E Alt+↓ Shift+V");
+    expect(drums.shown()).toMatch(/snare\{accent\}/);
+    expect(drums.shown()).not.toMatch(/crash\{/);
+  });
+
+  test("Ctrl+Alt+2 and Ctrl+Alt+1 go to the second and the first voice of the staff, onto the place that holds the time", () => {
+    const mine = band({ platform });
+    mine.session.moveTo(mine.at("1/4", KEYS));
+    // The half of the second voice holds the second quarter; it starts the bar.
+    expect(through(mine, "Ctrl+Alt+2 Ctrl+Alt+1 Ctrl+Alt+1")).toEqual(["1/0:1 0:0", "1/0:0 0:0", "1/0:0 0:0"]);
+    mine.session.moveTo(mine.at("0", KEYS_LOWER));
+    expect(through(mine, "Ctrl+Alt+2")).toEqual(["1/1:1 0:0"]);
+    // An empty second voice has the places of the first.
+    mine.session.moveTo(mine.at("1/4", { ...DRUMS, bar: 2 }));
+    expect(through(mine, "Ctrl+Alt+2 → ← Ctrl+Alt+1")).toEqual(["2/0:1 2:1/4", "2/0:1 2:1/2", "2/0:1 2:1/4", "2/0:0 2:1/4"]);
+    expect(mine.hints).toEqual([]);
+  });
+
+  test("in normal mode what is selected goes to the voice with the cursor, one undo step, and stays selected; in input mode only the cursor goes", () => {
+    const mine = member({ platform, parts: ["pitched"], given: "C5/4 D5/4 E5/2" });
+    const second = () => mine.shown({ voice: "0:1" });
+    mine.type("→ Ctrl+Alt+2");
+    expect([mine.shown(), second()]).toEqual(["C5/4 _/4 E5/2 | ", "_/4 D5/4 _/2 | "]);
+    expect(placeOf(mine)).toBe("0/0:1 0:1/4");
+    mine.type("Ctrl+Alt+1 Home Shift+→ Ctrl+Alt+2");
+    expect([mine.shown(), second()]).toEqual(["_/2 E5/2 | ", "C5/4 D5/4 _/2 | "]);
+    expect(mine.selected()).toBe("0:0 – 0:1/4");
+    mine.type("↑");
+    expect(second()).toBe("C#5/4 D#5/4 _/2 | ");
+    mine.type("Ctrl+Z Ctrl+Z");
+    expect([mine.shown(), second()]).toEqual(["C5/4 D5/4 E5/2 | ", " | "]);
+    mine.type("Home N Ctrl+Alt+2");
+    expect([mine.shown(), second()]).toEqual(["C5/4 D5/4 E5/2 | ", " | "]);
+    expect(mine.mode()).toMatch(/^input/);
+    // The same time is selected, by the beats where they are now: the rest left behind lasts longer.
+    const longer = member({ platform, parts: ["pitched"], given: "C5/4 D5/4 E5/8" });
+    longer.type("→ Shift+→ Ctrl+Alt+2");
+    expect(longer.selected()).toBe("0/0:1 0:1/4 – 0/0:1 0:1/2");
+  });
+
+  test("a fretted part has one voice: Ctrl+Alt+2 moves nothing and the member is told, and the selection stays with either key", () => {
+    const mine = band({ platform });
+    mine.type("Shift+→ Ctrl+Alt+2");
+    expect(mine.hints).toEqual(["oneVoice"]);
+    expect(mine.selected()).toBe("0:0 – 0:1/2");
+    mine.type("Ctrl+Alt+1");
+    expect(mine.hints).toEqual(["oneVoice"]);
+    expect(mine.selected()).toBe("0:0 – 0:1/2");
+    expect(placeOf(mine)).toBe("0:1/2");
+  });
+
+  test.each(["→", "←", "Home", "End", "Ctrl+→", "Ctrl+←", "Ctrl+Home", "Ctrl+End", "Alt+↓", "Alt+↑"])("%s ends the selection", (key) => {
+    const mine = band({ platform });
+    mine.session.moveTo(mine.at("0", KEYS));
+    mine.type("Shift+→");
+    expect(mine.selected()).not.toBeNull();
+    mine.type(key);
+    expect(mine.selected()).toBeNull();
+  });
 });
 
-test.each(PLATFORMS)("on %s, Nav+→ and Nav+← go to the first place of the next bar and the one before, and stay at either end of the score", (platform) => {
-  const { press, place, goTo, mods } = band(platform);
-  press("ArrowRight");
-  // The first bar: it stays.
-  expect(press("ArrowLeft", mods.nav)).toBe(true);
-  expect(place()).toEqual(["guitar", 0, "0:0", 1, "on"]);
-  expect(press("ArrowRight", mods.nav)).toBe(true);
-  expect(place()).toEqual(["guitar", 1, "0:0", -1, "after"]);
-  press("ArrowRight", mods.nav);
-  expect(place()).toEqual(["guitar", 2, "0:0", 0, "on"]);
-  // The last bar: it stays.
-  press("ArrowRight", mods.nav);
-  expect(place()).toEqual(["guitar", 2, "0:0", 0, "on"]);
-  // On the second of two staves, the cursor keeps to its staff.
-  goTo("keys", 2, "0:0", 1);
-  press("ArrowDown", mods.nav);
-  press("ArrowLeft", mods.nav);
-  expect(place()).toEqual(["keys", 1, "1:0", -1, "after"]);
-  press("ArrowLeft", mods.nav);
-  expect(place()).toEqual(["keys", 0, "1:0", 0, "on"]);
-  // The first bar: it stays.
-  press("ArrowLeft", mods.nav);
-  expect(place()).toEqual(["keys", 0, "1:0", 0, "on"]);
-});
-
-test.each(PLATFORMS)("on %s, Nav+↓ goes through the staves of each part, then to the next part, onto the beat that holds the cursor's tick; Nav+↑ goes back", (platform) => {
-  const { press, place, goTo, mods } = band(platform);
-  // The guitar's quarter starts half way through the bar.
-  goTo("guitar", 0, "0:0", 1);
-  const down = [0, 1, 2, 3].map(() => {
-    expect(press("ArrowDown", mods.nav)).toBe(true);
+test("in normal mode the cursor is on a note wherever there is one, the nearest to the line it was on; in input mode it keeps its line", () => {
+  const { type, place, session, at } = member({ given: "s1=5/4 s3=5+s6=5/4 s4=5/4 r/4" });
+  const lines = "→ → → ← ←".split(" ").map((key) => {
+    type(key);
     return place();
   });
-  expect(down).toEqual([
-    ["keys", 0, "0:0", 2, "on"],
-    ["keys", 0, "1:0", 0, "on"],
-    ["drums", 0, "0:0", -1, "after"],
-    ["drums", 0, "0:0", -1, "after"], // the last staff of the last part
-  ]);
-  const up = [0, 1, 2, 3].map(() => {
-    press("ArrowUp", mods.nav);
-    return place();
-  });
-  // From an empty voice the tick is the start of the bar.
-  expect(up).toEqual([
-    ["keys", 0, "1:0", 0, "on"],
-    ["keys", 0, "0:0", 0, "on"],
-    ["guitar", 0, "0:0", 0, "on"],
-    ["guitar", 0, "0:0", 0, "on"], // the first staff of the first part
-  ]);
-});
-
-test.each(PLATFORMS)("on %s, Nav+↑/↓ in the last bar stays in it, part after part", (platform) => {
-  const { press, place, goTo, mods } = band(platform);
-  goTo("guitar", 2);
-  press("ArrowDown", mods.nav);
-  expect(place()).toEqual(["keys", 2, "0:0", 0, "on"]);
-  press("ArrowDown", mods.nav);
-  expect(place()).toEqual(["keys", 2, "1:0", -1, "after"]);
-  press("ArrowDown", mods.nav);
-  expect(place()).toEqual(["drums", 2, "0:0", 0, "on"]);
+  // On the rest it keeps the line it had.
+  expect(lines).toEqual(["0:1/4 @3", "0:1/2 @4", "0:3/4 @4", "0:1/2 @4", "0:1/4 @3"]);
+  session.moveTo(at("0", { line: 2 }));
+  type("N → →");
+  expect(place()).toBe("0:1/2 @2");
 });
 
 test("in each part the cursor comes back on the line it had there; the first time, on the part's first string or middle line", () => {
-  const { session, press } = band();
+  const mine = member({ parts: ["fretted", "percussion", "pitched"] });
+  const { type, session } = mine;
   const line = () => session.cursor!.line;
-  expect(line()).toBe(1);
-  press("ArrowDown");
-  press("ArrowDown");
-  press("ArrowDown", { ctrlKey: true });
-  expect(line()).toBe(4);
-  press("ArrowUp");
-  press("ArrowUp", { ctrlKey: true });
+  type("N ↓ ↓");
   expect(line()).toBe(3);
-  press("ArrowDown", { ctrlKey: true });
-  // Through the staves of one part, the line stays.
-  press("ArrowDown", { ctrlKey: true });
-  expect(line()).toBe(3);
-  press("ArrowDown", { ctrlKey: true });
+  type("Alt+↓");
   expect(line()).toBe(4);
+  type("↓ ↓ Alt+↓");
+  expect(line()).toBe(4);
+  type("Alt+↑");
+  expect(line()).toBe(6);
+  type("Alt+↑");
+  expect(line()).toBe(3);
 });
 
-test.each(PLATFORMS)("on %s, Alt+2 and Alt+1 go to the second and the first voice of the staff, onto the beat that holds the cursor's tick", (platform) => {
-  const { press, place, goTo, mods, hints } = band(platform);
-  goTo("keys", 0, "0:0", 1);
-  expect(press("2", mods.alt)).toBe(true);
-  expect(place()).toEqual(["keys", 0, "0:1", 0, "on"]);
-  // The half starts the bar: back in the first voice, on the beat that starts there.
-  expect(press("1", mods.alt)).toBe(true);
-  expect(place()).toEqual(["keys", 0, "0:0", 0, "on"]);
-  // The voice the cursor is in already: it stays.
-  press("1", mods.alt);
-  expect(place()).toEqual(["keys", 0, "0:0", 0, "on"]);
-  // The lower staff's second voice is empty.
-  goTo("keys", 0, "1:0");
-  press("2", mods.alt);
-  expect(place()).toEqual(["keys", 0, "1:1", -1, "after"]);
-  // The last bar, on the drums.
-  goTo("drums", 2);
-  press("2", mods.alt);
-  expect(place()).toEqual(["drums", 2, "0:1", -1, "after"]);
-  press("1", mods.alt);
-  expect(place()).toEqual(["drums", 2, "0:0", 0, "on"]);
-  expect(hints).toEqual([]);
+test("on a Mac, Ctrl with the arrows is not a key (macOS takes it), nor Cmd with ← and → (back and forward); on Windows and Linux, Alt with ← and → is not either", () => {
+  const mac = band({ platform: "mac" });
+  for (const code of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) expect(mac.session.press({ code, ctrlKey: true })).toBe(false);
+  for (const code of ["ArrowLeft", "ArrowRight"]) expect(mac.session.press({ code, metaKey: true })).toBe(false);
+  expect(placeOf(mac)).toBe("0:0");
+  const other = band();
+  for (const code of ["ArrowLeft", "ArrowRight"]) expect(other.session.press({ code, altKey: true })).toBe(false);
+  expect(placeOf(other)).toBe("0:0");
 });
 
-test.each(PLATFORMS)("on %s, a fretted part has one voice: Alt+2 does not move the cursor, and the member is told so", (platform) => {
-  const { press, place, mods, hints, session } = band(platform);
-  const told: unknown[] = [];
-  session.onPresence((presence) => told.push(presence));
-  expect(press("2", mods.alt)).toBe(true);
-  expect(place()).toEqual(["guitar", 0, "0:0", 0, "on"]);
-  expect(hints).toEqual(["oneVoice"]);
-  expect(press("1", mods.alt)).toBe(true);
-  expect(hints).toEqual(["oneVoice"]);
-  expect(told).toEqual([]);
-  // Alt+2 does nothing there, the selection included; Alt+1, a move to where the cursor is, ends it.
-  press("ArrowRight", { shiftKey: true });
-  const selected = session.selection;
-  expect(selected).toMatchObject({ kind: "beats" });
-  press("2", mods.alt);
-  expect(session.selection).toEqual(selected);
-  press("1", mods.alt);
-  expect(session.selection).toBeNull();
+test("keys are matched on where they are, whatever they type: Option+Cmd+1 types ¡ on a Mac, N is B's place on Dvorak, the key of Z types я", () => {
+  const typed = (key: string, code: string, modifiers: Omit<Key, "code"> = {}): Key => {
+    const sent = { key, code, ...modifiers };
+    return sent;
+  };
+  const mac = band({ platform: "mac" });
+  mac.session.moveTo(mac.at("1/4", KEYS));
+  expect(mac.session.press(typed("™", "Digit2", { altKey: true, metaKey: true }))).toBe(true);
+  expect(placeOf(mac)).toBe("1/0:1 0:0");
+  expect(mac.session.press(typed("¡", "Digit1", { altKey: true, metaKey: true }))).toBe(true);
+  expect(placeOf(mac)).toBe("1/0:0 0:0");
+
+  const dvorak = band();
+  // The key in the place of N types b there: it is N all the same; the key that types n, in the place of L, is not.
+  expect(dvorak.session.press(typed("b", "KeyN"))).toBe(true);
+  expect(dvorak.mode()).toBe("input 2");
+  expect(dvorak.session.press(typed("n", "KeyL"))).toBe(false);
+  dvorak.type("Esc 7");
+  expect(dvorak.session.press(typed("я", "KeyZ", { ctrlKey: true }))).toBe(true);
+  expect(dvorak.shown(GUITAR)).toMatch(/^s1=5\/2 /);
 });
 
-test("on a Mac, Ctrl with the arrows is not a key (macOS takes it); on Windows and Linux, Option's Alt with the arrows is not either", () => {
-  const mac = band("mac");
-  for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) expect(mac.press(key, { ctrlKey: true })).toBe(false);
-  expect(mac.place()).toEqual(["guitar", 0, "0:0", 0, "on"]);
-  const other = band("other");
-  for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) expect(other.press(key, { altKey: true })).toBe(false);
-  expect(other.place()).toEqual(["guitar", 0, "0:0", 0, "on"]);
-  // Cmd with the arrows is back and forward in a Mac's browser.
-  expect(mac.press("ArrowRight", { metaKey: true })).toBe(false);
-  expect(mac.place()).toEqual(["guitar", 0, "0:0", 0, "on"]);
-});
-
-/** A key as a keyboard of another layout sends it: what it types is not where it is. */
-function typed(key: string, code: string, modifiers: Omit<Key, "code"> = {}): Key {
-  const sent = { key, code, ...modifiers };
-  return sent;
-}
-
-test("keys are matched on where they are, whatever they type: Option+1 types ¡ on a Mac, Alt+2 is é on a French keyboard, Shift+T is Y on Dvorak", () => {
-  const mac = band("mac");
-  mac.goTo("keys", 0, "0:0", 1);
-  expect(mac.session.press(typed("™", "Digit2", { altKey: true }))).toBe(true);
-  expect(mac.place()).toEqual(["keys", 0, "0:1", 0, "on"]);
-  expect(mac.session.press(typed("¡", "Digit1", { altKey: true }))).toBe(true);
-  expect(mac.place()).toEqual(["keys", 0, "0:0", 0, "on"]);
-  const french = band("other");
-  french.goTo("keys", 0, "0:0", 1);
-  expect(french.session.press(typed("é", "Digit2", { altKey: true }))).toBe(true);
-  expect(french.place()).toEqual(["keys", 0, "0:1", 0, "on"]);
-  // The key that types 2 with Shift on that keyboard, where Q is on a US one, is not Alt+2.
-  expect(french.session.press(typed("2", "KeyQ", { altKey: true }))).toBe(false);
-  // Home and End on a French keyboard are where they are anywhere; End is "Fin" on its keycap only.
-  expect(french.session.press(typed("End", "End"))).toBe(true);
-  expect(french.place()).toEqual(["keys", 0, "0:1", 0, "after"]);
-  const dvorak = band("other");
-  expect(dvorak.session.press(typed("Y", "KeyT", { shiftKey: true }))).toBe(true);
-  expect(dvorak.beats("guitar", 0)[0]!.tuplet).toEqual({ actual: 3, normal: 2 });
-  // On Dvorak the key that types T is where K is: Shift+K is tap, not a triplet.
-  expect(dvorak.session.press(typed("T", "KeyK", { shiftKey: true }))).toBe(true);
-  expect(dvorak.beats("guitar", 0)[0]!.tuplet).toEqual({ actual: 3, normal: 2 });
-  expect(dvorak.beats("guitar", 0)[0]!.notes).toEqual({ s1: { fret: 5, tap: true } });
-});
-
-test("moving by bar, staff or voice never changes the score, and held down it runs again", () => {
-  const { doc, session, press, place } = band();
+test("moving never changes the score; held down it runs again", () => {
+  const mine = band();
   let transactions = 0;
-  doc.on("afterTransaction", () => (transactions += 1));
-  for (const [key, modifiers] of [
-    ["End", {}],
-    ["Home", {}],
-    ["ArrowRight", { ctrlKey: true }],
-    ["ArrowDown", { ctrlKey: true }],
-    ["2", { altKey: true }],
-    ["ArrowUp", { ctrlKey: true }],
-    ["ArrowLeft", { ctrlKey: true }],
-  ] as const) {
-    expect(press(key, modifiers)).toBe(true);
-  }
+  mine.doc.on("afterTransaction", () => (transactions += 1));
+  mine.type("End Home → ← Ctrl+→ Ctrl+← Alt+↓ Alt+↑ Ctrl+End Ctrl+Home N Ctrl+Alt+2 ↓ ↑ Esc Shift+→ Ctrl+Shift+→ Shift+↓");
   expect(transactions).toBe(0);
-  expect(place()).toEqual(["guitar", 0, "0:0", 0, "on"]);
-  session.press({ code: "ArrowRight", ctrlKey: true, repeat: true });
-  session.press({ code: "ArrowRight", ctrlKey: true, repeat: true });
-  expect(place()).toEqual(["guitar", 2, "0:0", 0, "on"]);
+  mine.type("Ctrl+Home");
+  const start = placeOf(mine);
+  for (let count = 0; count < 2; count++) expect(mine.press("Ctrl+→", { repeat: true })).toBe(true);
+  expect([start, placeOf(mine)].map((place) => place.split(" ").at(-1))).toEqual(["0:0", "2:0"]);
 });
 
-test("a move without Shift ends the selection: Home, End, by bar, by staff, by voice", () => {
-  for (const [key, modifiers] of [
-    ["Home", {}],
-    ["End", {}],
-    ["ArrowRight", { ctrlKey: true }],
-    ["ArrowDown", { ctrlKey: true }],
-    ["1", { altKey: true }],
-  ] as const) {
-    const { session, press, goTo } = band();
-    goTo("keys", 0);
-    press("ArrowRight", { shiftKey: true });
-    expect(session.selection).not.toBeNull();
-    press(key, modifiers);
-    expect(session.selection).toBeNull();
-  }
+test("the second voice of the keyboard's upper staff keeps its places as it is gone through", () => {
+  const mine = band();
+  mine.session.moveTo(mine.at("0", KEYS_SECOND));
+  expect(["→", "→", "→"].map((key) => (mine.type(key), placeOf(mine)))).toEqual(["1/0:1 0:1/2", "1/0:1 1:0", "1/0:1 2:0"]);
+});
+
+test("↑ and ↓ on the drums go from line to line, the pieces of the beat or none on it", () => {
+  const mine = band();
+  mine.session.moveTo(mine.at("0", { ...DRUMS, bar: 2, line: DRUM_PIECES.snare.line }));
+  mine.type("↓ ↓ ↓ ↓");
+  expect(mine.place()).toBe(`2/0:0 2:0 @${DRUM_PIECES.kick.line}`);
+  mine.type("↑");
+  expect(mine.place()).toBe(`2/0:0 2:0 @${DRUM_PIECES.kick.line - 1}`);
 });

@@ -162,6 +162,22 @@ select:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
+/* A button that stays on (a panel's own, open): looks it, as a button of the note toolbar does. */
+.app-btn.app-btn--ghost[aria-pressed="true"],
+.app-btn.app-btn--ghost[aria-pressed="true"]:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent-text-strong);
+}
+@media (forced-colors: active) {
+  .app-btn.app-btn--ghost[aria-pressed="true"] {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
 /* The name over a native control, as small and quiet as the library field's own. */
 .native-label {
   display: grid;

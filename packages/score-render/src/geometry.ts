@@ -7,10 +7,10 @@
 // so the y of a string or staff position is computed from the top line and the line spacing of
 // alphaTab's engraving settings.
 import type * as alphaTab from "@coderline/alphatab";
-import type { Cursor, PartKind, Selection } from "@studio/score-model";
+import { barLength, type Cursor, type PartKind, placesIn, positionKey, positionOf, type Selection, selectionRange, staffAndVoiceOf, voiceKey } from "@studio/score-model";
 
-import { beatIdOf, type Projection } from "./projection";
-import type { NoteHead, Rect } from "./types";
+import { type BeatTime, drawnVoiceKey, type Projection, timeOf, timesOf } from "./projection";
+import type { Hit, HitOptions, NoteHead, Rect } from "./types";
 
 type BoundsLookup = alphaTab.rendering.BoundsLookup;
 type BarBounds = alphaTab.rendering.BarBounds;
@@ -33,10 +33,8 @@ export interface StaffMetrics {
   lineThickness: number;
 }
 
-/** Half the width of the cursor on a beat with nothing drawn (a rest in tablature), per staff space. */
+/** Half the width of the cursor on a beat with nothing drawn (a rest in tablature) or inside a rest, per staff space. */
 const MIN_HALF_WIDTH = 0.9;
-/** Width of the cursor in the append slot of an empty voice, per staff space. */
-const CARET_WIDTH = 0.35;
 
 /** Distance between two cursor lines of a part: a string for tablature, half a staff space otherwise. */
 function lineStep(shape: PartShape, metrics: StaffMetrics): number {
@@ -53,64 +51,120 @@ function cursorHeight(shape: PartShape, metrics: StaffMetrics): number {
   return shape.kind === "fretted" ? metrics.tabLineSpacing : metrics.staffSpace;
 }
 
-/** The drawn beat of a voice of a bar, by its index there. */
-function drawnBeat(bar: BarBounds, voice: number, index: number): BeatBounds | undefined {
-  return bar.beats.find((item) => item.beat.voice.index === voice && item.beat.index === index);
-}
-
 function barBoundsOf(lookup: BoundsLookup, barIndex: number, track: number, staff: number): BarBounds | null {
   const masterBar = lookup.findMasterBarByIndex(barIndex);
   return masterBar?.bars.find((item) => item.bar.staff.track.index === track && item.bar.staff.index === staff) ?? null;
 }
 
+/** A stretch of the page in x. */
+interface Span {
+  left: number;
+  right: number;
+}
+
 /** The box of the cursor on a drawn beat, in x: centred on its notes, at least as wide as a rest's. */
-function beatSpan(beat: BeatBounds, metrics: StaffMetrics): { left: number; right: number } {
+function beatSpan(beat: BeatBounds, metrics: StaffMetrics): Span {
   const half = Math.max(beat.visualBounds.w / 2, MIN_HALF_WIDTH * metrics.staffSpace);
   return { left: beat.onNotesX - half, right: beat.onNotesX + half };
 }
 
+/** A drawn beat and the time it stands for. */
+interface DrawnBeat {
+  beat: BeatBounds;
+  time: BeatTime;
+}
+
+/** The beats of a voice as they are drawn, in order. */
+interface DrawnVoice {
+  beats: DrawnBeat[];
+  /** Nothing is written in the voice, a second one: the beats are those of the first voice of the staff. */
+  borrowed: boolean;
+}
+
+/** The beats a voice of a drawn bar is found by, but the grace chords, which are no place of the score. */
+function voiceIn(projection: Projection, bar: BarBounds, voice: number): DrawnVoice {
+  const { staff, index } = bar.bar;
+  const found = timesOf(projection, staff.track.index, staff.index, index, voice);
+  const drawn = new Map(bar.beats.filter((item) => item.beat.voice.index === found.voice).map((item) => [item.beat.index, item]));
+  const beats = found.times.flatMap((time, beatIndex) => {
+    const beat = drawn.get(beatIndex);
+    return beat === undefined || time.grace ? [] : [{ beat, time }];
+  });
+  return { beats, borrowed: found.voice !== voice };
+}
+
+/** Where the time of a beat starts on the page: at its notes, though alphaTab draws one that lasts its whole bar in the middle of it. */
+function startX({ realBounds, visualBounds, onNotesX }: BeatBounds): number {
+  return realBounds.x + (onNotesX - visualBounds.x);
+}
+
+function rightOf(bar: BarBounds): number {
+  return bar.visualBounds.x + bar.visualBounds.w;
+}
+
+/** The x of a time inside the beat at `index` of a voice, in proportion between it and the one after it, or the end of the bar. */
+function xInside(bar: BarBounds, beats: readonly DrawnBeat[], index: number, at: number): number {
+  const { beat, time } = beats[index] as DrawnBeat;
+  const next = beats[index + 1];
+  const start = startX(beat);
+  const end = next === undefined ? rightOf(bar) : startX(next.beat);
+  const length = (next === undefined ? time.end : next.time.at) - time.at;
+  return length <= 0 ? start : start + ((end - start) * (at - time.at)) / length;
+}
+
+/**
+ * The box of the cursor at a position of a voice, in x: that of the beat that starts there, or the
+ * note that is still held. Inside a rest, or anywhere in a second voice with nothing written in it,
+ * it stands where that time is between the beats drawn. After the last beat of a pickup bar, where
+ * nothing is drawn, it is between that beat and the end of the bar.
+ *
+ * With `placing`, where a note placed there goes: at the start of a bar with nothing in it, whose
+ * rest is drawn in the middle, past the bar's second beat.
+ */
+function spanAt(bar: BarBounds, { beats, borrowed }: DrawnVoice, at: number, metrics: StaffMetrics, placing = false): Span | null {
+  const index = beats.filter(({ time }) => time.at <= at).length - 1;
+  const held = beats[index];
+  if (held === undefined) return null;
+  const span = beatSpan(held.beat, metrics);
+  const half = MIN_HALF_WIDTH * metrics.staffSpace;
+  if (held.time.at === at) return placing && held.beat.beat.isFullBarRest ? { left: startX(held.beat) - half, right: startX(held.beat) + half } : span;
+  if (at >= held.time.end && index === beats.length - 1) {
+    const left = Math.min(span.right, rightOf(bar));
+    const middle = (left + rightOf(bar)) / 2;
+    const reach = Math.min(half, middle - left);
+    return { left: middle - reach, right: middle + reach };
+  }
+  if (!held.beat.beat.isRest && !borrowed) return span;
+  const x = xInside(bar, beats, index, at);
+  return { left: x - half, right: x + half };
+}
+
 /** The drawn bar of the cursor's part, staff and bar, with the part's shape and the cursor's voice; null when it is not drawn. */
-function drawnBarOf(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, cursor: Cursor): { bar: BarBounds; barIndex: number; shape: PartShape; voice: number } | null {
+function drawnBarOf(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, cursor: Cursor): { bar: BarBounds; shape: PartShape; voice: number } | null {
   const track = projection.partIndex.get(cursor.partId);
   const barIndex = projection.barIndex.get(cursor.barId);
   const shape = parts.get(cursor.partId);
   if (track === undefined || barIndex === undefined || shape === undefined) return null;
-  const [staff = 0, voice = 0] = cursor.voice.split(":").map(Number);
+  const [staff, voice] = staffAndVoiceOf(cursor.voice);
   const bar = barBoundsOf(lookup, barIndex, track, staff);
-  return bar === null ? null : { bar, barIndex, shape, voice };
+  return bar === null ? null : { bar, shape, voice };
 }
 
 /**
- * The rectangle of a cursor: centred on the notes of its beat and on its line. In the append
- * slot of an empty voice it is a thin caret at the left edge of the place of the beats. In an
- * append slot after a beat (its anchor) it is a thin caret between the anchor and whatever is
- * drawn next in the voice: a beat others appended after the anchor, a rest filling the bar, or
- * the end of the bar (docs/spec/commands.md, section 2). Null when the bar or the part is not
- * drawn.
+ * The rectangle of a cursor, on its line: on the beat that starts at its position, or where its
+ * time is among the beats drawn (`spanAt`). A second voice with nothing written in it, which draws
+ * nothing, has the places of the first voice of its staff. Null when the bar or the part is not
+ * drawn. With `placing`, where a note placed there goes.
  */
-export function cursorRect(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, cursor: Cursor, metrics: StaffMetrics): Rect | null {
+export function cursorRect(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, cursor: Cursor, metrics: StaffMetrics, placing = false): Rect | null {
   const place = drawnBarOf(lookup, projection, parts, cursor);
-  if (place === null) return null;
-  const { bar, barIndex, shape, voice } = place;
-
+  const at = positionOf(cursor.at);
+  if (place === null || at === undefined) return null;
+  const { bar, shape, voice } = place;
+  const span = spanAt(bar, voiceIn(projection, bar, voice), at, metrics, placing);
+  if (span === null) return null;
   const height = cursorHeight(shape, metrics);
-  const y = bar.visualBounds.y + lineOffset(shape, cursor.line, metrics) - height / 2;
-
-  if (cursor.beatId === null) {
-    const first = bar.beats.find((item) => item.beat.voice.index === voice) ?? bar.beats[0];
-    const left = first ? first.realBounds.x : bar.visualBounds.x;
-    return { x: left, y, width: CARET_WIDTH * metrics.staffSpace, height };
-  }
-  const address = projection.addresses.get(cursor.beatId);
-  if (address === undefined || address.bar !== barIndex) return null;
-  const beat = drawnBeat(bar, address.voice, address.beat);
-  if (beat === undefined) return null;
-  const span = beatSpan(beat, metrics);
-  if (cursor.at === "on") return { x: span.left, y, width: span.right - span.left, height };
-  const next = drawnBeat(bar, address.voice, address.beat + 1);
-  const end = next === undefined ? bar.visualBounds.x + bar.visualBounds.w : beatSpan(next, metrics).left;
-  const width = Math.min(CARET_WIDTH * metrics.staffSpace, Math.max(end - span.right, 0));
-  return { x: (span.right + end - width) / 2, y, width, height };
+  return { x: span.left, y: bar.visualBounds.y + lineOffset(shape, cursor.line, metrics) - height / 2, width: span.right - span.left, height };
 }
 
 /** The key of a note of the score as alphaTab has it: strings count from the highest there, from the lowest in alphaTab. */
@@ -121,113 +175,107 @@ function noteKeyOf(note: alphaTab.model.Note, shape: PartShape): string {
 }
 
 /**
- * The note heads of the beat the cursor is on, where alphaTab reports it drew them (fret numbers,
- * in tablature). Diagnostic: the measurements compare them with `cursorRect`. None in an append
- * slot, or when the beat is not drawn.
+ * The note heads of the beat that starts where the cursor is, where alphaTab reports it drew them
+ * (fret numbers, in tablature), without those of its grace chord. Diagnostic: the measurements
+ * compare them with `cursorRect`. None where no beat of the cursor's own voice starts, or when it is not drawn.
  */
 export function noteHeads(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, cursor: Cursor): NoteHead[] {
-  if (cursor.at !== "on" || cursor.beatId === null) return [];
   const place = drawnBarOf(lookup, projection, parts, cursor);
-  const address = projection.addresses.get(cursor.beatId);
-  if (place === null || address === undefined || address.bar !== place.barIndex) return [];
-  const beat = drawnBeat(place.bar, address.voice, address.beat);
-  return (beat?.notes ?? []).map(({ note, noteHeadBounds: box }) => ({ key: noteKeyOf(note, place.shape), rect: { x: box.x, y: box.y, width: box.w, height: box.h } }));
+  if (place === null) return [];
+  const { beats, borrowed } = voiceIn(projection, place.bar, place.voice);
+  const at = positionOf(cursor.at);
+  const drawn = borrowed ? undefined : beats.find(({ time }) => time.at === at);
+  return (drawn?.beat.notes ?? []).map(({ note, noteHeadBounds: box }) => ({ key: noteKeyOf(note, place.shape), rect: { x: box.x, y: box.y, width: box.w, height: box.h } }));
 }
 
-/** The box around boxes, reaching `margin` above and below them. */
-function around(boxes: readonly alphaTab.rendering.Bounds[], margin: number): Rect {
-  const left = Math.min(...boxes.map((box) => box.x));
-  const right = Math.max(...boxes.map((box) => box.x + box.w));
-  const top = Math.min(...boxes.map((box) => box.y)) - margin;
-  const bottom = Math.max(...boxes.map((box) => box.y + box.h)) + margin;
-  return { x: left, y: top, width: right - left, height: bottom - top };
+/** Bars drawn on one system, and the box over them. */
+interface SystemBox {
+  /** Bar indexes. */
+  first: number;
+  last: number;
+  rect: Rect;
 }
 
 /**
- * Where a selection is drawn (docs/spec/commands.md, section 4): over the staves it is on, and
- * as far above and below them as the cursor on their outer lines (strings or staff lines)
- * reaches. A beat range: one box from its first beat to its last, over the staff of its voice.
- * A bar range: one box for each system it is on, from its first bar there to its last, over
- * every staff of its part. None when its part, bars or beats are not drawn.
+ * One box for each system the bars from one index to another are on, from the first of them there
+ * to the last, over the staves `covers` takes, from the topmost to the lowest, and as far above and
+ * below them as the cursor on their outer lines (strings or staff lines) reaches.
  */
-export function selectionRects(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, selection: Selection, metrics: StaffMetrics): Rect[] {
-  const track = projection.partIndex.get(selection.partId);
-  const shape = parts.get(selection.partId);
-  if (track === undefined || shape === undefined) return [];
-  // Half the cursor's height (`cursorRect`) past the line's centre, which is half a line thinner than the box's edge.
-  const margin = cursorHeight(shape, metrics) / 2 + metrics.lineThickness;
-  if (selection.kind === "beats") {
-    const barIndex = projection.barIndex.get(selection.barId);
-    const [staff = 0] = selection.voice.split(":").map(Number);
-    const bar = barIndex === undefined ? null : barBoundsOf(lookup, barIndex, track, staff);
-    if (bar === null) return [];
-    const drawn = (beatId: string): BeatBounds | undefined => {
-      const address = projection.addresses.get(beatId);
-      return address === undefined || address.bar !== barIndex ? undefined : drawnBeat(bar, address.voice, address.beat);
-    };
-    const anchor = drawn(selection.anchorBeatId);
-    const focus = drawn(selection.focusBeatId);
-    if (anchor === undefined || focus === undefined) return [];
-    const [a, b] = [beatSpan(anchor, metrics), beatSpan(focus, metrics)];
-    const left = Math.min(a.left, b.left);
-    const right = Math.max(a.right, b.right);
-    const staffBox = around([bar.visualBounds], margin);
-    return [{ ...staffBox, x: left, width: right - left }];
-  }
-  const anchor = projection.barIndex.get(selection.anchorBarId);
-  const focus = projection.barIndex.get(selection.focusBarId);
-  if (anchor === undefined || focus === undefined) return [];
-  // The staves of the part in each bar, by the system they are drawn on.
-  const bySystem = new Map<unknown, alphaTab.rendering.Bounds[]>();
-  for (let index = Math.min(anchor, focus); index <= Math.max(anchor, focus); index++) {
+function systemBoxes(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, from: number, to: number, metrics: StaffMetrics, covers: (bar: BarBounds) => boolean): SystemBox[] {
+  const bySystem = new Map<unknown, { bars: number[]; boxes: Rect[] }>();
+  for (let index = from; index <= to; index++) {
     const masterBar = lookup.findMasterBarByIndex(index);
     if (masterBar === null) continue;
-    const staves = masterBar.bars.filter((item) => item.bar.staff.track.index === track).map((item) => item.visualBounds);
-    if (staves.length === 0) continue;
-    const system = bySystem.get(masterBar.staffSystemBounds);
-    if (system === undefined) bySystem.set(masterBar.staffSystemBounds, staves);
-    else system.push(...staves);
+    for (const item of masterBar.bars) {
+      const shape = parts.get(projection.partIds[item.bar.staff.track.index] ?? "");
+      if (shape === undefined || !covers(item)) continue;
+      // Half the cursor's height (`cursorRect`) past the line's centre, which is half a line thinner than the box's edge.
+      const margin = cursorHeight(shape, metrics) / 2 + metrics.lineThickness;
+      const { x, y, w, h } = item.visualBounds;
+      const system = bySystem.get(masterBar.staffSystemBounds) ?? { bars: [], boxes: [] };
+      bySystem.set(masterBar.staffSystemBounds, system);
+      system.bars.push(index);
+      system.boxes.push({ x, y: y - margin, width: w, height: h + 2 * margin });
+    }
   }
-  return [...bySystem.values()].map((boxes) => around(boxes, margin));
+  return [...bySystem.values()].map(({ bars, boxes }) => {
+    const left = Math.min(...boxes.map((box) => box.x));
+    const top = Math.min(...boxes.map((box) => box.y));
+    const right = Math.max(...boxes.map((box) => box.x + box.width));
+    const bottom = Math.max(...boxes.map((box) => box.y + box.height));
+    return { first: Math.min(...bars), last: Math.max(...bars), rect: { x: left, y: top, width: right - left, height: bottom - top } };
+  });
+}
+
+/**
+ * Where a selection is drawn (docs/spec/commands.md, section 4): one box for each system it is on,
+ * over every staff it covers that is drawn, whatever the parts between its ends. Whole bars are
+ * covered from barline to barline; a range of beats from the first beat that starts in it to the
+ * last, on any of its staves. None when its parts or bars are gone or not drawn.
+ */
+export function selectionRects(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, selection: Selection, metrics: StaffMetrics): Rect[] {
+  const range = selectionRange(projection.json, selection);
+  const from = range && projection.barIndex.get(range.from.barId);
+  const to = range && projection.barIndex.get(range.to.barId);
+  if (range === null || typeof from !== "number" || typeof to !== "number") return [];
+  const covered = new Set(range.staves.map(({ partId, staff }) => `${projection.partIndex.get(partId)}:${staff}`));
+  const covers = ({ bar: { staff } }: BarBounds) => covered.has(`${staff.track.index}:${staff.index}`);
+  const boxes = systemBoxes(lookup, projection, parts, from, to, metrics, covers);
+  if (selection.kind === "bars") return boxes.map(({ rect }) => rect);
+
+  const start = positionOf(range.from.at) ?? 0;
+  const end = positionOf(range.to.at) ?? 0;
+  /** The boxes of the beats that start in the range in one of its bars, on the staves drawn. */
+  const spansIn = (index: number): Span[] => {
+    const bars = (lookup.findMasterBarByIndex(index)?.bars ?? []).filter(covers);
+    const voices = bars.flatMap((bar) => bar.bar.voices.map((voice) => ({ bar, voice: voiceIn(projection, bar, voice.index) }))).filter(({ voice }) => !voice.borrowed);
+    const spans = voices.flatMap(({ voice }) => voice.beats.filter(({ time }) => (index > from || time.at >= start) && (index < to || time.at < end)).map(({ beat }) => beatSpan(beat, metrics)));
+    // Nothing starts in it: at the end of a pickup bar.
+    return spans.length > 0 ? spans : voices.slice(0, 1).flatMap(({ bar, voice }) => spanAt(bar, voice, index === from ? start : end, metrics) ?? []);
+  };
+  return boxes.map(({ first, last, rect }) => {
+    const left = first === from ? Math.min(...spansIn(from).map((span) => span.left)) : rect.x;
+    const right = last === to ? Math.max(...spansIn(to).map((span) => span.right)) : rect.x + rect.width;
+    return { ...rect, x: left, width: right - left };
+  });
 }
 
 /**
  * Where a structural command's bars are drawn (docs/spec/commands.md, section 6): one box for each
  * system they are on, from the first bar to the last there, over every part drawn, so that it
- * shows the command works on all of them. Each part's staves reach as far as its cursor does, as a
- * bar range's box does. None when neither end is drawn.
+ * shows the command works on all of them. None when neither end is drawn.
  */
 export function barRangeRects(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, anchorBarId: string, focusBarId: string, metrics: StaffMetrics): Rect[] {
   const anchor = projection.barIndex.get(anchorBarId);
   const focus = projection.barIndex.get(focusBarId);
   if (anchor === undefined || focus === undefined) return [];
-  const bySystem = new Map<unknown, Rect[]>();
-  for (let index = Math.min(anchor, focus); index <= Math.max(anchor, focus); index++) {
-    const masterBar = lookup.findMasterBarByIndex(index);
-    if (masterBar === null) continue;
-    for (const item of masterBar.bars) {
-      const shape = parts.get(projection.partIds[item.bar.staff.track.index] ?? "");
-      if (shape === undefined) continue;
-      const box = around([item.visualBounds], cursorHeight(shape, metrics) / 2 + metrics.lineThickness);
-      const system = bySystem.get(masterBar.staffSystemBounds);
-      if (system === undefined) bySystem.set(masterBar.staffSystemBounds, [box]);
-      else system.push(box);
-    }
-  }
-  return [...bySystem.values()].map((boxes) => {
-    const left = Math.min(...boxes.map((box) => box.x));
-    const top = Math.min(...boxes.map((box) => box.y));
-    const right = Math.max(...boxes.map((box) => box.x + box.width));
-    const bottom = Math.max(...boxes.map((box) => box.y + box.height));
-    return { x: left, y: top, width: right - left, height: bottom - top };
-  });
+  return systemBoxes(lookup, projection, parts, Math.min(anchor, focus), Math.max(anchor, focus), metrics, () => true).map(({ rect }) => rect);
 }
 
 /**
  * Where playback is on the page, `offset` ticks into a bar (by index): the beat of the top staff
- * drawn that is played then, as tall as the system the bar is on. At the start of a bar it is the
- * bar's first beat, where the cursor stands in the append slot of an empty voice. Null when the
- * bar is not drawn.
+ * drawn that is played then, a rest too, as tall as the system the bar is on. At the start of a bar
+ * it is the bar's first beat, though its grace chord sounds before it. Null when the bar is not drawn.
  */
 export function playbackRect(lookup: BoundsLookup, barIndex: number, offset: number): Rect | null {
   const masterBar = lookup.findMasterBarByIndex(barIndex);
@@ -238,6 +286,8 @@ export function playbackRect(lookup: BoundsLookup, barIndex: number, offset: num
   let played: BeatBounds | undefined;
   for (const beat of masterBar.bars[0]?.beats ?? []) {
     if (beat.beat.voice.index !== 0) continue;
+    // A chord before the beat that is played at the start of a bar has started in the bar before.
+    if (beat.beat.playbackStart < 0) continue;
     if (played === undefined || beat.beat.playbackStart <= offset) played = beat;
   }
   const box = played?.realBounds ?? system;
@@ -279,45 +329,125 @@ function distanceToSpan(value: number, start: number, length: number): number {
   return value < start ? start - value : value > start + length ? value - (start + length) : 0;
 }
 
-/** The cursor nearest to a point: the staff nearest in y of the bar under x, then its nearest beat and line. */
-export function cursorAtPoint(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, x: number, y: number, metrics: StaffMetrics): Cursor | null {
-  let best: { bar: BarBounds; distance: number } | null = null;
-  for (const system of lookup.staffSystems) {
-    if (distanceToSpan(y, system.realBounds.y, system.realBounds.h) > 0) continue;
-    for (const masterBar of system.bars) {
-      if (distanceToSpan(x, masterBar.realBounds.x, masterBar.realBounds.w) > 0) continue;
-      for (const bar of masterBar.bars) {
-        const distance = distanceToSpan(y, bar.visualBounds.y, bar.visualBounds.h);
-        if (best === null || distance < best.distance) best = { bar, distance };
-      }
-    }
+/** The bar under a point, on the system it is on, as each staff has it, the staff nearest in y first; none outside any. */
+function barsAtPoint(lookup: BoundsLookup, x: number, y: number): BarBounds[] {
+  const systems = lookup.staffSystems.filter((system) => distanceToSpan(y, system.realBounds.y, system.realBounds.h) === 0);
+  const masterBars = systems.flatMap((system) => system.bars).filter((masterBar) => distanceToSpan(x, masterBar.realBounds.x, masterBar.realBounds.w) === 0);
+  const distance = ({ visualBounds }: BarBounds) => distanceToSpan(y, visualBounds.y, visualBounds.h);
+  return masterBars.flatMap((masterBar) => masterBar.bars).sort((a, b) => distance(a) - distance(b));
+}
+
+function within({ x, y, w, h }: alphaTab.rendering.Bounds, atX: number, atY: number): boolean {
+  return distanceToSpan(atX, x, w) === 0 && distanceToSpan(atY, y, h) === 0;
+}
+
+/** Whether a point is on a beat as it is drawn: over its glyphs in x, and in y on its staff, or up to its notes above or below that. */
+function onGlyph(bar: BarBounds, beat: BeatBounds, x: number, y: number, margin: number): boolean {
+  if (distanceToSpan(x, beat.visualBounds.x, beat.visualBounds.w) > 0) return false;
+  const boxes = [bar.visualBounds, ...(beat.notes ?? []).map((note) => note.noteHeadBounds)];
+  const top = Math.min(...boxes.map((box) => box.y)) - margin;
+  const bottom = Math.max(...boxes.map((box) => box.y + box.h)) + margin;
+  return distanceToSpan(y, top, bottom - top) === 0;
+}
+
+/** A place of a voice a point can be nearest to. */
+interface Slot {
+  at: number;
+  x: number;
+  voice: number;
+}
+
+/**
+ * The places of a voice as the score has them (`placesIn`): where its beats start, and the end of
+ * the last of a pickup bar, though not the rests drawn after it up to the longest voice of the bar.
+ *
+ * With `grid` (units) those rests too, and every so far inside any rest, but not one of a tuplet,
+ * whose places are its own. In a second voice with nothing written in it, which is a rest all
+ * through, so far inside the beats of the first voice as well. And the end of a pickup bar shorter
+ * than its time signature, where it can be made longer.
+ */
+function slotsOf(projection: Projection, bar: BarBounds, voice: number, grid: number | undefined, metrics: StaffMetrics): Slot[] {
+  const { staff, index: barIndex } = bar.bar;
+  const barJson = projection.json.bars[barIndex];
+  if (barJson === undefined) return [];
+  const drawn = voiceIn(projection, bar, voice);
+  const { beats, borrowed } = drawn;
+  /** At the beat that starts there, or, at the end of a pickup bar, where the cursor is drawn. */
+  const slotAt = (at: number): Slot[] => {
+    const span = beats.some(({ time }) => time.at === at) ? undefined : spanAt(bar, drawn, at, metrics);
+    const x = span ? (span.left + span.right) / 2 : beats.find(({ time }) => time.at === at)?.beat.onNotesX;
+    return x === undefined ? [] : [{ at, x, voice }];
+  };
+  if (grid === undefined || grid <= 0) {
+    const voices = projection.json.parts[staff.track.index]?.content[barJson.id] ?? {};
+    return placesIn(voices, voiceKey(staff.index, voice), barJson).flatMap((place) => slotAt(positionOf(place) ?? 0));
   }
-  if (best === null) return null;
-  const bar = best.bar;
-  const track = bar.bar.staff.track.index;
-  const partId = projection.partIds[track];
-  const barId = projection.barIds[bar.bar.index];
+  const inBeats = beats.flatMap(({ beat, time }, index) => {
+    if (time.tuplet || !(borrowed || beat.beat.isRest)) return [{ at: time.at, x: beat.onNotesX, voice }];
+    const end = Math.min(time.end, beats[index + 1]?.time.at ?? time.end);
+    const steps = Math.max(Math.ceil((end - time.at) / grid), 1);
+    return Array.from({ length: steps }, (_, step) => ({ at: time.at + step * grid, x: xInside(bar, beats, index, time.at + step * grid), voice }));
+  });
+  const end = Math.max(0, ...beats.map(({ time }) => time.end));
+  return barIndex === 0 && barJson.anacrusis && end < barLength(barJson.timeSig) ? [...inBeats, ...slotAt(end)] : inBeats;
+}
+
+/** A note head under a point. */
+interface HeadHit {
+  bar: BarBounds;
+  voice: number;
+  time: BeatTime;
+  /** The middle of the head. */
+  y: number;
+}
+
+/** The note heads of a drawn bar of a staff that a point is on, those of grace chords too. */
+function headsAt(projection: Projection, bar: BarBounds, x: number, y: number): HeadHit[] {
+  return bar.beats.flatMap(({ beat, notes }) => {
+    const time = timeOf(projection, beat);
+    if (time === undefined) return [];
+    return (notes ?? []).filter(({ noteHeadBounds }) => within(noteHeadBounds, x, y)).map(({ noteHeadBounds: box }) => ({ bar, voice: beat.voice.index, time, y: box.y + box.h / 2 }));
+  });
+}
+
+/**
+ * What is under a point: in the bar there, the note whose head it is on, whichever staff that is of,
+ * as one on ledger lines can be nearer to another staff than to its own; else the staff nearest in
+ * y, its nearest place and line.
+ *
+ * `voice` prefers a voice: the place is one of its, unless the point is on a note of the other.
+ * `grid`, for placing notes, makes places inside the rests too (`slotsOf`), and with it a note of
+ * the other voice does not count: what is placed goes in the voice asked for.
+ */
+export function hitAt(lookup: BoundsLookup, projection: Projection, parts: ReadonlyMap<string, PartShape>, x: number, y: number, { voice, grid }: HitOptions, metrics: StaffMetrics): Hit | null {
+  const bars = barsAtPoint(lookup, x, y);
+  const heads = bars.flatMap((each) => headsAt(projection, each, x, y)).filter((each) => grid === undefined || voice === undefined || each.voice === voice);
+  const head = heads.find((each) => each.voice === voice) ?? heads[0];
+  const bar = head?.bar ?? bars[0];
+  if (bar === undefined) return null;
+  const { staff, index } = bar.bar;
+  const partId = projection.partIds[staff.track.index];
+  const barId = projection.barIds[index];
   const shape = partId === undefined ? undefined : parts.get(partId);
   if (partId === undefined || barId === undefined || shape === undefined) return null;
 
-  // Only beats of the score can hold the cursor: rests added to fill the bar are skipped.
-  let nearest: { beat: BeatBounds; id: string; distance: number } | null = null;
-  for (const beat of bar.beats) {
-    const id = beatIdOf(projection, beat.beat);
-    if (id === null) continue;
-    const distance = Math.abs(beat.onNotesX - x);
-    if (nearest === null || distance < nearest.distance) nearest = { beat, id, distance };
-  }
-  // Just over the top line rounds to -0: the top line is 0 (`|| 0`), as the cursor's line is written.
-  const position = Math.round((y - bar.visualBounds.y + metrics.lineThickness / 2) / lineStep(shape, metrics)) || 0;
-  const line = shape.kind === "fretted" ? Math.min(Math.max(position + 1, 1), Math.max(shape.strings, 1)) : position;
-  return {
-    partId,
-    barId,
-    voice: `${bar.bar.staff.index}:${nearest?.beat.beat.voice.index ?? 0}`,
-    beatId: nearest?.id ?? null,
-    // A bar without beats of the score: the append slot of its empty voice.
-    at: nearest === null ? "after" : "on",
-    line,
+  const cursorOn = (voiceIndex: number, at: number, atY: number): Cursor => {
+    // Just over the top line rounds to -0: the top line is 0 (`|| 0`), as the cursor's line is written.
+    const position = Math.round((atY - bar.visualBounds.y + metrics.lineThickness / 2) / lineStep(shape, metrics)) || 0;
+    const line = shape.kind === "fretted" ? Math.min(Math.max(position + 1, 1), Math.max(shape.strings, 1)) : position;
+    return { partId, barId, voice: voiceKey(staff.index, voiceIndex), at: positionKey(at), line };
   };
+
+  // The notes of a grace chord are not on a line of its beat that the cursor could be on: its beat is what is under the point.
+  // A note being placed goes on the line of the point: a head reaches over the lines beside its own, where a second goes.
+  if (head !== undefined) return { cursor: cursorOn(head.voice, head.time.at, grid === undefined ? head.y : y), onNote: !head.time.grace, empty: false };
+
+  const written = bar.bar.voices.map((each) => each.index).filter((each) => each === 0 || projection.times.get(drawnVoiceKey(staff.track.index, staff.index, index, each))?.length);
+  const slots = (voice === undefined ? written : [voice]).flatMap((each) => slotsOf(projection, bar, each, grid, metrics));
+  let nearest: Slot | undefined;
+  for (const slot of slots) if (nearest === undefined || Math.abs(slot.x - x) < Math.abs(nearest.x - x)) nearest = slot;
+  if (nearest === undefined) return null;
+  const margin = cursorHeight(shape, metrics) / 2;
+  const onBeat = bar.beats.some((beat) => timeOf(projection, beat.beat) !== undefined && onGlyph(bar, beat, x, y, margin));
+  return { cursor: cursorOn(nearest.voice, nearest.at, y), onNote: false, empty: !onBeat };
 }

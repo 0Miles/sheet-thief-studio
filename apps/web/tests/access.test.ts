@@ -15,10 +15,10 @@ function docOf(schemaVersion: unknown): Y.Doc {
 }
 
 test("a score of a newer schema than this page knows is read-only; one of the current schema, or with no version that can be read, is not", () => {
-  expect(readOnlyReasonOf(docOf(2))).toBe("newerSchema");
+  expect(readOnlyReasonOf(docOf(3))).toBe("newerSchema");
+  expect(readOnlyReasonOf(docOf(2))).toBeNull();
   expect(readOnlyReasonOf(docOf(1))).toBeNull();
-  expect(readOnlyReasonOf(docOf(0))).toBeNull();
-  expect(readOnlyReasonOf(docOf("2"))).toBeNull();
+  expect(readOnlyReasonOf(docOf("3"))).toBeNull();
   expect(readOnlyReasonOf(new Y.Doc())).toBeNull();
 });
 

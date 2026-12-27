@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { type Browser, type BrowserContextOptions, type ConsoleMessage, expect, type Page, test, type TestInfo } from "@playwright/test";
 import type { Role } from "@studio/contracts";
-import { type BarsFragment, type BeatJSON, blankFragment, type Cursor, type NewPart, PART_PRESETS, type ScoreJSON } from "@studio/score-model";
+import { barLength, type BarsFragment, type BeatJSON, blankFragment, type Cursor, filledBeats, lengthOf, type NewPart, PART_PRESETS, positionOf, type ScoreJSON } from "@studio/score-model";
 
 import { strings } from "../src/strings";
 import { RECOGNIZER_URL, SERVER_ENV } from "./environment";
@@ -287,23 +287,63 @@ export function firstStringFrets(score: ScoreJSON, part: number, bar: number): (
   return beatsIn(score, part, bar).map((beat) => beat.notes.s1?.fret);
 }
 
+/**
+ * The beats written in a voice of a bar (indexes as `beatsIn` takes them), each as where it starts,
+ * its value and its notes: "0 4 n72", "1/4 8. s1:5+s2:7", "1/2 8(3:2) rest"; a tied note as "~n72".
+ */
+export function written(score: ScoreJSON, part: number, bar: number, voice = "0:0"): string[] {
+  return beatsIn(score, part, bar, voice).map(({ at, value, dots, tuplet, notes }) => {
+    const length = `${value}${".".repeat(dots ?? 0)}${tuplet ? `(${tuplet.actual}:${tuplet.normal})` : ""}`;
+    const keys = Object.entries(notes).map(([key, { tie, fret }]) => `${tie ? "~" : ""}${key}${fret === undefined ? "" : `:${fret}`}`);
+    return `${at} ${length} ${keys.sort().join("+") || "rest"}`;
+  });
+}
+
+/** In every voice written in, each bar is as long as its time signature says, one beat right after the other; and the page marks nothing. */
+export async function allFull(page: Page): Promise<void> {
+  const { bars, parts } = await scoreOf(page);
+  for (const part of parts) {
+    for (const [index, bar] of bars.entries()) {
+      for (const [voice, beats] of Object.entries(part.content[bar.id] ?? {})) {
+        if (beats.length === 0) continue;
+        let end = 0;
+        for (const beat of filledBeats(beats, bar)) {
+          expect(positionOf(beat.at), `${part.name}, bar ${index + 1}, voice ${voice}: ${beat.at}`).toBe(end);
+          end += lengthOf(beat);
+        }
+        expect(end, `${part.name}, bar ${index + 1}, voice ${voice}`).toBe(barLength(bar.timeSig));
+      }
+    }
+  }
+  expect(await page.evaluate(() => window.__studioTest!.flags())).toEqual([]);
+}
+
 export function cursorOf(page: Page): Promise<Cursor | null> {
   return page.evaluate(() => window.__studioTest!.cursor());
 }
 
+/** Go into input mode with N, unless the page is in it already: the next note goes where the cursor is. */
+export async function startInput(page: Page): Promise<void> {
+  const main = page.locator("main[data-input-mode]");
+  if ((await main.getAttribute("data-input-mode")) === "normal") await page.keyboard.press("n");
+  await expect(main).toHaveAttribute("data-input-mode", "input");
+}
+
+/** Press these keys one after the other, named as `page.keyboard.press` takes them. */
+export async function press(page: Page, ...keys: string[]): Promise<void> {
+  for (const key of keys) await page.keyboard.press(key);
+}
+
 /**
- * Type one beat per fret from the append slot, as someone entering notes does: the digit makes
- * the beat, → goes on to the append slot after it. The first beat is made a sixteenth and the
- * next ones take the length of the one before, so that two members typing six beats each in one
- * bar of 4/4 never fill it, and → never leaves the bar.
+ * Type one sixteenth per fret from the cursor on, as someone entering notes on a TAB does: the
+ * digit writes the beat, → goes on to the rest after it. Sixteenths, so that two members typing
+ * six beats each in one bar of 4/4 never fill it, and → never leaves the bar.
  */
 export async function typeBeats(page: Page, frets: number[]): Promise<void> {
-  for (const [index, fret] of frets.entries()) {
+  await startInput(page);
+  await page.keyboard.press("Shift+Digit3");
+  for (const fret of frets) {
     await page.keyboard.press(String(fret));
-    if (index === 0) {
-      await page.keyboard.press("+");
-      await page.keyboard.press("+");
-    }
     await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(20);
   }
@@ -363,4 +403,24 @@ export async function originalShown(page: Page): Promise<void> {
   await expect(image).toHaveCount(1);
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+}
+
+/** A box of the page, in its pixels. */
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Where the cursor is drawn now: on its line, a staff space high (a string's, on a TAB), which is two lines of the cursor. */
+export async function cursorBox(page: Page): Promise<Box> {
+  const box = await page.locator("[data-cursor]").boundingBox();
+  expect(box).not.toBeNull();
+  return box!;
+}
+
+/** The middle of a box, or a point `lines` lines of the cursor below it (above it for less than 0). */
+export function middleOf(box: Box, lines = 0, stepsInBox = 2): { x: number; y: number } {
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 + (lines * box.height) / stepsInBox };
 }

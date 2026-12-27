@@ -14,15 +14,14 @@ import {
   DYNAMICS,
   flagsOf,
   insertBars,
-  insertBeat,
   LOCAL,
   MAIN_VOICE,
   type NewPart,
   type NoteJSON,
   type NoteValue,
   readScore,
-  setNote,
   voiceKey,
+  writeBeat,
 } from "@studio/score-model";
 import * as Y from "yjs";
 
@@ -69,7 +68,7 @@ const PERF_PARTS: NewPart[] = STAFFED ? PERF_BAND : BAND;
 
 type Notes = Record<string, NoteJSON>;
 type Markings = NonNullable<BeatWrite["set"]>;
-/** A beat to append: its note value, its notes and, if any, its markings. */
+/** A beat to write: its note value, its notes and, if any, its markings. */
 type NewBeat = [NoteValue, Notes] | [NoteValue, Notes, Markings | undefined];
 
 /** Put these markings on a beat (stroke, slap, pop, dynamic, text). */
@@ -86,13 +85,13 @@ const LOWER_STAFF = voiceKey(1, 0);
  */
 const SYLLABLES = ["我", "們", "一", "起", "sing-", "ing", "", "唱"];
 
-/** Append beats to a bar of a part, each with its notes and markings: to the first voice unless told otherwise. */
+/** Write beats into an empty voice of a bar of a part, one after another from its start, each with its notes and markings: into the first voice unless told otherwise. */
 function write(doc: Y.Doc, partId: string, barId: string, beats: NewBeat[], voice?: string): void {
-  let cursor: Cursor = voice === undefined ? cursorAt(doc, partId, barId) : { ...cursorAt(doc, partId, barId), voice, beatId: null, at: "after" };
+  let cursor: Cursor = voice === undefined ? cursorAt(doc, partId, barId) : { ...cursorAt(doc, partId, barId), voice };
   for (const [value, notes, markings] of beats) {
-    cursor = insertBeat(doc, { ...cursor, at: "after" }, { value });
-    for (const [key, note] of Object.entries(notes)) setNote(doc, cursor, key, note);
-    if (markings !== undefined) cursor = changeBeatAt(doc, cursor, marked(markings));
+    const { written, cursor: next } = writeBeat(doc, cursor, { value }, notes)!;
+    if (markings !== undefined) changeBeatAt(doc, written, marked(markings));
+    cursor = next;
   }
 }
 
@@ -106,8 +105,8 @@ export interface DemoOptions {
 }
 
 /**
- * A short band score. Bar 1 and 2 hold music in every part, bar 3 is half filled (it is
- * completed with rests on the page) and the rest is empty.
+ * A short band score. Bar 1 and 2 hold music in every part, bar 3 is half filled (the
+ * time after is a rest) and the rest is empty.
  */
 function seedDemo(doc: Y.Doc, { bars, parts }: DemoOptions): void {
   doc.transact(() => {
@@ -318,7 +317,7 @@ function seedDrumVoices(doc: Y.Doc): void {
     createScore(doc, DRUM_VOICES_TITLE);
     const [first, second, third] = insertBars(doc, { after: null, count: 4 }) as [string, string, string, string];
     const partId = addPart(doc, { name: "Drums", kind: "percussion", program: 0 });
-    /** Append beats to a voice of a bar. */
+    /** Write beats into a voice of a bar. */
     const voice = (barId: string, key: string, beats: NewBeat[]) => write(doc, partId, barId, beats, key);
     const hands = Array.from({ length: 8 }, (_, index): NewBeat => [8, p(hiHatClosed.id, ...(index % 4 === 2 ? [snare.id] : []))]);
     voice(first, MAIN_VOICE, hands);
@@ -391,8 +390,7 @@ export function stavesScore(): SeededScore {
         addPart(doc, { name: "Guitar", kind: "pitched", program: 25, staves: [{ clef: "treble-8vb" }] }),
       ];
       for (const { part, voice, value, notes } of STAVES_VOICES) {
-        let cursor: Cursor = { ...cursorAt(doc, partIds[part]!, barId!), voice };
-        for (const [pitch] of notes) cursor = setNote(doc, insertBeat(doc, { ...cursor, at: "after" }, { value }), `n${pitch}`, {});
+        write(doc, partIds[part]!, barId!, notes.map(([pitch]): NewBeat => [value, { [`n${pitch}`]: {} }]), voice);
       }
     }, LOCAL),
   );

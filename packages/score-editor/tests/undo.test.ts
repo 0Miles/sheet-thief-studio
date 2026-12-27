@@ -1,45 +1,15 @@
-// Undo and redo (docs/spec/commands.md, section 8): every combination of each platform, and every
-// command, the title of the score among them, one undo step each.
-import {
-  addPart,
-  appendBar,
-  type BeatChange,
-  changeBeatAt,
-  changeBeatsOnSelection,
-  clearNotes,
-  type Cursor,
-  cursorAt,
-  deleteBarsAt,
-  deleteBeat,
-  deleteNote,
-  deleteSelection,
-  docToJson,
-  dotCycle,
-  durationStep,
-  dynamicCycle,
-  insertBarAt,
-  insertBars,
-  insertBeat,
-  type Selection,
-  setDuration,
-  setFret,
-  setNote,
-  setTempo,
-  setText,
-  setTimeSig,
-  setTitle,
-  slapPopCycle,
-  strokeCycle,
-  techniqueToggle,
-  toggleAt,
-  toggleOnSelection,
-  tripletToggle,
-} from "@studio/score-model";
-import { expect, test } from "vitest";
-import type * as Y from "yjs";
+// Undo and redo (docs/spec/commands.md, section 8): every combination of each platform, every
+// command one undo step, the title of the score among them, where typing is after each, and only
+// what this member did.
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
-import { band } from "./band";
-import { otherMember } from "./support";
+import { deleteBarsAt, LOCAL, partsOf, setFret, setTitle, writeBeat } from "@studio/score-model";
+import { describe, expect, test, vi } from "vitest";
+
+import type { EditorAction, EditorSession, HistoryState } from "../src/index";
+import { band, GUITAR, KEYS } from "./band";
+import { another, type Instrument, member, type MemberOptions, PLATFORMS, undoEach } from "./support";
 
 const UNDO = {
   other: [{ code: "KeyZ", ctrlKey: true }],
@@ -53,104 +23,308 @@ const REDO = {
   mac: [{ code: "KeyZ", metaKey: true, shiftKey: true }],
 } as const;
 
-test.each([
-  ["Windows and Linux", "other", UNDO.other, REDO.other],
-  ["a Mac", "mac", UNDO.mac, REDO.mac],
-] as const)("on %s, each combination of undo and of redo takes back and does again the member's last command", (_, platform, undoKeys, redoKeys) => {
-  for (const undoKey of undoKeys) {
-    for (const redoKey of redoKeys) {
-      const { session, press, beats } = band(platform);
-      press("r", { shiftKey: true });
-      expect(beats("guitar", 0)[0]!.notes).toEqual({});
+test.each(PLATFORMS)("on %s, each combination of undo and of redo takes back and does again the member's last command", (platform) => {
+  for (const undoKey of UNDO[platform]) {
+    for (const redoKey of REDO[platform]) {
+      const { session, type, shown } = member({ platform, given: "s1=5/4" });
+      type("Delete");
       expect(session.press(undoKey)).toBe(true);
-      expect(beats("guitar", 0)[0]!.notes).toEqual({ s1: { fret: 5 } });
+      expect(shown()).toBe("s1=5/4 _/4 _/2 | ");
       expect(session.press(redoKey)).toBe(true);
-      expect(beats("guitar", 0)[0]!.notes).toEqual({});
+      expect(shown()).toBe("r/4 _/4 _/2 | ");
     }
   }
 });
 
 test.each([
-  ["a Mac", "mac", [{ code: "KeyZ", ctrlKey: true }, { code: "KeyY", metaKey: true }, { code: "KeyY", ctrlKey: true }, { code: "KeyZ", ctrlKey: true, shiftKey: true }]],
-  ["Windows and Linux", "other", [{ code: "KeyZ", metaKey: true }, { code: "KeyZ", ctrlKey: true, altKey: true }, { code: "KeyY", ctrlKey: true, shiftKey: true }, { code: "KeyZ", metaKey: true, shiftKey: true }]],
-] as const)("on %s, the other platform's undo and redo, and the combinations with one more modifier, do nothing", (_, platform, keys) => {
-  const { session, press, beats } = band(platform);
-  press("r", { shiftKey: true });
+  ["mac", [{ code: "KeyZ", ctrlKey: true }, { code: "KeyY", metaKey: true }, { code: "KeyY", ctrlKey: true }, { code: "KeyZ", ctrlKey: true, shiftKey: true }]],
+  ["other", [{ code: "KeyZ", metaKey: true }, { code: "KeyZ", ctrlKey: true, altKey: true }, { code: "KeyY", ctrlKey: true, shiftKey: true }, { code: "KeyZ", metaKey: true, shiftKey: true }]],
+] as const)("on %s, the other platform's undo and redo, and the combinations with one more modifier, do nothing", (platform, keys) => {
+  const { session, type, shown } = member({ platform, given: "s1=5/4" });
+  type("Delete");
   for (const key of keys) expect(session.press(key)).toBe(false);
-  expect(beats("guitar", 0)[0]!.notes).toEqual({});
+  expect(shown()).toBe("r/4 _/4 _/2 | ");
   // Undone, there is nothing a stray redo could do again.
-  session.press(UNDO[platform][0]);
+  type("Ctrl+Z");
   for (const key of keys) expect(session.press(key)).toBe(false);
-  expect(beats("guitar", 0)[0]!.notes).toEqual({ s1: { fret: 5 } });
+  expect(shown()).toBe("s1=5/4 _/4 _/2 | ");
 });
 
-/** A command of score-model, run as the member would (with origin LOCAL), at the cursor of the band score. */
-type Command = (doc: Y.Doc, at: { cursor: Cursor; beats: Selection; bars: Selection; partId: string; barIds: string[] }) => unknown;
-
-const COMMANDS: [string, Command][] = [
-  ["setFret", (doc, { cursor }) => setFret(doc, cursor, 7)],
-  ["setNote", (doc, { cursor }) => setNote(doc, cursor, "s2", { fret: 3 })],
-  ["insertBeat", (doc, { cursor }) => insertBeat(doc, cursor)],
-  ["deleteNote", (doc, { cursor }) => deleteNote(doc, cursor)],
-  ["deleteBeat", (doc, { cursor }) => deleteBeat(doc, cursor)],
-  ["deleteSelection on beats", (doc, { cursor, beats }) => deleteSelection(doc, beats, cursor)],
-  ["deleteSelection on bars", (doc, { cursor, bars }) => deleteSelection(doc, bars, cursor)],
-  ["setDuration", (doc, { cursor }) => setDuration(doc, cursor, { value: 8, dots: 1 })],
-  ...([durationStep(1), durationStep(-1), dotCycle, tripletToggle, clearNotes, strokeCycle, slapPopCycle, dynamicCycle] as BeatChange<unknown>[]).map((change, index): [string, Command] => [`changeBeatAt #${index}`, (doc, { cursor }) => changeBeatAt(doc, cursor, change)]),
-  ...([durationStep(1), dotCycle, tripletToggle, clearNotes, dynamicCycle] as BeatChange<unknown>[]).map((change, index): [string, Command] => [`changeBeatsOnSelection #${index}`, (doc, { cursor, bars }) => changeBeatsOnSelection(doc, bars, cursor, change)]),
-  ["setText", (doc, { cursor }) => setText(doc, cursor, "Am7")],
-  ["toggleAt", (doc, { cursor }) => toggleAt(doc, cursor, "s1", techniqueToggle("vibrato"))],
-  ["toggleOnSelection", (doc, { cursor, beats }) => toggleOnSelection(doc, beats, cursor, techniqueToggle("accent"))],
-  ["insertBars", (doc, { barIds }) => insertBars(doc, { after: barIds[0]!, count: 2 })],
-  ["insertBarAt before", (doc, { cursor }) => insertBarAt(doc, cursor, "before")],
-  ["insertBarAt after", (doc, { cursor }) => insertBarAt(doc, cursor, "after")],
-  ["appendBar", (doc, { cursor }) => appendBar(doc, cursor)],
-  ["deleteBarsAt", (doc, { cursor }) => deleteBarsAt(doc, cursor, null)],
-  ["deleteBarsAt on bars", (doc, { cursor, bars, barIds }) => deleteBarsAt(doc, cursor, { ...bars, kind: "bars", anchorBarId: barIds[0]!, focusBarId: barIds[1]! })],
-  ["setTimeSig", (doc, { cursor }) => setTimeSig(doc, cursor, null, { numerator: 7, denominator: 8 })],
-  ["setTimeSig on bars", (doc, { cursor, bars }) => setTimeSig(doc, cursor, bars, { numerator: 7, denominator: 8 })],
-  ["setTempo", (doc, { cursor }) => setTempo(doc, cursor, 72)],
-  ["addPart", (doc) => addPart(doc, { name: "Bass", kind: "fretted", tuning: [43, 38, 33, 28] })],
-  ["setTitle", (doc) => setTitle(doc, "新的標題")],
+/** Every action that changes the score, and what it is done on. */
+const ACTIONS: [Instrument, given: string, EditorAction[]][] = [
+  [
+    "pitched",
+    "C5/4 C5/4 E5/2",
+    [
+      { effect: "pitch", letter: "G", chord: false },
+      { effect: "pitch", letter: "G", chord: true },
+      { effect: "interval", interval: 3 },
+      { effect: "accidental", accidental: "sharp" },
+      ...(["rest", "shorter", "longer", "shorterDotted", "longerDotted", "repeat", "delete", "up", "down", "octaveUp", "octaveDown", "stepUp", "stepDown", "nextDynamic", "fermata", "slur", "accent", "staccato"] as const).map((effect) => ({ effect })),
+      { effect: "duration", value: 8 },
+      { effect: "dots", dots: 1 },
+      { effect: "dots", dots: 2 },
+      { effect: "tuplet", actual: 3 },
+      { effect: "articulation", articulation: "tenuto" },
+      { effect: "dynamic", dynamic: "ff" },
+      { effect: "hairpin", hairpin: "crescendo" },
+      { effect: "grace", grace: "acciaccatura" },
+      ...(["insertBarBefore", "insertBarAfter", "appendBar", "deleteBars"] as const).map((effect) => ({ effect })),
+    ],
+  ],
+  [
+    "fretted",
+    "s2=5/4 s2=7/4 s2=7/2",
+    [
+      { effect: "fretDigit", digit: 3 },
+      { effect: "fret", fret: 24 },
+      ...(["tie", "stringUp", "stringDown", "dead", "ghost", "vibrato", "palmMute", "letRing", "tap", "legato", "slideOut", "slideIn", "bend", "harmonic", "stroke", "slapPop"] as const).map((effect) => ({ effect })),
+      { effect: "setSlideOut", slide: "shift" },
+      { effect: "setSlideIn", slide: "inBelow" },
+      { effect: "setHarmonic", harmonic: "natural" },
+      { effect: "setBend", bend: { type: "bend", semitones: 1 } },
+      { effect: "setStroke", stroke: "down" },
+      { effect: "setSlapPop", slapPop: "pop" },
+    ],
+  ],
+  [
+    "percussion",
+    "kick/4 snare/4 kick/2",
+    [
+      { effect: "drum", piece: "crash", chord: false },
+      { effect: "drum", piece: "crash", chord: true },
+      { effect: "ghost" },
+      { effect: "accent" },
+    ],
+  ],
 ];
 
-test.each(COMMANDS)("%s is undone in one step with Ctrl+Z, and done again with Ctrl+Y", (_, command) => {
-  const { doc, session, partIds, barIds } = band();
-  const cursor = cursorAt(doc, partIds.guitar, barIds[0]!);
-  const beats: Selection = { kind: "beats", partId: partIds.guitar, barId: barIds[0]!, voice: "0:0", anchorBeatId: cursor.beatId!, focusBeatId: cursor.beatId! };
-  const bars: Selection = { kind: "bars", partId: partIds.keys, anchorBarId: barIds[0]!, focusBarId: barIds[2]! };
-  const before = docToJson(doc);
-  command(doc, { cursor, beats, bars, partId: partIds.guitar, barIds });
-  const after = docToJson(doc);
-  expect(after).not.toEqual(before);
-  expect(session.press({ code: "KeyZ", ctrlKey: true })).toBe(true);
-  expect(docToJson(doc)).toEqual(before);
-  session.press({ code: "KeyY", ctrlKey: true });
-  expect(docToJson(doc)).toEqual(after);
+describe.each(ACTIONS)("on a part of kind %s", (instrument, given, actions) => {
+  test.each(actions)("%o is one undo step, on a note, and over a selection", (action) => {
+    for (const before of ["→", "Home Shift+→"]) {
+      const { type, session, json } = member({ parts: [instrument], given });
+      type(before);
+      const was = json();
+      expect(session.run(action)).toBe(true);
+      expect(json()).not.toEqual(was);
+      undoEach(session, json, [was]);
+    }
+  });
 });
 
-test.each(["other", "mac"] as const)("on %s, a change of the title is undone and done again, and so is a change of the title right after a key", (platform) => {
-  const { doc, session, press, beats } = band(platform);
+test.each([
+  ["setText", (session: EditorSession) => session.setText(session.cursor!, "Am7")],
+  ["setTimeSig", (session: EditorSession) => session.setTimeSig({ numerator: 7, denominator: 8 })],
+  ["setTempo", (session: EditorSession) => session.setTempo(72)],
+  ["setTitle", (session: EditorSession) => session.setTitle("新的標題")],
+  ["placeNote", (session: EditorSession) => session.run({ effect: "input" }) && session.placeNote(session.cursor!)],
+] as const)("%s is one undo step", (_, run) => {
+  const { session, json } = band();
+  const was = json();
+  expect(run(session)).toBe(true);
+  undoEach(session, json, [was]);
+});
+
+test("an action that changes nothing makes no step: a mark already so, a note at the end of the range, a refusal", () => {
+  const { session, type, shown } = member({ given: "s1=0/4" });
+  type("↓");
+  session.run({ effect: "setStroke", stroke: null });
+  session.run({ effect: "dynamic", dynamic: null });
+  session.run({ effect: "removeTuplet" });
+  type("Ctrl+4 Ctrl+↑");
+  expect(shown()).toBe("s1=0/4 _/4 _/2 | ");
+  expect(session.canUndo).toBe(false);
+});
+
+describe("where typing is after undo and redo", () => {
+  test("in input mode, back where the step was typed, and on after it again, Shift adding to the beat before", () => {
+    const { type, place, shown, mode } = member({ parts: ["pitched"] });
+    type("N C D 4 Home Ctrl+→");
+    expect(place()).toMatch(/^1:0 /);
+    type("Ctrl+Z");
+    // The D was typed on the second quarter, with the cursor on the line of the C.
+    expect(place()).toBe("0:1/4 @3");
+    // What the next note lasts is no part of the step.
+    expect(mode()).toBe("input 8");
+    type("Shift+E");
+    expect(shown()).toBe("C5+E5/4 _/4 _/2 | ");
+    type("Ctrl+Z Ctrl+Z");
+    expect(place()).toBe("0:0 @4");
+    type("Ctrl+Y");
+    expect(place()).toBe("0:1/4 @3");
+    expect(shown()).toBe("C5/4 _/4 _/2 | ");
+  });
+
+  test("in normal mode the cursor stays on what is selected, on a note there; a selection ends", () => {
+    const { type, place, selected } = member({ given: "s1=5/4 s1=6/4 s1=7/4" });
+    type("9 → → Shift+← Ctrl+Z");
+    expect(place()).toBe("0:1/4 @1");
+    expect(selected()).toBeNull();
+    type("Shift+→ Ctrl+Y");
+    expect(place()).toBe("0:1/2 @1");
+    expect(selected()).toBeNull();
+  });
+
+  test("in normal mode the note a step moved stays the one selected, wherever in its chord it was", () => {
+    // Moved past the other note of the chord, which is the nearer one to where it went.
+    const staff = member({ parts: ["pitched"], given: "C5+E5/4", line: 3 });
+    staff.type("Ctrl+↑");
+    const above = staff.place();
+    staff.type("Ctrl+Z");
+    expect(staff.shown()).toBe("C5+E5/4 _/4 _/2 | ");
+    expect(staff.place()).toBe("0:0 @3");
+    staff.type("Ctrl+Y");
+    expect(staff.place()).toBe(above);
+    staff.type("Ctrl+Z ↑");
+    expect(staff.shown().split("/")[0]!.split("+").sort()).toEqual(["C#5", "E5"]);
+
+    const twice = member({ parts: ["pitched"], given: "C5+E5/4", line: 3 });
+    twice.type("Ctrl+↑ Ctrl+↑ Ctrl+Z Ctrl+Z");
+    expect(twice.place()).toBe("0:0 @3");
+    const every = member({ parts: ["pitched"], given: "C5+E5/4 D5/4", line: 3 });
+    every.type("→ Shift+← Ctrl+↑ Ctrl+Z");
+    expect(every.shown()).toBe("C5+E5/4 D5/4 _/2 | ");
+    expect(every.selected()).toBeNull();
+
+    const tab = member({ given: "s1=5+s3=9/4", line: 3 });
+    tab.type("Ctrl+↑");
+    expect(tab.place()).toBe("0:0 @2");
+    tab.type("Ctrl+Z ↑");
+    expect(tab.place()).toBe("0:0 @3");
+    expect(tab.shown().split("/")[0]!.split("+").sort()).toEqual(["s1=5", "s3=10"]);
+  });
+
+  test("in normal mode a note taken out of its chord is selected again once it is back; one the member went to since stays selected", () => {
+    const { type, place } = member({ given: "s1=5+s3=9+s4=9/4", line: 3 });
+    type("Delete");
+    expect(place()).toBe("0:0 @4");
+    type("Ctrl+Z");
+    expect(place()).toBe("0:0 @3");
+    type("Delete Alt+↑ Ctrl+Z");
+    expect(place()).toBe("0:0 @1");
+  });
+
+  test("a note moved in input mode is the one selected after Esc and undo", () => {
+    const { type, place, shown } = member({ parts: ["pitched"] });
+    type("N C Shift+E Alt+↓ Ctrl+↑ Esc Ctrl+Z");
+    expect(shown()).toBe("C5+E5/4 _/4 _/2 | ");
+    expect(place()).toBe("0:0 @3");
+  });
+
+  test("in input mode a step not typed in it leaves the cursor where the next note goes", () => {
+    const { type, place } = member({ parts: ["pitched"], given: "C5/4" });
+    type("↑ Ctrl+→ N");
+    const there = place();
+    expect(there).toMatch(/^1:0 /);
+    type("Ctrl+Z");
+    expect(place()).toBe(there);
+  });
+
+  test("the bar a step was typed in gone meanwhile, at the start of the score", () => {
+    const mine = member({ parts: ["pitched"], bars: 3 });
+    mine.type("Ctrl+→ N");
+    mine.session.setPartName(mine.partIds[0]!, "主唱");
+    mine.type("Ctrl+→");
+    const theirs = another(mine);
+    deleteBarsAt(theirs.doc, theirs.at("0", { bar: 1 }), null);
+    theirs.send();
+    expect(mine.place()).toMatch(/^1:0 /);
+    mine.type("Ctrl+Z");
+    expect(mine.json().parts[0]!.name).toBe("pitched");
+    expect(mine.place()).toMatch(/^0:0 /);
+  });
+});
+
+test("the member is told when there comes or ceases to be something to undo or redo, and only then", () => {
+  const { session, type } = member({ given: "s1=5/4" });
+  const told: HistoryState[] = [];
+  session.onHistory((state) => told.push(state));
+  type("6 7 8");
+  expect(told).toEqual([{ canUndo: true, canRedo: false }]);
+  expect([session.canUndo, session.canRedo]).toEqual([true, false]);
+  type("Ctrl+Z");
+  type("Ctrl+Z Ctrl+Z");
+  expect(told.at(-1)).toEqual({ canUndo: false, canRedo: true });
+  // A new change: what was undone is not done again.
+  type("9");
+  expect(told.at(-1)).toEqual({ canUndo: true, canRedo: false });
+  expect([session.canUndo, session.canRedo]).toEqual([true, false]);
+});
+
+test("the title changed elsewhere on the page is a step of its own, right after a key too", () => {
+  const { doc, type, json, shown } = member({ given: "s1=5/4" });
   setTitle(doc, "第一版");
-  press("r", { shiftKey: true });
+  type("Delete");
   setTitle(doc, "第二版");
-  const title = () => docToJson(doc).title;
-  session.press(UNDO[platform][0]);
-  expect(title()).toBe("第一版");
-  expect(beats("guitar", 0)[0]!.notes).toEqual({});
-  session.press(UNDO[platform][0]);
-  session.press(UNDO[platform][0]);
-  expect(title()).toBe("Band");
-  session.press(REDO[platform][0]);
-  expect(title()).toBe("第一版");
+  type("Ctrl+Z");
+  expect(json().title).toBe("第一版");
+  expect(shown()).toBe("r/4 _/4 _/2 | ");
+  type("Ctrl+Z Ctrl+Z");
+  expect(json().title).toBe("Demo");
+  type("Ctrl+Y");
+  expect(json().title).toBe("第一版");
 });
 
-test("undo takes back only this member's changes: the title another member gave stays", () => {
-  const { doc, session } = band();
-  setTitle(doc, "我的");
-  const { other, send } = otherMember(doc);
-  setTitle(other, "別人的");
-  send();
-  session.press({ code: "KeyZ", ctrlKey: true });
-  expect(docToJson(doc).title).toBe("別人的");
+test.each<[string, MemberOptions, keys: string, states: string[]]>([
+  // A note taken away, put back and that undone, then something else typed.
+  ["a note moved from its line, added there again", { parts: ["pitched"], given: "B4/4" }, "Alt+Shift+↓ Shift+B Ctrl+Z → Ctrl+D", ["A4/4 _/4 _/2 | ", "B4/4 _/4 _/2 | "]],
+  ["a fret deleted, typed again", { given: "s1=5/4" }, "Delete 7 Ctrl+Z → Ctrl+D", ["r/4 _/4 _/2 | ", "s1=5/4 _/4 _/2 | "]],
+  ["two digits typed over a fret", { given: "s1=5/4" }, "Delete 5 1 ~2 Ctrl+Z → Ctrl+D", ["s1=5/4 _/4 _/2 | ", "r/4 _/4 _/2 | ", "s1=5/4 _/4 _/2 | "]],
+  ["a rest deleted, written again", { parts: ["percussion"], given: "r/4" }, "Delete 5 Ctrl+Z → Ctrl+D", [" | ", "r/4 _/4 _/2 | "]],
+])("after a change undone and another made instead, undo goes on through all there was before: %s", (_, options, keys, states) => {
+  const { session, type, shown } = member(options);
+  type(keys);
+  undoEach(session, shown, states);
+});
+
+test("undo takes back only this member's changes: another's title, notes and bars stay", () => {
+  const mine = band();
+  setTitle(mine.doc, "我的");
+  mine.type("7");
+  const theirs = another(mine);
+  setTitle(theirs.doc, "別人的");
+  setFret(theirs.doc, theirs.at("0", { line: 4 }), 9);
+  theirs.session.moveTo(theirs.at("0", KEYS));
+  theirs.session.insertBar("before");
+  theirs.send();
+  mine.type("Ctrl+Z Ctrl+Z");
+  expect(mine.session.canUndo).toBe(false);
+  expect(mine.json().title).toBe("別人的");
+  expect(mine.shown(GUITAR)).toBe(" | s1=5+s4=9/2 s1=7/4 _/4 |  | s1=5/1");
+});
+
+test("a change of this page's of several commands in one transaction is one step", () => {
+  const { doc, at, session, shown } = member();
+  doc.transact(() => {
+    writeBeat(doc, at("0"), { value: 4 }, { s1: { fret: 1 } });
+    writeBeat(doc, at("1/4"), { value: 4 }, { s1: { fret: 2 } });
+  }, LOCAL);
+  undoEach(session, shown, [" | "]);
+});
+
+test("two digits typed over a fret the first of them already is, are one step, apart from the one before", () => {
+  const { session, type, shown } = member();
+  type("1 7 1 1 ~2");
+  undoEach(session, shown, ["s1=1/4 _/4 _/2 | ", "s1=7/4 _/4 _/2 | ", "s1=1/4 _/4 _/2 | ", " | "]);
+});
+
+test("undone and done again, over and over, a step keeps nothing of the times between: the parts brought back and taken away again are let go", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  const { doc, session, partIds, type } = member({ parts: ["fretted", "fretted"], given: "s1=5/4" });
+  // A step before, which goes on meaning the beat in it.
+  type("7");
+  session.deletePart(partIds[0]!);
+  const between: WeakRef<object>[] = [];
+  for (let round = 0; round < 10; round++) {
+    type("Ctrl+Z");
+    between.push(new WeakRef(partsOf(doc).get(partIds[0]!)!));
+    type("Ctrl+Y");
+  }
+  type("Ctrl+Z");
+  await vi.waitFor(() => {
+    collect();
+    // The last one may still be held by the step that would delete it again.
+    expect(between.slice(0, -1).filter((part) => part.deref() !== undefined)).toHaveLength(0);
+  });
 });

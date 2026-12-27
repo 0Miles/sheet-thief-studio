@@ -2,28 +2,44 @@
 // One way only: nothing built here is ever written back to the score.
 import * as alphaTab from "@coderline/alphatab";
 import {
-  DEFAULT_TEMPO,
-  drawnAccidentalOf,
+  type Articulation,
+  barLength,
   type BarJSON,
-  barTicks,
   beatAfter,
   type BeatJSON,
   type BendType,
-  type Harmonic,
   beatTicks,
+  DEFAULT_TEMPO,
+  drawnAccidentalOf,
   DYNAMICS,
+  EXCLUSIVE_ARTICULATIONS,
+  type FilledBeat,
+  filledBeats,
+  type GraceJSON,
+  type GraceType,
+  type Hairpin,
+  type Harmonic,
   type KeySignature,
   keySigsOf,
+  lengthOf,
   linkReaches,
   linksOn,
   type NoteJSON,
   type NoteValue,
   type PartJSON,
+  positionKey,
+  positionOf,
   type ScoreJSON,
   type SlideIn,
   type SlideOut,
   slideGoesOn,
+  splitLength,
   type Staff,
+  staffAndVoiceOf,
+  tieContinues,
+  UNITS,
+  type VoiceAddress,
+  voiceKey,
   WHOLE,
 } from "@studio/score-model";
 
@@ -39,8 +55,6 @@ type AtDynamic = alphaTab.model.DynamicValue;
 
 const { model } = alphaTab;
 
-const NOTE_VALUES: readonly NoteValue[] = [1, 2, 4, 8, 16, 32, 64];
-
 /** Where a beat of the score sits in the alphaTab model, by index. */
 export interface BeatAddress {
   track: number;
@@ -50,42 +64,92 @@ export interface BeatAddress {
   beat: number;
 }
 
+/** A place of the score: a voice of a bar, and a position in it (`positionKey`). */
+export interface Place extends VoiceAddress {
+  at: string;
+}
+
+/** The time an alphaTab beat stands for, in units from the start of its bar (`positionOf`). */
+export interface BeatTime {
+  at: number;
+  end: number;
+  /** A grace chord, which takes none of the bar: `at` and `end` are where the beat it comes before starts. */
+  grace?: true;
+  /** A beat of a tuplet. */
+  tuplet?: true;
+}
+
 export interface Projection {
   score: AtScore;
+  /** The score as it was projected last. */
+  json: ScoreJSON;
   /** Bar ids in score order: the index is the index of the alphaTab master bar. */
   barIds: string[];
   barIndex: Map<string, number>;
   /** Part ids in score order: the index is the index of the alphaTab track. */
   partIds: string[];
   partIndex: Map<string, number>;
-  /** Beat id to its place in the model. Rests added to fill a bar have no id and are not here. */
-  addresses: Map<string, BeatAddress>;
-  /** `track:staff:bar:voice` to the ids of the beats of that voice, in order. */
-  voiceBeatIds: Map<string, string[]>;
+  /**
+   * The beats of each alphaTab voice, by index as alphaTab has them, under `drawnVoiceKey`: those
+   * of the score, their grace chords, and the rests where nothing is written. A second voice with
+   * nothing written in it, which draws nothing, has none.
+   */
+  times: Map<string, BeatTime[]>;
 }
 
-export function voiceKey(track: number, staff: number, bar: number, voice: number): string {
+/** The key of a voice of the alphaTab model in `Projection.times`. */
+export function drawnVoiceKey(track: number, staff: number, bar: number, voice: number): string {
   return `${track}:${staff}:${bar}:${voice}`;
 }
 
-/** The alphaTab beat of a beat of the score, or null when it is not in the projection. */
-export function beatOf(projection: Projection, beatId: string): AtBeat | null {
-  const at = projection.addresses.get(beatId);
-  if (at === undefined) return null;
+/**
+ * The beats a voice of the score is found by, with the index of their alphaTab voice: its own, or
+ * those of the first voice of its staff while nothing is written in it (`placesIn`, score-model).
+ */
+export function timesOf(projection: Projection, track: number, staff: number, bar: number, voice: number): { voice: number; times: BeatTime[] } {
+  const own = projection.times.get(drawnVoiceKey(track, staff, bar, voice)) ?? [];
+  if (own.length > 0 || voice === 0) return { voice, times: own };
+  return { voice: 0, times: projection.times.get(drawnVoiceKey(track, staff, bar, 0)) ?? [] };
+}
+
+/** Where in the alphaTab model the beat is that starts at a place, a rest nobody wrote as well; null where none starts. */
+export function addressOf(projection: Projection, place: Place): BeatAddress | null {
+  const track = projection.partIndex.get(place.partId);
+  const bar = projection.barIndex.get(place.barId);
+  if (track === undefined || bar === undefined) return null;
+  const [staff, voiceIndex] = staffAndVoiceOf(place.voice);
+  const { voice, times } = timesOf(projection, track, staff, bar, voiceIndex);
+  const at = positionOf(place.at);
+  const beat = times.findIndex((time) => !time.grace && time.at === at);
+  return beat < 0 ? null : { track, staff, bar, voice, beat };
+}
+
+/** The alphaTab beat that starts at a place of the score; null where none does. */
+export function beatOf(projection: Projection, place: Place): AtBeat | null {
+  const at = addressOf(projection, place);
+  if (at === null) return null;
   return projection.score.tracks[at.track]?.staves[at.staff]?.bars[at.bar]?.voices[at.voice]?.beats[at.beat] ?? null;
 }
 
-/** The id of the beat of the score an alphaTab beat stands for; null for a rest added to fill a bar. */
-export function beatIdOf(projection: Projection, beat: AtBeat): string | null {
+/** The time an alphaTab beat stands for; undefined for what fills a voice with nothing written in it. */
+export function timeOf(projection: Projection, beat: AtBeat): BeatTime | undefined {
   const bar = beat.voice.bar;
-  const ids = projection.voiceBeatIds.get(voiceKey(bar.staff.track.index, bar.staff.index, bar.index, beat.voice.index));
-  return ids?.[beat.index] ?? null;
+  return projection.times.get(drawnVoiceKey(bar.staff.track.index, bar.staff.index, bar.index, beat.voice.index))?.[beat.index];
 }
 
-/** "0:1" is the second voice of the first staff. */
-function parseVoice(key: string): { staff: number; voice: number } {
-  const [staff, voice] = key.split(":").map(Number);
-  return { staff: staff ?? 0, voice: voice ?? 0 };
+/** The place of the score an alphaTab beat stands for, for a grace chord that of its beat; null for what fills a voice with nothing written in it. */
+export function placeOf(projection: Projection, beat: AtBeat): Place | null {
+  const time = timeOf(projection, beat);
+  const bar = beat.voice.bar;
+  const partId = projection.partIds[bar.staff.track.index];
+  const barId = projection.barIds[bar.index];
+  if (time === undefined || partId === undefined || barId === undefined) return null;
+  return { partId, barId, voice: voiceKey(bar.staff.index, beat.voice.index), at: positionKey(time.at) };
+}
+
+/** How many ticks into its bar a position is (960 a quarter). */
+export function ticksInto(units: number): number {
+  return Math.round((units * WHOLE) / UNITS);
 }
 
 /**
@@ -96,7 +160,7 @@ function staffVoiceCounts(part: PartJSON): number[] {
   const counts = part.staves.map(() => 1);
   for (const voices of Object.values(part.content)) {
     for (const key of Object.keys(voices)) {
-      const { staff, voice } = parseVoice(key);
+      const [staff, voice] = staffAndVoiceOf(key);
       // A voice of a staff the part has not: the reading left it out already (schema.md, section 5).
       if (staff >= counts.length) continue;
       counts[staff] = Math.max(counts[staff] as number, voice + 1);
@@ -121,23 +185,6 @@ const CLEFS: Record<Staff["clef"], { clef: alphaTab.model.Clef; ottava: alphaTab
 /** The clef of a staff of a part, as its `staves` say: the staff is one of them (`staffVoiceCounts`). */
 function clefOf(part: PartJSON, staff: number): (typeof CLEFS)[Staff["clef"]] {
   return CLEFS[(part.staves[staff] as Staff).clef];
-}
-
-/**
- * Rests that fill a voice from `from` to `to` (ticks from the start of the bar), longest first
- * at each position that a rest of that length may start on. Stops where no plain rest fits
- * (inside an unfinished tuplet).
- */
-export function restsFilling(from: number, to: number): NoteValue[] {
-  const rests: NoteValue[] = [];
-  let at = from;
-  while (to - at >= WHOLE / 64) {
-    const value = NOTE_VALUES.find((item) => at % (WHOLE / item) === 0 && at + WHOLE / item <= to);
-    if (value === undefined) break;
-    rests.push(value);
-    at += WHOLE / value;
-  }
-  return rests;
 }
 
 /** The mode that draws each accidental `drawnAccidentalOf` asks for; none asked, alphaTab's own. */
@@ -190,6 +237,23 @@ const BENDS: Record<BendType, { type: alphaTab.model.BendType; shape: [offset: n
   preBendRelease: { type: model.BendType.PrebendRelease, shape: [[0, 1], [15, 0]] },
 };
 
+/** The accents alphaTab has one of at most on a note, as the score does (`EXCLUSIVE_ARTICULATIONS`). */
+const ACCENTUATIONS: Record<Exclude<Articulation, "staccato">, alphaTab.model.AccentuationType> = {
+  marcato: model.AccentuationType.Heavy,
+  accent: model.AccentuationType.Normal,
+  tenuto: model.AccentuationType.Tenuto,
+};
+
+const GRACE_TYPES: Record<GraceType, alphaTab.model.GraceType> = {
+  acciaccatura: model.GraceType.BeforeBeat,
+  appoggiatura: model.GraceType.OnBeat,
+};
+
+const HAIRPINS: Record<Hairpin, alphaTab.model.CrescendoType> = {
+  crescendo: model.CrescendoType.Crescendo,
+  decrescendo: model.CrescendoType.Decrescendo,
+};
+
 /** The harmonic value of a pinch or artificial harmonic: an octave over the fretted note. */
 const HARMONIC_OCTAVE = 12;
 
@@ -222,9 +286,11 @@ function projectBend(note: AtNote, { type, semitones }: NonNullable<NoteJSON["be
  * articulation id, see drums.ts), "n61" a MIDI pitch. A link (legato, a slide out legato or
  * shift) is projected only when `after`, the beat after the note's, holds a note on its string,
  * the note it goes on to: alphaTab would look on past rests and draw it to a later note, where
- * the score has a dangling link (docs/spec/flags.md).
+ * the score has a dangling link (docs/spec/flags.md). So is a tie only when `before`, the beat just
+ * before, holds the note it goes on from: alphaTab would hold an earlier one on over the rests
+ * between, and not strike this one.
  */
-function projectNote(part: PartJSON, key: string, json: NoteJSON, after: BeatJSON | undefined): AtNote | null {
+function projectNote(part: PartJSON, key: string, json: NoteJSON, before: FilledBeat | undefined, after: FilledBeat | undefined): AtNote | null {
   const number = Number(key.slice(1));
   if (!Number.isInteger(number)) return null;
   const note = new model.Note();
@@ -243,11 +309,12 @@ function projectNote(part: PartJSON, key: string, json: NoteJSON, after: BeatJSO
   } else {
     return null;
   }
-  if (json.tie) note.isTieDestination = true;
+  if (json.tie && tieContinues(part.kind, json, before?.notes[key])) note.isTieDestination = true;
   if (json.dead) note.isDead = true;
   if (json.ghost) note.isGhost = true;
   if (json.staccato) note.isStaccato = true;
-  if (json.accent) note.accentuated = model.AccentuationType.Normal;
+  const accent = EXCLUSIVE_ARTICULATIONS.find((articulation) => json[articulation]);
+  if (accent) note.accentuated = ACCENTUATIONS[accent];
   if (json.letRing) note.isLetRing = true;
   if (json.palmMute) note.isPalmMute = true;
   if (json.vibrato) note.vibrato = model.VibratoType.Slight;
@@ -314,11 +381,47 @@ function rest(value: NoteValue, dynamic: AtDynamic): AtBeat {
   return beat;
 }
 
+/** The beats around a beat of a voice, over the barlines: where its ties come from and its links go. */
+interface Neighbours {
+  before: FilledBeat | undefined;
+  after: FilledBeat | undefined;
+}
+
+/** Whether a slur goes on from a beat to the one after it: marked so, and not to end on a rest. */
+function slurs(beat: FilledBeat | undefined, after: FilledBeat | undefined): boolean {
+  return beat?.slur === true && after !== undefined && (after.slur === true || Object.keys(after.notes).length > 0);
+}
+
+function addNotes(beat: AtBeat, part: PartJSON, notes: BeatJSON["notes"], { before, after }: Neighbours): void {
+  for (const [key, noteJson] of Object.entries(notes)) {
+    const note = projectNote(part, key, noteJson, before, after);
+    if (!note) continue;
+    beat.addNote(note);
+    // Tapping is the beat's in alphaTab: any note of the beat tapped taps it.
+    if (noteJson.tap) beat.tap = true;
+  }
+}
+
+/**
+ * The grace chord before a beat, a beat of its own in alphaTab, which draws it small and gives it
+ * no time in the bar (`settleTimes` says when it sounds); null when none of its notes fit the part.
+ * What runs over the beats runs over it too: alphaTab would end a slur on it, or a hairpin before it.
+ */
+function projectGrace(part: PartJSON, beat: FilledBeat, grace: GraceJSON, before: FilledBeat | undefined, dynamic: AtDynamic): AtBeat | null {
+  const atBeat = rest(8, dynamic);
+  atBeat.showDynamics = false;
+  atBeat.graceType = GRACE_TYPES[grace.type];
+  addNotes(atBeat, part, grace.notes, { before, after: beat });
+  if (beat.hairpin) atBeat.crescendo = HAIRPINS[beat.hairpin];
+  atBeat.isLegatoOrigin = slurs(before, beat);
+  return atBeat.isRest ? null : atBeat;
+}
+
 /**
  * A beat of the score, at `dynamic`: the one in force in its voice where it starts, its own when
- * it has one; drawn on it only when it has one. `after` is the beat after it, where its links go.
+ * it has one; drawn on it only when it has one.
  */
-function projectBeat(part: PartJSON, json: BeatJSON, after: BeatJSON | undefined, dynamic: AtDynamic): AtBeat {
+function projectBeat(part: PartJSON, json: FilledBeat, around: Neighbours, dynamic: AtDynamic): AtBeat {
   const beat = rest(json.value, dynamic);
   // A dynamic is drawn where it is written only: alphaTab would draw one where the dynamic in force
   // changes, and its own f on the first note of a voice that has none (`shouldCreateDynamicsGlyph`).
@@ -339,40 +442,123 @@ function projectBeat(part: PartJSON, json: BeatJSON, after: BeatJSON | undefined
   // One line of lyrics; a melisma's empty syllable is none (`[""]` would be a syllable of nothing),
   // and a `-` at the end is drawn as it is.
   if (json.lyric) beat.lyrics = [json.lyric];
-  for (const [key, noteJson] of Object.entries(json.notes)) {
-    const note = projectNote(part, key, noteJson, after);
-    if (!note) continue;
-    beat.addNote(note);
-    // Tapping is the beat's in alphaTab: any note of the beat tapped taps it.
-    if (noteJson.tap) beat.tap = true;
-  }
+  if (json.hairpin) beat.crescendo = HAIRPINS[json.hairpin];
+  // Only when there is a beat after it: alphaTab looks for where a slur ends past the last beat of
+  // the score, and throws.
+  beat.isLegatoOrigin = slurs(json, around.after);
+  // A note of the grace chord on the same string, or at the same pitch, comes between a tied note
+  // and the beat before: alphaTab would go on from it, and give a string its fret.
+  const before = json.grace && { ...json, notes: { ...around.before?.notes, ...json.grace.notes } };
+  addNotes(beat, part, json.notes, before ? { ...around, before } : around);
   return beat;
-}
-
-/** Where a bar sits in the score: what it takes from the bars around it. */
-interface BarPlace {
-  /** The bar after it, where the links of its last beats go (none for the last). */
-  next: BarJSON | undefined;
-  /** The key in force in it (docs/spec/schema.md, section 3). */
-  key: KeySignature;
-  /**
-   * How long a pickup bar is, in ticks: what its voices are filled to with rests; null for a
-   * full bar, filled to its time signature.
-   */
-  pickup: number | null;
 }
 
 export const KEY_SIGNATURE_TYPES = { major: model.KeySignatureType.Major, minor: model.KeySignatureType.Minor } as const;
 
+/** The beats of a voice of a bar (by its index) as they are drawn and played: those written, and rests where nothing is (`filledBeats`). */
+type Fill = (part: PartJSON, bar: number, voice: string) => FilledBeat[];
+
+/** `filledBeats` for the voices of a score, each filled once: a bar is asked for by the bars beside it too. None for a bar past either end. */
+function fillOf(json: ScoreJSON): Fill {
+  const filled = new Map<PartJSON, Map<string, FilledBeat[]>>();
+  return (part, index, voice) => {
+    const bar = json.bars[index];
+    if (bar === undefined) return [];
+    const ofPart = filled.get(part) ?? new Map<string, FilledBeat[]>();
+    filled.set(part, ofPart);
+    const key = `${index} ${voice}`;
+    const beats = ofPart.get(key) ?? filledBeats(part.content[bar.id]?.[voice] ?? [], bar);
+    ofPart.set(key, beats);
+    return beats;
+  };
+}
+
+/** From where to where a beat of the score lasts. */
+function timeOfBeat(beat: BeatJSON): BeatTime {
+  const at = positionOf(beat.at) ?? 0;
+  return { at, end: at + lengthOf(beat), ...(beat.tuplet && { tuplet: true }) };
+}
+
+/** Where the last of some beats to end does; 0 for none. */
+function endOf(beats: readonly BeatJSON[]): number {
+  return beats.reduce((end, beat) => Math.max(end, timeOfBeat(beat).end), 0);
+}
+
 /**
- * One bar of one staff of a part, with every voice the staff has. A dynamic holds from its beat
- * on, in its voice (docs/spec/schema.md, section 8): each voice starts at the dynamic in force at
- * the end of the same voice in `previous`, the bar before (none for the first). A dynamic written
- * on a rest is drawn on the next beat of its voice that is not a rest, in this bar or a later one,
- * unless one is written on that beat or a rest before it: alphaTab draws none on a rest (#97).
- * Returns the ids of its beats by voice.
+ * How long the first bar of a score is when it is a pickup (docs/spec/schema.md, section 3), in
+ * units: as long as its longest voice in any part, up to its time signature; with nothing in it, as
+ * long as its time signature. Null when it is a bar like any other.
  */
-function projectBar(part: PartJSON, bar: BarJSON, { next, key: keySig, pickup }: BarPlace, staff: number, voiceCount: number, previous: AtBar | undefined): { bar: AtBar; beatIds: string[][] } {
+function pickupOf(json: ScoreJSON, fill: Fill): number | null {
+  const bar = json.bars[0];
+  if (!bar?.anacrusis) return null;
+  const full = barLength(bar.timeSig);
+  const longest = Math.max(0, ...json.parts.flatMap((part) => Object.keys(part.content[bar.id] ?? {}).map((voice) => endOf(fill(part, 0, voice)))));
+  return longest > 0 ? Math.min(longest, full) : full;
+}
+
+/**
+ * The first bar of a score when it is a pickup: as long as `pickupOf` says. alphaTab would read that
+ * off its beats, those past the end of its time signature too, which sound under the bar after it as
+ * those of any other bar with too much in it do.
+ */
+class PickupBar extends model.MasterBar {
+  constructor(private readonly ticks: number) {
+    super();
+    this.isAnacrusis = true;
+  }
+
+  override calculateDuration(respectAnacrusis = true): number {
+    return respectAnacrusis ? this.ticks : super.calculateDuration(false);
+  }
+}
+
+/** What a score's bars are projected from, once for all of them. */
+interface Source {
+  json: ScoreJSON;
+  fill: Fill;
+  /** The key in force in each bar (docs/spec/schema.md, section 3). */
+  keys: KeySignature[];
+  /** How long the first bar is when it is a pickup: what its voices are filled to with rests. */
+  pickup: number | null;
+}
+
+function sourceOf(json: ScoreJSON): Source {
+  const fill = fillOf(json);
+  return { json, fill, keys: keySigsOf(json.bars), pickup: pickupOf(json, fill) };
+}
+
+/**
+ * Where a fermata is written in a bar, in any part and voice. It holds the whole band, as alphaTab
+ * has it (one for all its tracks, on their master bar): it is drawn on every staff that has a beat
+ * of its first voice there. Left to alphaTab, only the staves after the one it is written on have it.
+ */
+function fermatasIn({ json, fill }: Source, index: number): Set<number> {
+  const id = json.bars[index]?.id ?? "";
+  const beats = json.parts.flatMap((part) => Object.keys(part.content[id] ?? {}).flatMap((voice) => fill(part, index, voice)));
+  return new Set(beats.filter((beat) => beat.fermata).map((beat) => timeOfBeat(beat).at));
+}
+
+export function fermata(): alphaTab.model.Fermata {
+  const mark = new model.Fermata();
+  mark.type = model.FermataType.Medium;
+  return mark;
+}
+
+/**
+ * One bar of one staff of a part, with every voice the staff has, each filled with rests where
+ * nothing is written. A dynamic holds from its beat on, in its voice (docs/spec/schema.md, section
+ * 8): each voice starts at the dynamic in force at the end of the same voice in `previous`, the bar
+ * before (none for the first). A dynamic written on a rest is drawn on the next beat of its voice
+ * that is not a rest, in this bar or a later one, unless one is written on that beat or a rest
+ * before it: alphaTab draws none on a rest (#97).
+ * Returns the time of its beats by voice.
+ */
+function projectBar(source: Source, part: PartJSON, index: number, staff: number, voiceCount: number, fermatas: ReadonlySet<number>, previous: AtBar | undefined): { bar: AtBar; times: BeatTime[][] } {
+  const { json, fill } = source;
+  const bar = json.bars[index] as BarJSON;
+  const keySig = source.keys[index] as KeySignature;
+  const pickup = index === 0 ? source.pickup : null;
   const entering = dynamicsLeaving(previous, voiceCount);
   const undrawnEntering = dynamicsUndrawn(previous, voiceCount);
   const undrawnLeavingBar: boolean[] = [];
@@ -385,27 +571,57 @@ function projectBar(part: PartJSON, bar: BarJSON, { next, key: keySig, pickup }:
     atBar.keySignature = keySig.fifths as alphaTab.model.KeySignature;
     atBar.keySignatureType = KEY_SIGNATURE_TYPES[keySig.mode];
   }
-  const beatIds: string[][] = [];
-  const content = part.content[bar.id] ?? {};
-  // The dynamics the voices before draw, by tick from the start of the bar.
+  const times: BeatTime[][] = [];
+  // The dynamics the voices before draw, by where in the bar they do.
   const drawnBefore = new Map<number, AtDynamic[]>();
   for (let voice = 0; voice < voiceCount; voice++) {
     const atVoice = new model.Voice();
     atBar.addVoice(atVoice);
-    const key = `${staff}:${voice}`;
-    const beats = content[key] ?? [];
-    const following = next && part.content[next.id]?.[key];
-    beatIds.push(beats.map((beat) => beat.id));
+    const key = voiceKey(staff, voice);
+    const written = fill(part, index, key);
+    const following = fill(part, index + 1, key);
+    let before = fill(part, index - 1, key).at(-1);
     // The rests that fill a voice carry its dynamic too: the bar after reads it off its last beat.
-    let dynamic = entering[voice];
+    let dynamic = entering[voice] as AtDynamic;
     // Whether a dynamic is written that no beat has been drawn with yet: the beat that draws it
     // draws the one in force there, the last written.
     let undrawn = undrawnEntering[voice] as boolean;
     const drawnHere: [number, AtDynamic][] = [];
-    let tick = 0;
-    for (const [index, beat] of beats.entries()) {
+    const voiceTimes: BeatTime[] = [];
+    times.push(voiceTimes);
+    // A voice of a pickup bar goes on in rests up to the longest voice of the bar in any part, which
+    // alphaTab takes as its length.
+    const held = endOf(written);
+    const filling = pickup === null || (written.length === 0 && voice > 0) ? [] : splitLength(held, pickup - held, bar.timeSig);
+    const beats: FilledBeat[] = [...written, ...filling.map(({ at, duration }) => ({ at: positionKey(at), ...duration, notes: {}, gap: true as const }))];
+    if (beats.length === 0) {
+      // An empty first voice is a whole-bar rest; other voices stay invisible, and take no time.
+      const filler = rest(1, dynamic);
+      filler.isEmpty = voice > 0;
+      if (voice === 0) {
+        voiceTimes.push({ at: 0, end: barLength(bar.timeSig) });
+        if (fermatas.has(0)) filler.fermata = fermata();
+      }
+      atVoice.addBeat(filler);
+    }
+    for (const [beatIndex, beat] of beats.entries()) {
+      const time = timeOfBeat(beat);
       if (beat.dynamic) dynamic = DYNAMIC_VALUES[beat.dynamic];
-      const atBeat = projectBeat(part, beat, beatAfter(beats, index, following), dynamic);
+      const grace = beat.grace && projectGrace(part, beat, beat.grace, before, dynamic);
+      if (grace) {
+        voiceTimes.push({ at: time.at, end: time.at, grace: true });
+        atVoice.addBeat(grace);
+      }
+      const after = beatIndex < written.length ? beatAfter(written, beatIndex, following) : undefined;
+      const atBeat = projectBeat(part, beat, { before, after }, dynamic);
+      // A slur over the barline goes on over the rests that fill a pickup bar.
+      if (beatIndex >= written.length) atBeat.isLegatoOrigin = slurs(written.at(-1), following[0]);
+      if (fermatas.has(time.at)) atBeat.fermata = fermata();
+      // Beats one over another, or a little time that no rest can fill, as members writing at once
+      // leave them: what comes after stays under what sounds with it on the other staves.
+      const next = beats[beatIndex + 1];
+      const nextAt = next && timeOfBeat(next).at;
+      if (nextAt !== undefined && nextAt !== time.end) atBeat.overrideDisplayDuration = ticksInto(nextAt - time.at);
       if (beat.dynamic) undrawn = true;
       if (undrawn && !atBeat.isRest) {
         atBeat.showDynamics = true;
@@ -414,47 +630,68 @@ function projectBar(part: PartJSON, bar: BarJSON, { next, key: keySig, pickup }:
       if (atBeat.showDynamics && !atBeat.isRest) {
         // The same dynamic drawn at the same place by a voice before: once is enough. alphaTab
         // would draw it again, as it skips its own check when `showDynamics` is set (#30, #45).
-        if (drawnBefore.get(tick)?.includes(atBeat.dynamics)) atBeat.showDynamics = false;
-        else drawnHere.push([tick, atBeat.dynamics]);
+        if (drawnBefore.get(time.at)?.includes(atBeat.dynamics)) atBeat.showDynamics = false;
+        else drawnHere.push([time.at, atBeat.dynamics]);
       }
-      tick += beatTicks(beat);
+      voiceTimes.push(time);
       atVoice.addBeat(atBeat);
+      before = beat;
     }
     for (const [at, drawn] of drawnHere) drawnBefore.set(at, [...(drawnBefore.get(at) ?? []), drawn]);
     undrawnLeavingBar.push(undrawn);
-    if (beats.length === 0 && (pickup === null || voice > 0)) {
-      // An empty first voice is a whole-bar rest; other voices stay invisible, and take no time.
-      const filler = rest(1, dynamic);
-      filler.isEmpty = voice > 0;
-      atVoice.addBeat(filler);
-      continue;
-    }
-    // A voice that does not fill its bar is completed with rests, here only (it stays flagged); in
-    // a pickup bar, up to the longest voice of the bar in any part, which alphaTab takes as its length.
-    const held = beats.reduce((sum, beat) => sum + beatTicks(beat), 0);
-    for (const value of restsFilling(held, pickup ?? barTicks(bar.timeSig))) atVoice.addBeat(rest(value, dynamic));
   }
   undrawnLeaving.set(atBar, undrawnLeavingBar);
-  return { bar: atBar, beatIds };
+  return { bar: atBar, times };
 }
 
+/** How long a grace chord sounds, in ticks, as alphaTab has one: a 32nd, but no more than a third of the beat it takes that from. */
+const GRACE_TICKS = 120;
+
 /**
- * Where each bar of a score sits: the bar after it, the key in force, and for the first bar when
- * it is a pickup (docs/spec/schema.md, section 3), its length: that of its longest voice in any
- * part, up to its time signature. A pickup bar with nothing in it is as long as its time signature.
+ * Say when the beats of a bar sound, once alphaTab has finished it: each at its own place in the
+ * bar, for as long as it lasts. alphaTab puts them one after the other, a septuplet's beats some
+ * ticks short, and takes the time of a grace chord off the beat before again each time it finishes
+ * the bar, whatever is left of it: a short one would end before it started, and an acciaccatura on
+ * the first beat of the score would sound before it.
+ *
+ * An acciaccatura sounds before the beat it is on, at the end of the beat before; an appoggiatura on
+ * it, as an acciaccatura on the first beat of the score, and its beat right after. Nothing else moves.
  */
-function placesOf(json: ScoreJSON): BarPlace[] {
-  const keys = keySigsOf(json.bars);
-  return json.bars.map((bar, index) => {
-    let pickup: number | null = null;
-    if (index === 0 && bar.anacrusis) {
-      const full = barTicks(bar.timeSig);
-      const held = json.parts.flatMap((part) => Object.values(part.content[bar.id] ?? {}).map((beats) => beats.reduce((sum, beat) => sum + beatTicks(beat), 0)));
-      const longest = Math.max(0, ...held);
-      pickup = longest > 0 ? Math.min(longest, full) : full;
+function settleTimes(projection: Projection, index: number): void {
+  const { tracks, masterBars } = projection.score;
+  for (const track of tracks) {
+    for (const staff of track.staves) {
+      for (const voice of staff.bars[index]?.voices ?? []) {
+        const timesIn = (bar: number) => projection.times.get(drawnVoiceKey(track.index, staff.index, bar, voice.index)) ?? [];
+        const takenFrom = ({ at, end }: BeatTime) => Math.min(GRACE_TICKS, Math.floor((ticksInto(end) - ticksInto(at)) / 3));
+        const beforeBeat = (beat: AtBeat | undefined) => beat?.graceType === model.GraceType.BeforeBeat;
+        const times = timesIn(index);
+        times.forEach((time, beatIndex) => {
+          const beat = voice.beats[beatIndex];
+          if (beat === undefined || time.grace) return;
+          let start = ticksInto(time.at);
+          let length = ticksInto(time.end) - start;
+          const grace = times[beatIndex - 1]?.grace ? voice.beats[beatIndex - 1] : undefined;
+          if (grace !== undefined) {
+            const before = beforeBeat(grace) ? (times[beatIndex - 2] ?? timesIn(index - 1).at(-1)) : undefined;
+            const taken = takenFrom(before ?? time);
+            grace.playbackDuration = taken;
+            grace.playbackStart = before === undefined ? start : start - taken;
+            if (before === undefined) {
+              start += taken;
+              length -= taken;
+            }
+          }
+          // Not off a pickup bar: what is in it lasts as long as it is written.
+          const last = beatIndex === times.length - 1;
+          const next = last ? (masterBars[index]?.isAnacrusis ? undefined : staff.bars[index + 1]?.voices[voice.index]?.beats[0]) : voice.beats[beatIndex + 1];
+          if (beforeBeat(next)) length -= takenFrom(time);
+          beat.playbackStart = start;
+          beat.playbackDuration = length;
+        });
+      }
     }
-    return { next: json.bars[index + 1], key: keys[index] as KeySignature, pickup };
-  });
+  }
 }
 
 function projectTrack(part: PartJSON, channels: PartChannels): AtTrack {
@@ -484,11 +721,8 @@ function setUpStaff(staff: AtStaff, part: PartJSON): void {
   }
 }
 
-function recordBeatIds(projection: Projection, track: number, staff: number, bar: number, beatIds: string[][]): void {
-  beatIds.forEach((ids, voice) => {
-    projection.voiceBeatIds.set(voiceKey(track, staff, bar, voice), ids);
-    ids.forEach((id, beat) => projection.addresses.set(id, { track, staff, bar, voice, beat }));
-  });
+function recordTimes(projection: Projection, track: number, staff: number, bar: number, times: BeatTime[][]): void {
+  times.forEach((each, voice) => projection.times.set(drawnVoiceKey(track, staff, bar, voice), each));
 }
 
 export interface ProjectionTimings {
@@ -509,17 +743,17 @@ export function projectScore(json: ScoreJSON, settings: alphaTab.Settings, timin
   score.stylesheet.tuningDisplayMode = model.TuningDisplayMode.Staff;
   const projection: Projection = {
     score,
+    json,
     barIds: json.bars.map((bar) => bar.id),
     barIndex: new Map(json.bars.map((bar, index) => [bar.id, index])),
     partIds: json.parts.map((part) => part.id),
     partIndex: new Map(json.parts.map((part, index) => [part.id, index])),
-    addresses: new Map(),
-    voiceBeatIds: new Map(),
+    times: new Map(),
   };
 
-  const places = placesOf(json);
+  const source = sourceOf(json);
   json.bars.forEach((bar, index) => {
-    const masterBar = new model.MasterBar();
+    const masterBar = index === 0 && source.pickup !== null ? new PickupBar(ticksInto(source.pickup)) : new model.MasterBar();
     masterBar.timeSignatureNumerator = bar.timeSig.numerator;
     masterBar.timeSignatureDenominator = bar.timeSig.denominator;
     const tempo = bar.tempo ?? (index === 0 ? DEFAULT_TEMPO : undefined);
@@ -532,10 +766,10 @@ export function projectScore(json: ScoreJSON, settings: alphaTab.Settings, timin
       masterBar.section = new model.Section();
       masterBar.section.text = bar.section;
     }
-    masterBar.isAnacrusis = places[index]?.pickup !== null;
     score.addMasterBar(masterBar);
   });
 
+  const fermatas = json.bars.map((_, index) => fermatasIn(source, index));
   const channels = channelsOf(json.parts.map((part) => part.kind));
   json.parts.forEach((part, trackIndex) => {
     const track = projectTrack(part, channels[trackIndex] as PartChannels);
@@ -545,16 +779,17 @@ export function projectScore(json: ScoreJSON, settings: alphaTab.Settings, timin
     track.staves.forEach((staff, staffIndex) => {
       setUpStaff(staff, part);
       const voiceCount = voiceCounts[staffIndex] as number;
-      json.bars.forEach((bar, barIndex) => {
-        const built = projectBar(part, bar, places[barIndex] as BarPlace, staffIndex, voiceCount, staff.bars[barIndex - 1]);
+      fermatas.forEach((inBar, barIndex) => {
+        const built = projectBar(source, part, barIndex, staffIndex, voiceCount, inBar, staff.bars[barIndex - 1]);
         staff.addBar(built.bar);
-        recordBeatIds(projection, trackIndex, staffIndex, barIndex, built.beatIds);
+        recordTimes(projection, trackIndex, staffIndex, barIndex, built.times);
       });
     });
   });
 
   const built = performance.now();
   score.finish(settings);
+  json.bars.forEach((_, index) => settleTimes(projection, index));
   if (timings) {
     timings.build = built - started;
     timings.finish = performance.now() - built;
@@ -577,25 +812,86 @@ function retie(next: AtBar | null, replaced: AtBar): void {
   }
 }
 
+/** alphaTab says of these two of a beat that a note of it has them, or that it is a rest among notes that do. */
+const CARRIED = ["isLetRing", "isPalmMute"] as const;
+
 /**
- * Whether a note of a bar of the model goes on, by a link, to a note of another bar: a link across
- * a bar line. Only the last beat of a voice can: a link is projected only to the beat just after.
+ * Say of the rests of a replaced bar, and of those just before and after it, whether they are among
+ * notes that ring or are palm muted: as the note before them is, unless the one after them is not.
+ * The drawing goes on over such rests. alphaTab says it as it finishes the beats, over the barlines
+ * too, but of the rests after a note only when it finishes those again.
  */
+function settleRests(bar: AtBar): void {
+  for (const voice of bar.voices) {
+    let before = voice.beats[0]?.previousBeat ?? null;
+    while (before?.isRest) before = before.previousBeat;
+    let beat = before === null ? voiceStart(voice) : before.nextBeat;
+    while (beat !== null && beat.voice.bar.index <= bar.index + 1) {
+      const rests: AtBeat[] = [];
+      for (; beat?.isRest; beat = beat.nextBeat) rests.push(beat);
+      for (const rest of rests) {
+        for (const field of CARRIED) rest[field] = before !== null && before[field] && (beat === null || beat[field]);
+      }
+      before = beat;
+      beat = beat?.nextBeat ?? null;
+    }
+  }
+}
+
+/** The rests just before a bar (by index) in every voice, back to the note before them, and what `settleRests` says of each now. */
+function restsBefore({ tracks }: AtScore, index: number): { rest: AtBeat; said: string }[] {
+  const rests: { rest: AtBeat; said: string }[] = [];
+  for (const voice of tracks.flatMap((track) => track.staves.flatMap((staff) => staff.bars[index - 1]?.voices ?? []))) {
+    for (let beat = voice.beats.at(-1) ?? null; beat?.isRest; beat = beat.previousBeat) rests.push({ rest: beat, said: saidOf(beat) });
+  }
+  return rests;
+}
+
+function saidOf(beat: AtBeat): string {
+  return CARRIED.map((field) => beat[field]).join();
+}
+
+/** The first beat of the score in a voice. */
+function voiceStart(voice: alphaTab.model.Voice): AtBeat | null {
+  let first = voice.beats[0] ?? null;
+  while (first?.previousBeat) first = first.previousBeat;
+  return first;
+}
+
+/** Whether a note of a bar of the model goes on, by a link, to a note of another bar: a link across a bar line. */
 function modelLinksOutOf(bar: AtBar | undefined): boolean {
   const leaves = (target: AtNote | null) => target !== null && target.beat.voice.bar !== bar;
-  return bar?.voices.some((voice) => voice.beats.at(-1)?.notes.some((note) => leaves(note.hammerPullDestination) || leaves(note.slideTarget))) ?? false;
+  return bar?.voices.some((voice) => voice.beats.some((beat) => beat.notes.some((note) => leaves(note.hammerPullDestination) || leaves(note.slideTarget)))) ?? false;
 }
 
 /** Whether a note of the bar at `index` of the score goes on, by a link, to the first beat of the bar after it. */
-function scoreLinksOutOf(json: ScoreJSON, index: number): boolean {
+function scoreLinksOutOf({ json, fill }: Source, index: number): boolean {
   const bar = json.bars[index];
-  const next = json.bars[index + 1];
-  if (bar === undefined || next === undefined) return false;
+  if (bar === undefined) return false;
   return json.parts.some((part) =>
-    Object.entries(part.content[bar.id] ?? {}).some(([voice, beats]) => {
-      const after = beatAfter(beats, beats.length - 1, part.content[next.id]?.[voice]);
+    Object.keys(part.content[bar.id] ?? {}).some((voice) => {
+      const beats = fill(part, index, voice);
+      const after = beatAfter(beats, beats.length - 1, fill(part, index + 1, voice));
       return Object.entries(beats.at(-1)?.notes ?? {}).some(([key, note]) => linksOn(note) && linkReaches(key, after));
     }),
+  );
+}
+
+/**
+ * What goes over the line after the bar at `index` that a beat on one side of it is projected by
+ * though it is written on the other, in a form that can be compared: the slurs, drawn over the
+ * grace chord after the line, and only on to a note; the ties whose note before the line is there.
+ */
+function overLine({ json, fill }: Source, index: number): string {
+  return JSON.stringify(
+    json.parts.map((part) =>
+      Object.keys(part.content[json.bars[index + 1]?.id ?? ""] ?? {}).map((voice) => {
+        const last = fill(part, index, voice).at(-1);
+        const first = fill(part, index + 1, voice)[0];
+        const ties = [first?.notes, first?.grace?.notes].map((notes) => Object.keys(notes ?? {}).filter((key) => notes?.[key]?.tie && tieContinues(part.kind, notes[key], last?.notes[key])));
+        return [slurs(last, first), ties];
+      }),
+    ),
   );
 }
 
@@ -607,8 +903,10 @@ function scoreLinksOutOf(json: ScoreJSON, index: number): boolean {
  * changed, or, for one still to draw, the next beat that is not a rest, past any bars of rests
  * only in between. A bar line that a link crosses, before the
  * change or after it, has the bars on both sides of it rebuilt: both notes of a link hold it, and
- * alphaTab sets it up when it finishes the bar of the note it starts from. Returns the index of
- * the first rebuilt bar, or null when the change is not one this can do (a bar, a part or a voice
+ * alphaTab sets it up when it finishes the bar of the note it starts from. So has one over which
+ * a slur, or a tie, is not drawn as it was (`overLine`). Rests in bars left as they are may still be
+ * drawn in another way (`settleRests`). Returns the index of
+ * the first bar that is drawn in another way, or null when the change is not one this can do (a bar, a part or a voice
  * count changed, or the length of a pickup bar): the caller then projects the whole score again.
  */
 export function replaceBars(projection: Projection, json: ScoreJSON, barIds: readonly string[], settings: alphaTab.Settings, timings?: ProjectionTimings): number | null {
@@ -616,15 +914,14 @@ export function replaceBars(projection: Projection, json: ScoreJSON, barIds: rea
   if (json.bars.length !== projection.barIds.length || json.parts.length !== projection.partIds.length) return null;
   const indexes = barIds.map((id) => projection.barIndex.get(id));
   if (indexes.some((index) => index === undefined)) return null;
-  const places = placesOf(json);
+  const source = sourceOf(json);
+  const replacedSource = sourceOf(projection.json);
   // A pickup bar is as long as its longest voice, and every bar after it starts where it ends:
   // alphaTab works those out only when the whole score is finished. While its length stays (a
-  // change in a voice shorter than the longest), its bars are replaced like any other; the model
-  // still has the old bars here, so the master bar measures the old length.
-  const pickup = places[0]?.pickup ?? null;
-  if (pickup !== null && pickup !== projection.score.masterBars[0]?.calculateDuration()) return null;
+  // change in a voice shorter than the longest), its bars are replaced like any other.
+  if (source.pickup !== replacedSource.pickup) return null;
   const voiceCounts = json.parts.map(staffVoiceCounts);
-  const tracks = projection.score.tracks;
+  const { tracks, masterBars } = projection.score;
   const sameShape = json.parts.every((part, trackIndex) => {
     const track = tracks[trackIndex];
     const counts = voiceCounts[trackIndex] as number[];
@@ -644,12 +941,17 @@ export function replaceBars(projection: Projection, json: ScoreJSON, barIds: rea
   const crossed = (index: number) => {
     let crosses = crossings.get(index);
     if (crosses === undefined) {
-      crosses = scoreLinksOutOf(json, index) || tracks.some((track) => track.staves.some((staff) => modelLinksOutOf(staff.bars[index])));
+      crosses = scoreLinksOutOf(source, index) || tracks.some((track) => track.staves.some((staff) => modelLinksOutOf(staff.bars[index])));
       crossings.set(index, crosses);
     }
     return crosses;
   };
   const rebuilt = new Set(indexes as number[]);
+  // Slurs and ties are drawn over a line otherwise only when a bar beside it changed.
+  for (const line of new Set([...rebuilt].flatMap((index) => [index - 1, index]))) {
+    if (line < 0 || line + 1 >= json.bars.length || overLine(source, line) === overLine(replacedSource, line)) continue;
+    rebuilt.add(line).add(line + 1);
+  }
   // The bars before the ones to rebuild that a link reaches them from, and the bars before those;
   // the bars after are seen to below, as each is rebuilt.
   for (const index of [...rebuilt]) {
@@ -664,17 +966,15 @@ export function replaceBars(projection: Projection, json: ScoreJSON, barIds: rea
   for (let barIndex = first; barIndex < json.bars.length; barIndex++) {
     if (!rebuilt.has(barIndex)) continue;
     if (crossed(barIndex)) rebuilt.add(barIndex + 1);
-    const bar = json.bars[barIndex] as BarJSON;
+    const fermatas = fermatasIn(source, barIndex);
+    // alphaTab keeps those its beats had, and would give them to the new beats too.
+    (masterBars[barIndex] as alphaTab.model.MasterBar).fermata = null;
     json.parts.forEach((part, trackIndex) => {
       const track = tracks[trackIndex] as AtTrack;
       track.staves.forEach((staff, staffIndex) => {
         const old = staff.bars[barIndex] as AtBar;
-        // Drop the ids of the old beats before the new ones take their place.
-        old.voices.forEach((_, voice) => {
-          for (const id of projection.voiceBeatIds.get(voiceKey(trackIndex, staffIndex, barIndex, voice)) ?? []) projection.addresses.delete(id);
-        });
         const voiceCount = (voiceCounts[trackIndex] as number[])[staffIndex] as number;
-        const built = projectBar(part, bar, places[barIndex] as BarPlace, staffIndex, voiceCount, staff.bars[barIndex - 1]);
+        const built = projectBar(source, part, barIndex, staffIndex, voiceCount, fermatas, staff.bars[barIndex - 1]);
         const atBar = built.bar;
         atBar.staff = staff;
         atBar.index = barIndex;
@@ -683,7 +983,7 @@ export function replaceBars(projection: Projection, json: ScoreJSON, barIds: rea
         if (old.previousBar) old.previousBar.nextBar = atBar;
         if (old.nextBar) old.nextBar.previousBar = atBar;
         staff.bars[barIndex] = atBar;
-        recordBeatIds(projection, trackIndex, staffIndex, barIndex, built.beatIds);
+        recordTimes(projection, trackIndex, staffIndex, barIndex, built.times);
         replaced.push({ old, atBar });
         // The bar after starts at the dynamic this one leaves, and draws one this one leaves undrawn:
         // when either changed, it is rebuilt as well.
@@ -694,7 +994,9 @@ export function replaceBars(projection: Projection, json: ScoreJSON, barIds: rea
       });
     });
   }
+  projection.json = json;
 
+  const leading = restsBefore(projection.score, first);
   let finishing = 0;
   for (const { old, atBar } of replaced) {
     // The last beat of the bar before leads into this one.
@@ -711,9 +1013,13 @@ export function replaceBars(projection: Projection, json: ScoreJSON, barIds: rea
     finishing += performance.now() - finishStarted;
     retie(atBar.nextBar, old);
   }
+  // A grace chord sounds in the time of the beat before it, in the bar before too.
+  for (const index of new Set([...rebuilt].flatMap((each) => [each - 1, each, each + 1]))) settleTimes(projection, index);
+  for (const { atBar } of replaced) settleRests(atBar);
+  const otherwise = leading.filter(({ rest, said }) => saidOf(rest) !== said).map(({ rest }) => rest.voice.bar.index);
   if (timings) {
     timings.finish = finishing;
     timings.build = performance.now() - started - finishing;
   }
-  return first;
+  return Math.min(first, ...otherwise);
 }

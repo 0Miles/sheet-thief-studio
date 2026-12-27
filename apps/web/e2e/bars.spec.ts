@@ -82,7 +82,7 @@ test("two members who each delete one of the last two bars at once leave no bars
 
 const signatures = (bars: { timeSig: { numerator: number; denominator: number } }[]) => bars.map(({ timeSig }) => `${timeSig.numerator}/${timeSig.denominator}`);
 
-test("the toolbar's button opens and closes the panel of the cursor's bar, as F2 does; the buttons say this platform's keys", async ({ browser }) => {
+test("the toolbar's button closes and opens the properties panel, which holds the cursor's bar, as F8 does; the buttons say this platform's keys", async ({ browser }) => {
   const id = seedScore({ title: "小節屬性", owner: ADMIN.username, members: [{ username: EDITOR.username, role: "editor" }], bars: 12, parts: [{ name: "鼓 1", kind: "percussion" }] });
   const page = await loggedIn(browser, EDITOR);
   const errors = pageErrors(page);
@@ -90,16 +90,22 @@ test("the toolbar's button opens and closes the panel of the cursor's bar, as F2
   const toggle = page.locator("[data-toggle-panel]");
   const panel = page.locator("[data-bar-panel]");
   const structure = page.locator("[data-structure]");
-  await expect(toggle).toHaveAttribute("title", /（F2）$/);
-  await expect(page.locator("[data-insert-bar]")).toHaveAttribute("title", /（Ctrl\+Insert）$/);
+  await expect(toggle).toHaveAttribute("title", /（F8）$/);
+  await expect(page.locator("[data-insert-bar]")).toHaveAttribute("title", /（Insert）$/);
   await expect(page.locator("[data-delete-bars]")).toHaveAttribute("title", /（Ctrl\+Delete）$/);
 
-  await expect(panel).toHaveCount(0);
-  await expect(structure).toHaveCount(0);
-  await toggle.click();
+  // Open from the start in a window this wide; the score has the keyboard.
   await expect(panel).toBeVisible();
   await expect(page.locator("[data-panel-bar]")).toHaveAttribute("data-bar", "1");
-  await expect(panel.locator('input[name="numerator"]')).toBeFocused();
+  await expect(page.locator("[data-scroller]")).toBeFocused();
+  await expect(structure).toHaveCount(0);
+  await toggle.click();
+  await expect(panel).toHaveCount(0);
+  await toggle.click();
+  await expect(panel).toBeVisible();
+  await expect(page.locator("[data-properties] summary").first()).toBeFocused();
+  await expect(structure).toHaveCount(0);
+  await panel.locator('input[name="numerator"]').focus();
   // The cursor's bar, dashed over both parts: one box for the bar, as tall as the two staves.
   await expect(structure).toHaveCount(1);
   const box = (await structure.boundingBox())!;
@@ -111,14 +117,15 @@ test("the toolbar's button opens and closes the panel of the cursor's bar, as F2
   await expect(panel).toHaveCount(0);
   await expect(structure).toHaveCount(0);
 
-  // F2 opens it from the score, Esc closes it from a field and gives the score the keyboard back.
-  await page.keyboard.press("F2");
+  // F8 opens it from the score, Esc closes it from a field and gives the score the keyboard back.
+  await page.keyboard.press("F8");
   await expect(panel).toBeVisible();
+  await panel.locator('input[name="numerator"]').focus();
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(page.locator("[data-scroller]")).toBeFocused();
-  await page.keyboard.press("F2");
-  await page.keyboard.press("F2");
+  await page.keyboard.press("F8");
+  await page.keyboard.press("F8");
   await expect(panel).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -130,13 +137,13 @@ test("on a Mac, the buttons of the bars say the Mac's keys", async ({ browser })
   // The page tells the platform from navigator.platform once, when it loads (docs/spec/keymap.md, 1.3).
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
   await openScore(page, id);
-  await expect(page.locator("[data-insert-bar]")).toHaveAttribute("title", /（⌘↩）$/);
+  await expect(page.locator("[data-insert-bar]")).toHaveAttribute("title", /（⇧I）$/);
   await expect(page.locator("[data-delete-bars]")).toHaveAttribute("title", /（⌘⌫）$/);
-  await expect(page.locator("[data-toggle-panel]")).toHaveAttribute("title", /（F2）$/);
+  await expect(page.locator("[data-toggle-panel]")).toHaveAttribute("title", /（F8）$/);
   expect(errors).toEqual([]);
 });
 
-test("Ctrl+Insert gives every part one more bar, the panel turns 4/4 into 3/4, and Ctrl+Z undoes each", async ({ browser }) => {
+test("Insert gives every part one more bar, the panel turns 4/4 into 3/4, and Ctrl+Z undoes each", async ({ browser }) => {
   const id = seedScore({ title: "插入小節", owner: ADMIN.username, members: [{ username: EDITOR.username, role: "editor" }], bars: 3, parts: [{ name: "鼓 1", kind: "percussion" }] });
   const page = await loggedIn(browser, EDITOR);
   const errors = pageErrors(page);
@@ -145,7 +152,7 @@ test("Ctrl+Insert gives every part one more bar, the panel turns 4/4 into 3/4, a
   expect(before.bars).toHaveLength(3);
 
   await page.keyboard.press("Control+ArrowRight");
-  await page.keyboard.press("Control+Insert");
+  await page.keyboard.press("Insert");
   const inserted = await scoreOf(page);
   expect(inserted.bars).toHaveLength(4);
   const added = inserted.bars[1]!.id;
@@ -154,7 +161,6 @@ test("Ctrl+Insert gives every part one more bar, the panel turns 4/4 into 3/4, a
   await synced(page);
 
   // From the new bar on, up to the next change of time signature: here, every bar after it.
-  await page.keyboard.press("F2");
   const panel = page.locator("[data-bar-panel]");
   await expect(page.locator("[data-panel-bar]")).toHaveAttribute("data-bar", "2");
   await panel.locator('input[name="numerator"]').fill("3");
@@ -215,10 +221,9 @@ test("the panel sets a repeat over the selected bars, voltas, a key, a section a
   const none = { keySig: undefined, section: undefined, repeatStart: undefined, repeatEnd: undefined, voltas: undefined, anacrusis: undefined };
   expect(await marks()).toEqual([none, none, none, none]);
 
-  // Bars 2 to 3 selected, the panel open on them.
+  // Bars 2 to 3 selected, the panel on them.
   await page.keyboard.press("Control+ArrowRight");
   await page.keyboard.press("Control+Shift+ArrowRight");
-  await page.locator("[data-toggle-panel]").click();
   const panel = page.locator("[data-bar-panel]");
   await expect(panel).toBeVisible();
   await expect(page.locator("[data-panel-bar]")).toContainText("第 2–3 小節");
@@ -233,14 +238,14 @@ test("the panel sets a repeat over the selected bars, voltas, a key, a section a
   // each, the cursor's. Esc closes the panel, then ends the selection.
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await page.keyboard.press("F2");
+  await page.keyboard.press("F8");
   await expect(page.locator("[data-panel-bar]")).toHaveAttribute("data-bar", "3");
   const voltas = panel.locator("[data-panel-voltas]");
   await voltas.locator('input[name="volta"][value="1"]').check();
   await voltas.getByRole("button", { name: "套用" }).click();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+ArrowRight");
-  await page.keyboard.press("F2");
+  await page.keyboard.press("F8");
   await expect(page.locator("[data-panel-bar]")).toHaveAttribute("data-bar", "4");
   await voltas.locator('input[name="volta"][value="2"]').check();
   // A third pass of a repeat played twice never sounds: the panel says so as it is ticked.
@@ -258,7 +263,7 @@ test("the panel sets a repeat over the selected bars, voltas, a key, a section a
   // On the first bar: G major and a section from it, and the pickup.
   await page.keyboard.press("Escape");
   for (let bar = 4; bar > 1; bar--) await page.keyboard.press("Control+ArrowLeft");
-  await page.keyboard.press("F2");
+  await page.keyboard.press("F8");
   await expect(page.locator("[data-panel-bar]")).toHaveAttribute("data-bar", "1");
   await panel.locator('select[name="fifths"]').selectOption("1");
   await panel.locator("[data-panel-key-sig]").getByRole("button", { name: "套用" }).click();

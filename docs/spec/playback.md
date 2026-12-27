@@ -19,7 +19,7 @@ Mixer 只存在每個成員的本機（localStorage），不屬於團譜（`CONT
 - 窄螢幕的 Read view，混音面板收在抽屜裡（[`views.md`](views.md)）。
 - 訪客也可以用 Mixer（本機設定，不影響任何人）。
 - **補充**（#33）：實作在 `apps/web/src/mixer.ts`。`studio.mixer.<scoreId>` 的值是 `{ parts: { [partId]: { mute, solo, volume } }, speed }`；和團譜寫的一樣（不靜音、不獨奏、音量 1）的聲部不寫進去；被刪掉的聲部保留它的紀錄，復原刪除時混音跟著回來。`studio.playback` 的值是 `{ metronome, countIn, whilePlaying: "a" | "b" }`。讀不懂的值當成預設（聲部照團譜、速度 1、節拍器與預備拍關、(a)）。
-- **補充**（#33）：介面：編輯視圖與寬版 Read view 是工具列的「混音」按鈕打開的側邊面板（和小節屬性、聲部面板一樣，一次只開一個）；窄螢幕 Read view 在抽屜裡（縮放的下面）。面板列出各聲部的靜音、獨奏、音量（0–100%，間隔 5%）、播放速度、循環（編輯視圖顯示目前選取的小節；Read view 沒有這一列）、節拍器、預備拍、播放中修改的行為。
+- **補充**（#33）：介面：編輯視圖與寬版 Read view 是工具列的「混音」按鈕打開的側邊面板（`F10` 也開關它；右側一次只開一個面板，[`views.md`](views.md) 3.2）；窄螢幕 Read view 在抽屜裡（縮放的下面）。面板列出各聲部的靜音、獨奏、音量（0–100%，間隔 5%）、播放速度、循環（編輯視圖顯示目前選取的小節；Read view 沒有這一列）、節拍器、預備拍、播放中修改的行為。
 - **補充**（#33）：和其他聲部共用聲道的聲部（兩個以上的鼓聲部；超過 15 個非鼓聲部時第 15 個以後的）在名稱旁標 `*`，面板下方說明「靜音、獨奏與音量會一起作用在那些聲部上」。共用與否由 score-render 的 `sharesChannels`（用 `channelsOf`）決定，殼不自己算聲道。
 
 ## 2. `ScorePlayer` 的增補
@@ -57,7 +57,7 @@ Mixer 只存在每個成員的本機（localStorage），不屬於團譜（`CONT
 | 可編輯視圖、唯讀編輯視圖 | 只移動 Cursor（`enableSeekToClick = false`、`enablePlaybackRangeSelection = false`） | Cursor 所在小節的開頭 | 有選取時，以選取範圍當循環區間 | 成員按鍵或手動捲動時暫停，直到下一次按播放 |
 | Read view | 移動播放位置（補充：不自動開始播放） | 目前的播放位置 | 沒有選取，所以沒有循環（補充） | 一直跟隨 |
 
-- 循環區間（補充）：拍點範圍是「第一個拍點的起點 tick」到「最後一個拍點的結束 tick」；小節範圍是第一個小節的開頭到最後一個小節的結尾。
+- 循環區間（補充）：選取蓋住的那段時間（`selection.ts` 的 `selectionRange`），從它的開頭到結尾，和選了幾個譜表無關；弱起小節只到它實際播到的長度。
   - **補充**（#33）：`ScorePlayer.loopOf(selection)` 依目前的聲音算出這個區間（有反覆時取第一次播到的位置；第一次聲音產生前是 null）。殼在選取改變、每次排版完成、每次 `load()` 完成後重新算，交給 `setLoop`；沒有選取就是 `setLoop(null)`。一樣的區間再設一次什麼都不做。
   - **補充**（#33）：設了新的循環，原本在區間內的播放位置不動，在區間外的移到較近的一端（alphaTab 自己會跳到起點，引擎再跳回來）；`seek` 一律夾在區間內，停止回到區間的起點。播放的起點仍是游標所在小節的開頭，夾在區間內；游標通常是選取的 focus，也就是區間的一端。
   - **補充**（#33）：alphaTab 在循環結尾先回報到達（或超過）結尾的位置才跳回起點；引擎把這種位置當成區間的最後一個 tick，工具列不會閃過區間後面的小節。alphaTab 的 worker 每次換新聲音都會忘掉循環（`MidiFileSequencer.loadMidi` 換掉整個狀態），引擎在每次 midiLoaded 時重新給一次。
@@ -68,7 +68,7 @@ Mixer 只存在每個成員的本機（localStorage），不屬於團譜（`CONT
 
 ### 4.1 編輯視圖的播放（#31）
 
-- 介面：`ScoreRenderer.boundsAtTick(tick)` 回傳那個 tick 正在播的拍點，高度是它所在的整個 system（`MasterBarBounds.realBounds`）；在小節的起點，就是游標停在那個小節空聲線附加位置時的左緣。`ScorePlayer.tickOf(barId)`、`barAt(tick)` 在小節與 tick 之間換算，`onFinished` 在播到譜尾、停下來時呼叫（循環的結尾不算）。這些都讀 alphaTab 產生聲音時建的 tick lookup，所以有反覆記號時，小節是照它「聽起來」的位置找；三者在第一次的聲音產生前回傳 null。拍點則從目前的排版找，所以剛改過、聲音還沒重新產生的小節也畫得出來。
+- 介面：`ScoreRenderer.boundsAtTick(tick)` 回傳那個 tick 正在播的拍點，高度是它所在的整個 system（`MasterBarBounds.realBounds`）；在小節的起點，就是那個小節的第一個拍點，補上的休止也算。`ScorePlayer.tickOf(barId)`、`barAt(tick)` 在小節與 tick 之間換算，`onFinished` 在播到譜尾、停下來時呼叫（循環的結尾不算）。這些都讀 alphaTab 產生聲音時建的 tick lookup，所以有反覆記號時，小節是照它「聽起來」的位置找；三者在第一次的聲音產生前回傳 null。拍點則從目前的排版找，所以剛改過、聲音還沒重新產生的小節也畫得出來。
 - **補充**：換新模型時，alphaTab 在拿到模型的同時就建好新的 tick lookup（聲音由 worker 之後才產生），所以第一次的聲音產生之後，`tickOf`、`barAt` 不會再回傳 null。
 - **補充**：播放位置由殼畫在疊層裡（`data-playhead`），和其他疊層一樣避開保留區域；alphaTab 自己的播放游標關掉（`enableCursor = false`）。
 - **補充**：工具列有「播放／暫停」（同一個按鈕）、「停止」，載入音色時顯示「音色載入中…」，播放或暫停中顯示「第 N 小節」（小節序號從 1 起算，`data-bar`）。按完工具列的按鈕，鍵盤焦點回到譜面。

@@ -1,7 +1,7 @@
 // Bars of a score saved as a phrase (docs/spec/phrases.md, section 3): what a range of bars
 // selected in either edit view gives the library, the name it is offered under, and saving it.
 import { createdPhrase, phraseLimits } from "@studio/contracts";
-import { type BarsFragment, type Flag, fragmentOfBars, type ScoreJSON, type Selection } from "@studio/score-model";
+import { type BarsFragment, type Flag, fragmentOfBars, type ScoreJSON, type Selection, singlePartOf } from "@studio/score-model";
 
 import { ApiError, postFor, refusal } from "./api";
 import { errorText, strings } from "./strings";
@@ -18,20 +18,23 @@ export interface BarsToSave {
 }
 
 /**
- * The bars a selection names, as a phrase saves them; null unless it is a range of bars still in
- * the score. `flags` are the score's: content of that part in those bars, or of those bars, that
+ * The bars a selection names, as a phrase saves them; null unless it is a range of bars of one
+ * part, still in the score: a phrase is of one part, with all its staves. `flags` are the score's: content of that part in those bars, or of those bars, that
  * could not be read is left out of the fragment, as it is of the score read.
  */
 export function barsToSave(score: ScoreJSON, selection: Selection | null, flags: readonly Flag[]): BarsToSave | null {
   if (selection?.kind !== "bars") return null;
-  const fragment = fragmentOfBars(score, selection);
+  const partId = singlePartOf(selection);
+  if (partId === null) return null;
+  const { anchorBarId, focusBarId } = selection;
+  const fragment = fragmentOfBars(score, { partId, anchorBarId, focusBarId });
   if (fragment === undefined) return null;
-  const numbers = [selection.anchorBarId, selection.focusBarId].map((barId) => score.bars.findIndex((bar) => bar.id === barId) + 1);
+  const numbers = [anchorBarId, focusBarId].map((barId) => score.bars.findIndex((bar) => bar.id === barId) + 1);
   const first = Math.min(...numbers);
   const last = Math.max(...numbers);
   const barIds = new Set(score.bars.slice(first - 1, last).map((bar) => bar.id));
   const skipped = flags.some(
-    (flag) => flag.kind === "invalidContent" && flag.barId !== undefined && barIds.has(flag.barId) && (flag.partId === undefined || flag.partId === selection.partId),
+    (flag) => flag.kind === "invalidContent" && flag.barId !== undefined && barIds.has(flag.barId) && (flag.partId === undefined || flag.partId === partId),
   );
   return { fragment, first, last, skipped };
 }

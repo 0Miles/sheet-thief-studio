@@ -1,17 +1,18 @@
 // The clipboard (docs/spec/phrases.md, section 2; docs/spec/commands.md, 5.6): what a copy writes
 // as `text/plain`, a prefix and a fragment's JSON, so that it goes across tabs, scores and into the
 // phrase editor, and what a paste reads back. Bars pasted are dropped (`dropFragment`, through
-// the editor's drop); beats pasted are inserted (`pasteBeats`).
-import * as Y from "yjs";
+// the editor's drop); a range pasted is written over what is there (`pasteRange`).
+import type * as Y from "yjs";
 
-import type { Selection } from "./commands";
-import type { DropRefusal } from "./drop";
-import { type BarsFragment, type Fragment, fragmentOfBars, fragmentOfBeats, fragmentSchema, MAX_FRAGMENT_BYTES, withoutId } from "./phrases";
+import type { Selection } from "./cursor";
+import type { DropHint, DropRefusal } from "./drop";
+import { type BarsFragment, type Fragment, fragmentOfBars, fragmentSchema, MAX_FRAGMENT_BYTES } from "./phrases";
+import { fragmentOfRange, type RangeHint, type RangeRefusal } from "./ranges";
 import { docToJson } from "./read";
-import { selectedBeats } from "./selection";
+import { selectionRange, singlePartOf } from "./selection";
 
-/** What the clipboard's text starts with: `@1` becomes `@2` once the fragments change in a way that is not only additions. */
-export const CLIPBOARD_PREFIX = "sheet-thief-studio/fragment@1";
+/** What the clipboard's text starts with: its number goes up once the fragments change in a way that is not only additions. */
+export const CLIPBOARD_PREFIX = "sheet-thief-studio/fragment@2";
 
 /** The prefix and the line feed after it, which a clipboard of Windows may have made CR LF. */
 const HEAD = new RegExp(`^${CLIPBOARD_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\r?\\n`);
@@ -39,26 +40,27 @@ export function fragmentOfClipboard(text: string): Fragment | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** Told apart by its bars. */
+/** Told apart by its kind: that of its part, not "range". */
 export function isBarsFragment(fragment: Fragment): fragment is BarsFragment {
-  return Array.isArray((fragment as { bars?: unknown }).bars);
+  return fragment.kind !== "range";
 }
 
 /**
- * What a copy of the selection writes (docs/spec/commands.md, 5.6): a range of bars, a fragment of
- * bars; a range of beats, a fragment of its beats. Only what reading reads goes in, as the score
- * is drawn. Undefined when what it names is gone, or a range of beats holds none that reads.
+ * What a copy of the selection writes (docs/spec/commands.md, 5.6): whole bars of every staff of
+ * one part, a fragment of bars; anything else, whole bars of other staves too, a range. Only what
+ * reading reads goes in, as the score is drawn. Undefined when what it names is gone, or it takes
+ * no time.
  */
 export function fragmentOfSelection(doc: Y.Doc, selection: Selection): Fragment | undefined {
   const score = docToJson(doc);
-  if (selection.kind === "bars") return fragmentOfBars(score, selection);
-  const part = score.parts.find((each) => each.id === selection.partId);
-  const found = selectedBeats(doc, selection);
-  if (part === undefined || found === undefined) return undefined;
-  const ids = new Set(found.voice.slice(found.first, found.last + 1).map((beat) => (beat instanceof Y.Map ? beat.get("id") : undefined)));
-  const beats = (part.content[selection.barId]?.[selection.voice] ?? []).filter((beat) => ids.has(beat.id)).map(withoutId);
-  return beats.length === 0 ? undefined : fragmentOfBeats(part, beats);
+  const partId = singlePartOf(selection);
+  const part = score.parts.find((each) => each.id === partId);
+  if (selection.kind === "bars" && part !== undefined && selectionRange(score, selection)?.staves.length === part.staves.length) return fragmentOfBars(score, { ...selection, partId: part.id });
+  return fragmentOfRange(score, selection);
 }
 
-/** Why a paste did nothing: the clipboard holds no fragment (`"nothing"`), or the fragment was refused (`DropRefusal`). */
-export type PasteRefusal = "nothing" | DropRefusal;
+/** What the shell tells the member after a paste. */
+export type PasteHint = DropHint | RangeHint;
+
+/** Why a paste did nothing: the clipboard holds no fragment (`"nothing"`), or the fragment was refused. */
+export type PasteRefusal = "nothing" | DropRefusal | RangeRefusal;

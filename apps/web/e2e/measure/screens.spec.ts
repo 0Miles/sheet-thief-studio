@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Rect } from "@studio/score-render";
 
 import { ADMIN, EDITOR } from "../environment";
-import { loggedIn, openScore, seedScore, typeBeats } from "../pages";
+import { loggedIn, openScore, seedScore, startInput, synced, typeBeats } from "../pages";
 import { logInAsAdmin, openEditView, placeCursor } from "./editView";
 import { screenshotPath, writeData } from "./output";
 import { demoScore, perfScore } from "./scores";
@@ -67,7 +67,7 @@ test("S3: the cursor on a tablature beat, a drum beat, a notation beat and an em
   await shoot("s3-drums", 1, 0, 2, 3);
   // Keys, bar 1, third beat: D flat sits just under the staff (position 9).
   await shoot("s3-notation", 2, 0, 2, 9);
-  // Guitar, bar 6: empty, the cursor stands before the first beat, on string 3.
+  // Guitar, bar 6: empty, the cursor on its rest, on string 3.
   await shoot("s3-empty-bar", 0, 5, -1, 3);
   writeData("s3-cursor-rects.json", rects);
 });
@@ -87,6 +87,11 @@ test("S4: the edit view with two members' input, for the report", async ({ brows
   await openScore(ben, id);
   await placeCursor(anna, 0, 3, -1, 6);
   await placeCursor(ben, 0, 3, -1, 1);
+  // Ben from the middle of the bar on: past a half rest, which Anna types over.
+  await startInput(ben);
+  await ben.keyboard.press("Shift+Digit6");
+  await ben.keyboard.press(";");
+  await synced(ben);
   await Promise.all([typeBeats(anna, [1, 2, 3, 4]), typeBeats(ben, [7, 8, 9, 7])]);
   await anna.waitForTimeout(1500);
   await anna.screenshot({ path: screenshotPath("s4-member-a.png") });

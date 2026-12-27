@@ -1,6 +1,6 @@
 // Typing on a keyboard's two staves and on a voice's one in the edit view (#49; docs/spec/keymap.md,
-// sections 3 and 4.3): letters enter notes, Ctrl+↓ goes on to the bass staff, Alt+2 to the second
-// voice, Shift+L ties; a clef changed keeps the notes' pitches. Every key goes through the real
+// sections 2 and 4.3): letters enter notes, Alt+↓ goes on to the bass staff, Ctrl+Alt+2 to the second
+// voice, T ties; a clef changed keeps the notes' pitches. Every key goes through the real
 // keyboard; the page is read through `window.__studioTest` and the DOM only.
 import { expect, test } from "./test";
 import { strings } from "../src/strings";
@@ -12,7 +12,7 @@ async function notesIn(page: Parameters<typeof scoreOf>[0], part: number, voice:
   return beatsIn(await scoreOf(page), part, 0, voice).map((beat) => beat.notes);
 }
 
-test("on a keyboard, C, D, E on the treble staff, Ctrl+↓, F on the bass staff: 0:0 and 1:0 hold them; Shift+L ties the F on; after reloading the score holds them", async ({ browser }) => {
+test("on a keyboard, C, D, E on the treble staff, Alt+↓, F on the bass staff: 0:0 and 1:0 hold them; T ties the F on; after reloading the score holds them", async ({ browser }) => {
   const id = seedScore({
     title: "鍵盤的打譜",
     owner: ADMIN.username,
@@ -24,17 +24,16 @@ test("on a keyboard, C, D, E on the treble staff, Ctrl+↓, F on the bass staff:
   const errors = pageErrors(page);
   await openScore(page, id);
   const keyboard = (await scoreOf(page)).parts[1]!.id;
-  await page.keyboard.press("Control+ArrowDown");
-  expect(await cursorOf(page)).toMatchObject({ partId: keyboard, voice: "0:0", beatId: null, at: "after" });
+  await page.keyboard.press("Alt+ArrowDown");
+  expect(await cursorOf(page)).toMatchObject({ partId: keyboard, voice: "0:0", at: "0" });
 
   // From the treble staff's middle line, B4: C5, D5, E5.
-  for (const key of ["c", "ArrowRight", "d", "ArrowRight", "e"]) await page.keyboard.press(key);
-  await page.keyboard.press("Control+ArrowDown");
-  expect(await cursorOf(page)).toMatchObject({ partId: keyboard, voice: "1:0", beatId: null, at: "after" });
+  for (const key of ["c", "d", "e"]) await page.keyboard.press(key);
+  await page.keyboard.press("Alt+ArrowDown");
+  expect(await cursorOf(page)).toMatchObject({ partId: keyboard, voice: "1:0", at: "0" });
   // From the bass staff's middle line, D3: F3.
   await page.keyboard.press("f");
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Shift+L");
+  await page.keyboard.press("t");
   const expected = {
     "0:0": [{ n72: { spell: "C" } }, { n74: { spell: "D" } }, { n76: { spell: "E" } }],
     "1:0": [{ n53: { spell: "F" } }, { n53: { spell: "F", tie: true } }],
@@ -53,17 +52,18 @@ test("on a keyboard, C, D, E on the treble staff, Ctrl+↓, F on the bass staff:
   expect(errors).toEqual([]);
 });
 
-test("on a voice, Alt+2 then A writes the note in 0:1; with the clef changed to treble-8vb the notes keep their keys", async ({ browser }) => {
+test("on a voice, Ctrl+Alt+2 then A writes the note in 0:1; with the clef changed to treble-8vb the notes keep their keys", async ({ browser }) => {
   const id = seedScore({ title: "人聲的打譜", owner: ADMIN.username, members: [{ username: EDITOR.username, role: "editor" }], bars: 4, parts: [{ name: "人聲 1", kind: "pitched" }] });
   const page = await loggedIn(browser, EDITOR);
   const errors = pageErrors(page);
   await openScore(page, id);
   const voice = (await scoreOf(page)).parts[1]!.id;
-  await page.keyboard.press("Control+ArrowDown");
+  await page.keyboard.press("Alt+ArrowDown");
   await page.keyboard.press("c");
-  await page.keyboard.press("Alt+2");
-  expect(await cursorOf(page)).toMatchObject({ partId: voice, voice: "0:1" });
-  // From the middle line, B4: A4.
+  await page.keyboard.press("Control+Alt+Digit2");
+  // Where typing had gone on to, after the C.
+  expect(await cursorOf(page)).toMatchObject({ partId: voice, voice: "0:1", at: "1/4" });
+  // The A nearest the C5 before it: A4.
   await page.keyboard.press("a");
   const expected = { "0:0": [{ n72: { spell: "C" } }], "0:1": [{ n69: { spell: "A" } }] };
   const both = async () => ({ "0:0": await notesIn(page, 1, "0:0"), "0:1": await notesIn(page, 1, "0:1") });

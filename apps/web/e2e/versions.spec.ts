@@ -23,16 +23,16 @@ async function versionCount(page: Page, id: string): Promise<number> {
   return ((await answer.json()) as { versions: unknown[] }).versions.length;
 }
 
-/** Type these frets at the end of the first bar, once the score is open. */
+/** Type these frets after those of the first bar, once the score is open. */
 async function typeAtEnd(page: Page, frets: number[]): Promise<void> {
-  // The end of the bar: after the beats typed before.
+  // The last place of the bar: a rest, after the sixteenths typed before.
   await page.keyboard.press("End");
   await typeBeats(page, frets);
   await synced(page);
 }
 
 /**
- * Type these frets at the end of the first bar, then leave the score for the home page: the last
+ * Type these frets after those of the first bar, then leave the score for the home page: the last
  * member leaving makes a version. Not by the link to the versions page, which keeps the score open
  * under it (docs/spec/collab.md, 8.5).
  */

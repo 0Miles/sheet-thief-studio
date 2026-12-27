@@ -1,10 +1,12 @@
 // Phrase fragments (docs/spec/phrases.md, section 1): music without any id, the content of a
 // phrase and of the clipboard. A fragment of bars is some bars of one part, all their voices; a
-// fragment of beats is beats in a row of one voice (the clipboard only). Neither carries what the
-// bars of a score share (tempo, key, repeats, sections) nor the capo.
+// range is a stretch of time over a run of staves (the clipboard only). The beats of both are in
+// the order they are played, one after the other: where they stand is known once they are put in a
+// score. Neither carries what the bars of a score share (tempo, key, repeats, sections) nor the capo.
 import { z } from "zod";
 
-import { newId, type Selection } from "./commands";
+import { newId } from "./order";
+import { isPlain, lengthOf, positionKey, positionOf } from "./positions";
 import {
   beatSchema,
   type BeatJSON,
@@ -16,6 +18,7 @@ import {
   type PartJSON,
   type PartKind,
   partSchemas,
+  positionSchema,
   recordOf,
   SCHEMA_VERSION,
   type ScoreJSON,
@@ -23,18 +26,21 @@ import {
   voiceKey,
   voiceKeys,
 } from "./schema";
+import { beatsInTurn } from "./stretches";
+
+export { withoutPosition } from "./stretches";
 
 /** The largest fragment, serialized as JSON in UTF-8 (docs/spec/schema.md, section 13). */
 export const MAX_FRAGMENT_BYTES = 1024 * 1024;
 
-/** A beat as a fragment holds it: anything a beat of a score has but its id, which it must not have. */
-const fragmentBeatSchema = beatSchema.omit({ id: true }).extend({ id: z.never().optional() });
-export type BeatWithoutId = Omit<BeatJSON, "id">;
-
-/** Fields a fragment must not have: set at all, the fragment is refused (fields it does not know are left out, as reading does). */
+/** Fields a fragment must not have, at its own level or a lower one: set at all, the fragment is refused (fields it does not know are left out, as reading does). */
 function none<const Fields extends readonly string[]>(fields: Fields): { [Field in Fields[number]]: z.ZodOptional<z.ZodNever> } {
   return Object.fromEntries(fields.map((field) => [field, z.never().optional()])) as { [Field in Fields[number]]: z.ZodOptional<z.ZodNever> };
 }
+
+/** A beat as a fragment holds it: anything a beat of a score has but its position, which it must not have, nor an id. */
+const fragmentBeatSchema = beatSchema.omit({ at: true }).extend(none(["id", "at"]));
+export type FragmentBeat = Omit<BeatJSON, "at">;
 
 /** A bar of a fragment: its time signature and its voices ("staff:voice" to beats); none of what the bars of a score share. */
 const fragmentBarSchema = z.object({
@@ -44,7 +50,6 @@ const fragmentBarSchema = z.object({
 });
 
 const bars = z.array(fragmentBarSchema).min(1);
-const beats = z.array(fragmentBeatSchema).min(1);
 const { tuning } = partSchemas.fretted.shape;
 const { staves } = partSchemas.pitched.shape;
 
@@ -57,9 +62,8 @@ function stringsOf(fragment: { tuning?: readonly number[] }): number {
   return fragment.tuning?.length ?? 0;
 }
 
-/** What no fragment has: an id, a capo, the fields of a part's other kinds, and the other fragment's beats or bars. */
-const notOfBars = none(["id", "capo", "beats"]);
-const notOfBeats = none(["id", "capo", "bars", "staves"]);
+/** What no fragment of bars has: an id, a capo, and what a range has. */
+const notOfBars = none(["id", "capo", "length"]);
 
 /** Bars of one part: its kind, the tuning of a fretted part and the staves of a pitched one. */
 export const barsFragmentSchema = z
@@ -81,19 +85,67 @@ export const barsFragmentSchema = z
   .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`);
 export type BarsFragment = z.infer<typeof barsFragmentSchema>;
 
-/** Beats in a row of one voice: its kind, and the tuning of a fretted part (what pasting checks the strings against). */
-export const beatsFragmentSchema = z
-  .discriminatedUnion("kind", [
-    z.object({ ...notOfBeats, kind: z.literal("fretted"), tuning, beats }),
-    z.object({ ...notOfBeats, ...none(["tuning"]), kind: z.literal("percussion"), beats }),
-    z.object({ ...notOfBeats, ...none(["tuning"]), kind: z.literal("pitched"), beats }),
-  ])
-  .superRefine((fragment, context) => checkBeats(context, fragment.kind, stringsOf(fragment), fragment.beats, ["beats"]))
-  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`);
-export type BeatsFragment = z.infer<typeof beatsFragmentSchema>;
+/**
+ * The voices of a staff of a range, the first voice first, each of beats from the start of the range
+ * on. One that ends before the range does is silent from there to its end; a second voice left out
+ * says nothing of the second voice.
+ */
+const rangeVoices = z.array(z.array(fragmentBeatSchema)).min(1).max(2);
 
-/** What the clipboard may hold: either fragment, told apart by `bars` or `beats`. */
-export const fragmentSchema = z.union([barsFragmentSchema, beatsFragmentSchema]);
+/** What a staff of a range has not: it is one staff, not a part. */
+const notOfRangeStaff = none(["id", "capo", "staves"]);
+
+/**
+ * How long the beats of a voice of a range last in all; undefined unless they end where plain beats
+ * can start. A tuplet cut short, as old scores have them, may be among them: what comes after it is
+ * there up to where it is made up for.
+ */
+function timeOfVoice(beats: readonly FragmentBeat[]): number | undefined {
+  const time = beats.reduce((sum, beat) => sum + lengthOf(beat), 0);
+  return isPlain(time) ? time : undefined;
+}
+
+/**
+ * A stretch of time over staves in a row, of one part or of several: how long it is (as a
+ * position is written), and each staff's kind, its tuning when fretted (what pasting checks the
+ * strings against), and its voices.
+ */
+export const rangeFragmentSchema = z
+  .object({
+    ...none(["id", "capo", "tuning", "bars"]),
+    kind: z.literal("range"),
+    /** A note, or what of a chord stands on one line, copied by itself and not as a stretch of time: it goes in the voice typed in. */
+    single: z.literal(true).optional(),
+    length: positionSchema.refine((length) => length !== "0" && isPlain(positionOf(length) ?? 0), "no time, or a part of a tuplet"),
+    staves: z
+      .array(
+        z.discriminatedUnion("kind", [
+          z.object({ ...notOfRangeStaff, kind: z.literal("fretted"), tuning, voices: rangeVoices }),
+          z.object({ ...notOfRangeStaff, ...none(["tuning"]), kind: z.literal("percussion"), voices: rangeVoices }),
+          z.object({ ...notOfRangeStaff, ...none(["tuning"]), kind: z.literal("pitched"), voices: rangeVoices }),
+        ]),
+      )
+      .min(1),
+  })
+  .superRefine(({ length, staves, single }, context) => {
+    const time = positionOf(length) ?? 0;
+    const beats = staves.flatMap(({ voices }) => voices.flat());
+    if (single && (staves.length > 1 || staves[0]!.voices.length > 1 || beats.length !== 1 || beats[0]!.tuplet !== undefined || Object.keys(beats[0]!.notes).length === 0)) context.addIssue({ code: "custom", message: "not one beat of notes", path: ["single"] });
+    staves.forEach((staff, index) => {
+      staff.voices.forEach((beats, voice) => {
+        const path = ["staves", index, "voices", voice];
+        checkBeats(context, staff.kind, stringsOf(staff), beats, path);
+        const taken = timeOfVoice(beats);
+        if (taken === undefined) context.addIssue({ code: "custom", message: "a tuplet that is not whole", path });
+        else if (taken > time) context.addIssue({ code: "custom", message: "longer than the range", path });
+      });
+    });
+  })
+  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`);
+export type RangeFragment = z.infer<typeof rangeFragmentSchema>;
+
+/** What the clipboard may hold: either fragment, told apart by `kind`. */
+export const fragmentSchema = z.union([barsFragmentSchema, rangeFragmentSchema]);
 export type Fragment = z.infer<typeof fragmentSchema>;
 
 /** What a fragment of bars says about the part it is of, of each kind. */
@@ -106,24 +158,34 @@ function partFields(part: Pick<PartJSON, "kind" | "tuning" | "staves">): Fragmen
   return { kind: "percussion" };
 }
 
-/** Beats of a part as a fragment of beats (the clipboard's): its kind, and its tuning when fretted; no staves, which a fragment of beats has not. */
-export function fragmentOfBeats(part: Pick<PartJSON, "kind" | "tuning" | "staves">, beats: BeatWithoutId[]): BeatsFragment {
-  const fields = partFields(part);
-  return fields.kind === "pitched" ? { kind: "pitched", beats } : { ...fields, beats };
+/**
+ * The beats of a voice of a fragment of bars where they stand in their bar: one after the other
+ * from its start. Those too many for the bar are kept too, past its end, as a score keeps them
+ * when its time signature gets shorter: nothing is lost, and the bar is flagged overfull.
+ */
+export function inPlace(beats: readonly FragmentBeat[]): BeatJSON[] {
+  let at = 0;
+  return beats.map((beat) => {
+    const placed = { ...beat, at: positionKey(at) };
+    at += lengthOf(beat);
+    return placed;
+  });
 }
 
-/** The beat, a copy without its id. */
-export function withoutId(beat: BeatJSON): BeatWithoutId {
-  const copy: Partial<BeatJSON> = { ...beat };
-  delete copy.id;
-  return copy as BeatWithoutId;
+/** Bars of a part of a score, from one to another, either first. */
+export interface BarRange {
+  partId: string;
+  anchorBarId: string;
+  focusBarId: string;
 }
 
 /**
  * The bars of a part from one bar to another (either first; both included), all their voices, as
- * a fragment: what "存成樂句" saves. Undefined when the score has no such part or bar.
+ * a fragment: what "存成樂句" saves. Time nothing is written in is a rest up to the last beat of a
+ * voice, and nothing after it (`beatsInTurn`). Beats that overlap, which are flagged, follow one
+ * another there, all of them. Undefined when the score has no such part or bar.
  */
-export function fragmentOfBars(score: ScoreJSON, range: Pick<Extract<Selection, { kind: "bars" }>, "partId" | "anchorBarId" | "focusBarId">): BarsFragment | undefined {
+export function fragmentOfBars(score: ScoreJSON, range: BarRange): BarsFragment | undefined {
   const part = score.parts.find((item) => item.id === range.partId);
   const anchor = score.bars.findIndex((bar) => bar.id === range.anchorBarId);
   const focus = score.bars.findIndex((bar) => bar.id === range.focusBarId);
@@ -133,7 +195,7 @@ export function fragmentOfBars(score: ScoreJSON, range: Pick<Extract<Selection, 
     ...partFields(part),
     bars: picked.map((bar) => ({
       timeSig: { ...bar.timeSig },
-      voices: Object.fromEntries(Object.entries(part.content[bar.id] ?? {}).map(([voice, items]) => [voice, items.map(withoutId)])),
+      voices: Object.fromEntries(Object.entries(part.content[bar.id] ?? {}).map(([voice, beats]) => [voice, beatsInTurn(part.kind, beats, bar)])),
     })),
   } as BarsFragment;
 }
@@ -141,7 +203,8 @@ export function fragmentOfBars(score: ScoreJSON, range: Pick<Extract<Selection, 
 /**
  * A fragment as a score of a single part, the way the phrase editor edits it: every id made
  * anew, in the form docToJson gives (each staff's first voice always there, its second only when
- * it has beats). The bars carry their time signatures only; the part has no name and the
+ * it has beats). A phrase saved when bars could be other than full opens too: what its beats leave
+ * of a bar is a rest, and those too many for it stand past its end, flagged (`inPlace`). The bars carry their time signatures only; the part has no name and the
  * program of its kind.
  */
 export function fragmentToScore(fragment: BarsFragment): ScoreJSON {
@@ -153,7 +216,7 @@ export function fragmentToScore(fragment: BarsFragment): ScoreJSON {
       barIds[index]!,
       Object.fromEntries(
         voiceKeys(partStaves.length)
-          .map((voice): [string, BeatJSON[]] => [voice, (bar.voices[voice] ?? []).map((beat) => ({ ...beat, id: newId() }))])
+          .map((voice): [string, BeatJSON[]] => [voice, inPlace(bar.voices[voice] ?? [])])
           .filter(([voice, items]) => items.length > 0 || voice.endsWith(":0")),
       ),
     ]),

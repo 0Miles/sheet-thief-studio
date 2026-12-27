@@ -21,7 +21,7 @@ export function observeScore(doc: Y.Doc, listener: (change: ScoreChange, transac
   };
   const onParts = (events: Y.YEvent<Y.Map<unknown>>[]): void => {
     for (const event of events) {
-      // Inside a part: ["<part>", "content", "<bar>", "<voice>", index, …]. A change at
+      // Inside a part: ["<part>", "content", "<bar>", "<voice>", "<position>", …]. A change at
       // ["<part>", "content"] adds or removes the content of a bar: not a change inside one.
       const [, field, barId] = event.path;
       if (field === "content" && typeof barId === "string") barIds.add(barId);

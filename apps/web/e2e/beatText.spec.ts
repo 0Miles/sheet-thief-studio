@@ -46,7 +46,7 @@ test("on a beat, Enter opens a box for its text: Am7 and Enter put it there, Esc
   await drawn(page);
   expect(await textOf(page)).toBe("Am7");
   // The cursor starts on the first beat of the first bar.
-  expect(await cursorOf(page)).toMatchObject({ at: "on" });
+  expect(await cursorOf(page)).toMatchObject({ at: "0" });
   await page.keyboard.press("Enter");
   await expect(entry).toHaveValue("Am7");
   // The box opens with its text selected: Backspace empties it.

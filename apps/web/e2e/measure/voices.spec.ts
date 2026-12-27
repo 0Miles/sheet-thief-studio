@@ -52,7 +52,7 @@ test("M2: the cursor on the second voice of the drums is where alphaTab drew the
       }
     }
   }
-  // The append slot of the empty second voice of bar 2: a caret at the start of the bar.
+  // The empty second voice of bar 2: on the first beat of the hands.
   await placeCursor(page, 0, 1, -1, 4, "0:1");
   const [emptySlot] = await read();
   expect(emptySlot).not.toBeNull();

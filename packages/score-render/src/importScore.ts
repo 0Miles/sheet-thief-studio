@@ -4,18 +4,25 @@
 import * as alphaTab from "@coderline/alphatab";
 import {
   type BarJSON,
+  barLength,
+  type BeatDuration,
   type BeatJSON,
   BEND_SEMITONES,
   type BendType,
   COMMON_TIME,
   DEFAULT_KEY_SIG,
   DEFAULT_TEMPO,
+  durationLasting,
   DYNAMICS,
+  filledBeats,
+  type GraceJSON,
+  type GraceType,
   type Harmonic,
   importedScoreSchema,
   jsonBytes,
   type KeySignature,
   KIND_DEFAULTS,
+  lengthOf,
   MAX_BARS,
   MAX_BEAT_TEXT,
   MAX_CAPO,
@@ -37,20 +44,27 @@ import {
   type NoteValue,
   type PartJSON,
   type PartKind,
+  type Piece,
+  positionKey,
+  positionOf,
   SCHEMA_VERSION,
   type ScoreJSON,
   type SlideIn,
   type SlideOut,
+  splitLength,
   type Staff,
   STRING_COUNTS,
   TEMPO_RANGE,
   type TimeSignature,
   timeSigSchema,
+  type Tuplet,
   tupletSchema,
+  UNITS,
   voiceKey,
+  WHOLE,
 } from "@studio/score-model";
 
-import { ACCIDENTAL_MODES } from "./projection";
+import { ACCIDENTAL_MODES, ticksInto } from "./projection";
 
 type AtScore = alphaTab.model.Score;
 type AtTrack = alphaTab.model.Track;
@@ -111,6 +125,7 @@ export const IMPORT_LOSSES = [
   "tremolo",
   "arpeggio",
   // Notes.
+  "cue",
   "fret",
   "pitch",
   "drum",
@@ -240,6 +255,17 @@ const HARMONICS: Partial<Record<alphaTab.model.HarmonicType, Harmonic>> = {
   [model.HarmonicType.Artificial]: "artificial",
 };
 
+/** A bend before the beat, a grace of alphaTab's own for its song book style, is none of the score's. */
+const GRACES: Partial<Record<alphaTab.model.GraceType, GraceType>> = {
+  [model.GraceType.BeforeBeat]: "acciaccatura",
+  [model.GraceType.OnBeat]: "appoggiatura",
+};
+
+const HAIRPINS: Partial<Record<alphaTab.model.CrescendoType, NonNullable<BeatJSON["hairpin"]>>> = {
+  [model.CrescendoType.Crescendo]: "crescendo",
+  [model.CrescendoType.Decrescendo]: "decrescendo",
+};
+
 const BENDS: Partial<Record<alphaTab.model.BendType, BendType>> = {
   [model.BendType.Bend]: "bend",
   [model.BendType.BendRelease]: "bendRelease",
@@ -290,6 +316,22 @@ function spellOf(note: AtNote, pitch: number): string | undefined {
   return letter < 0 ? undefined : `${NOTE_LETTERS[letter]}${ACCIDENTAL_TEXT[alter]}`;
 }
 
+/**
+ * The pitch of a note of a staff written as notes. alphaTab fingers such a staff of a Guitar Pro 6
+ * to 8 file as a guitar, and then holds a tied note on from whatever was last on its string: another
+ * pitch when a grace chord comes between, or when the chord around it moved it to another string. The
+ * beat still knows each note by the pitch it had before that: it is right when the beat before has it.
+ */
+function pitchOf(note: AtNote): number {
+  if (note.isTieDestination && note.harmonicType === model.HarmonicType.None) {
+    const written = [...note.beat.noteValueLookup].find(([, other]) => other === note)?.[0];
+    let before = note.beat.previousBeat;
+    while (before && before.graceType !== model.GraceType.None) before = before.previousBeat;
+    if (written !== undefined && before?.noteValueLookup.has(written)) return written;
+  }
+  return note.realValueWithoutHarmonic;
+}
+
 /** The note key and fields of an alphaTab note in a part, or null (reported) when the part cannot hold it. */
 function readNote(note: AtNote, kind: PartKind, strings: number, bar: number, report: Report): [string, NoteJSON] | null {
   const json: NoteJSON = {};
@@ -316,7 +358,7 @@ function readNote(note: AtNote, kind: PartKind, strings: number, bar: number, re
     }
     key = `p${id}`;
   } else {
-    const pitch = note.realValueWithoutHarmonic;
+    const pitch = pitchOf(note);
     if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) {
       report.add("pitch", bar);
       return null;
@@ -335,11 +377,9 @@ function readNote(note: AtNote, kind: PartKind, strings: number, bar: number, re
   if (note.isDead) technique("dead", true, fretted);
   if (note.isTieDestination) technique("tie", true, kind !== "percussion");
   if (note.isGhost) technique("ghost", true, kind !== "pitched");
-  if (note.accentuated !== model.AccentuationType.None) {
-    // A heavy accent as an accent; a tenuto the score has not.
-    if (note.accentuated !== model.AccentuationType.Normal) report.add("technique", bar);
-    if (note.accentuated !== model.AccentuationType.Tenuto) json.accent = true;
-  }
+  if (note.accentuated === model.AccentuationType.Normal) json.accent = true;
+  if (note.accentuated === model.AccentuationType.Heavy) json.marcato = true;
+  if (note.accentuated === model.AccentuationType.Tenuto) technique("tenuto", true, kind !== "percussion");
   if (note.isStaccato) technique("staccato", true, kind !== "percussion");
   if (note.isHammerPullOrigin) technique("legato", true, fretted);
   if (note.slideOutType !== model.SlideOutType.None) {
@@ -371,9 +411,18 @@ function readNote(note: AtNote, kind: PartKind, strings: number, bar: number, re
   if (note.isTrill) report.add("trill", bar);
   if (note.leftHandFinger >= 0 || note.rightHandFinger >= 0) report.add("fingering", bar);
   if (note.ornament !== model.NoteOrnament.None) report.add("ornament", bar);
-  if (note.isSlurOrigin && !note.isHammerPullOrigin) report.add("slur", bar);
   if (note.isLeftHandTapped) report.add("technique", bar);
   return [key, json];
+}
+
+/** The bar being read, the part it is in, and where to report. */
+interface InBar {
+  kind: PartKind;
+  strings: number;
+  bar: BarJSON;
+  /** Of the bar in the score. */
+  index: number;
+  report: Report;
 }
 
 /** What a part being read keeps from beat to beat in each of its voices: the dynamic in force. */
@@ -389,96 +438,372 @@ function dynamicOf(beat: AtBeat, report: Report, bar: number): (typeof DYNAMICS)
   return DYNAMIC_NEAREST[beat.dynamics];
 }
 
-/**
- * A beat of the file as a beat of the score, or null for one it has not (reported): a grace note,
- * or a note value shorter than a 64th or longer than a whole. A dynamic is written where it changes
- * in its voice: in the score it holds from its beat on (docs/spec/schema.md, section 8).
- */
-function readBeat(beat: AtBeat, kind: PartKind, strings: number, bar: number, state: VoiceState, report: Report): BeatJSON | null {
-  if (beat.graceType !== model.GraceType.None) {
-    report.add("grace", bar);
-    return null;
-  }
-  const value = noteValueOf(beat.duration);
-  if (value === undefined) {
-    report.add("duration", bar);
-    return null;
-  }
-  if (beat.dots > 2) report.add("dots", bar);
-  const json: BeatJSON = { id: newId(), value, dots: Math.min(2, Math.max(0, beat.dots)) as 0 | 1 | 2, notes: {} };
-  if (beat.hasTuplet) {
-    const tuplet = tupletSchema.safeParse({ actual: beat.tupletNumerator, normal: beat.tupletDenominator });
-    if (tuplet.success) json.tuplet = tuplet.data;
-    else report.add("tuplet", bar);
-  }
+/** The notes of a beat of the file by their keys, those the part cannot hold left out (reported). */
+function readNotes(beat: AtBeat, { kind, strings, index, report }: InBar): BeatJSON["notes"] {
+  const notes: BeatJSON["notes"] = {};
   for (const note of beat.notes) {
-    const read = readNote(note, kind, strings, bar, report);
+    const read = readNote(note, kind, strings, index, report);
     if (read === null) continue;
     const [key, fields] = read;
     // Two notes on one key: C♯ and D♭ at once, or the same drum twice.
-    if (key in json.notes) report.add(kind === "pitched" ? "pitch" : "technique", bar);
-    else json.notes[key] = fields;
+    if (key in notes) report.add(kind === "pitched" ? "pitch" : "technique", index);
+    else notes[key] = fields;
   }
+  return notes;
+}
 
+/** Report what a beat of the file has that no beat of the score can. */
+function reportUnheld(beat: AtBeat, { kind, index, report }: InBar): void {
+  if (beat.hasChord) report.add("chord", index);
+  if (beat.slashed) report.add("slashed", index);
+  if (beat.ottava !== model.Ottavia.Regular) report.add("ottava", index);
+  if (beat.hasWhammyBar) report.add("whammy", index);
+  if (beat.isTremolo) report.add(kind === "percussion" ? "technique" : "tremolo", index);
+  if (beat.vibrato !== model.VibratoType.None || beat.deadSlapped || beat.golpe !== model.GolpeType.None || beat.fade !== model.FadeType.None || beat.pickStroke !== model.PickStroke.None) {
+    report.add("technique", index);
+  }
+}
+
+/** The steps a length alphaTab tells in ticks is taken to be a number of, in units: a quarter down to a 64th, or their shares in a tuplet, the longest first. */
+const STEPS = [...new Set([4, 8, 16, 32, 64].flatMap((value) => [1, 3, 5, 7, 9, 11].map((actual) => UNITS / value / actual)))].sort((a, b) => b - a);
+
+/**
+ * A time told in ticks, in units. Ticks are rounded, a septuplet's most of all: it is the number of
+ * the longest step it is no more than a tick away from; with none, the nearest 256th.
+ */
+function unitsOf(ticks: number): number {
+  const told = (ticks * UNITS) / WHOLE;
+  const nearest = (step: number) => Math.round(told / step) * step;
+  const step = STEPS.find((each) => Math.abs(nearest(each) - told) <= UNITS / WHOLE);
+  return nearest(step ?? UNITS / 256);
+}
+
+/** The tuplet a beat is of; none (reported) for one the score cannot hold. */
+function tupletOf(beat: AtBeat, index: number, report: Report): Tuplet | undefined {
+  // So many in the time of as many is no tuplet.
+  if (!beat.hasTuplet || beat.tupletNumerator === beat.tupletDenominator) return undefined;
+  const tuplet = tupletSchema.safeParse({ actual: beat.tupletNumerator, normal: beat.tupletDenominator });
+  if (tuplet.success) return tuplet.data;
+  report.add("tuplet", index);
+  return undefined;
+}
+
+/** How long a beat of the file lasts by its note value, in units: one the score has no value or not enough dots for too. */
+function writtenLength(beat: AtBeat, tuplet: Tuplet | undefined): number {
+  const value = beat.duration as number;
+  // alphaTab counts the values longer than a whole note down from 0: -2 is two of them.
+  const plain = (value < 0 ? UNITS * -value : UNITS / value) * (2 - 2 ** -beat.dots);
+  return Math.round(tuplet ? (plain / tuplet.actual) * tuplet.normal : plain);
+}
+
+/**
+ * How a beat of the file is written in the score, no duration (reported) for a note value it has
+ * not, and the time it takes, which is not lost with it: what comes after stays in its place.
+ */
+function timeOf(beat: AtBeat, { bar, index, report }: InBar): { duration: BeatDuration | undefined; length: number } {
+  // A whole rest alone in its voice is as long as the bar, whatever its time signature.
+  if (beat.isFullBarRest) {
+    const length = barLength(bar.timeSig);
+    return { duration: durationLasting(length) ?? (splitLength(0, length, bar.timeSig)[0] as Piece).duration, length };
+  }
+  const tuplet = tupletOf(beat, index, report);
+  let length = writtenLength(beat, tuplet);
+  // A MusicXML file may leave out the note value and say only how long a beat lasts. alphaTab then
+  // has the longest value that is no longer, without its dots, and a whole one for a rest. (A value
+  // that is written is right, and how long it lasts often rounded.)
+  const lasts = unitsOf(beat.overrideDisplayDuration ?? 0);
+  const guessed = !beat.hasTuplet && beat.dots === 0 && (beat.isRest && beat.duration === model.Duration.Whole ? lasts !== length : lasts > length && lasts < 2 * length);
+  if (guessed && lasts > 0) {
+    length = lasts;
+    const duration = durationLasting(length);
+    if (duration) return { duration, length };
+  }
+  const value = noteValueOf(beat.duration);
+  if (value === undefined) {
+    report.add("duration", index);
+    return { duration: undefined, length };
+  }
+  if (beat.dots > 2) report.add("dots", index);
+  return { duration: { value, dots: Math.min(2, Math.max(0, beat.dots)) as 0 | 1 | 2, ...(tuplet && { tuplet }) }, length };
+}
+
+/** The lines of lyrics under a beat of the file and the grace beat before it, which has none of its own in the score. */
+function lyricsOf(beat: AtBeat, grace: AtBeat | undefined): string[] {
+  const [before, own] = [grace?.lyrics ?? [], beat.lyrics ?? []];
+  return Array.from({ length: Math.max(before.length, own.length) }, (_, line) => [before[line], own[line]].filter(Boolean).join(" "));
+}
+
+/**
+ * A beat of the file, and the grace beat before it, as a beat of the score, where and as long as the
+ * caller says (`timeOf`). A dynamic is written where it changes in its voice: in the score it holds
+ * from its beat on (docs/spec/schema.md, section 8).
+ */
+function readBeat(beat: AtBeat, grace: AtBeat | undefined, at: number, duration: BeatDuration, inBar: InBar, state: VoiceState): BeatJSON {
+  const { kind, index, report } = inBar;
+  const json: BeatJSON = { at: positionKey(at), ...duration, notes: readNotes(beat, inBar) };
+  const chord = grace && readGrace(grace, inBar);
+  if (chord) json.grace = chord;
   const fretted = kind === "fretted";
   if (beat.brushType === model.BrushType.BrushDown || beat.brushType === model.BrushType.BrushUp) {
     if (fretted) json.stroke = beat.brushType === model.BrushType.BrushDown ? "down" : "up";
-    else report.add("technique", bar);
+    else report.add("technique", index);
   } else if (beat.brushType !== model.BrushType.None) {
-    report.add("arpeggio", bar);
+    report.add("arpeggio", index);
   }
   if (beat.slap || beat.pop) {
-    if (!fretted) report.add("technique", bar);
+    if (!fretted) report.add("technique", index);
     // One of the two on a beat: slap, as reading keeps it (docs/spec/schema.md, section 6).
     else if (beat.slap) json.slap = true;
     else json.pop = true;
-    if (fretted && beat.slap && beat.pop) report.add("technique", bar);
+    if (fretted && beat.slap && beat.pop) report.add("technique", index);
   }
-  const dynamic = dynamicOf(beat, report, bar);
-  if (dynamic !== undefined && dynamic !== state.dynamic) {
-    json.dynamic = dynamic;
-    state.dynamic = dynamic;
+  // A rest at alphaTab's own dynamic may have none in the file (Guitar Pro 3 to 5 write that of
+  // notes only): the note after it says whether it changed.
+  if (!beat.isRest || beat.dynamics !== model.DynamicValue.F) {
+    const dynamic = dynamicOf(beat, report, index);
+    if (dynamic !== undefined && dynamic !== state.dynamic) {
+      json.dynamic = dynamic;
+      state.dynamic = dynamic;
+    }
   }
-  if (beat.text) json.text = cut(beat.text, MAX_BEAT_TEXT, report, "textTruncated", bar);
-  const [syllable, ...others] = beat.lyrics ?? [];
+  if (beat.text) json.text = cut(beat.text, MAX_BEAT_TEXT, report, "textTruncated", index);
+  const [syllable, ...others] = lyricsOf(beat, grace);
   if (syllable !== undefined) {
-    if (kind === "pitched") json.lyric = cut(syllable, MAX_LYRIC, report, "lyricTruncated", bar);
-    else if (syllable !== "") report.add("lyricOnUnpitched", bar);
+    if (kind === "pitched") json.lyric = cut(syllable, MAX_LYRIC, report, "lyricTruncated", index);
+    else if (syllable !== "") report.add("lyricOnUnpitched", index);
   }
-  if (others.some((line) => line !== "")) report.add("lyricLines", bar);
-  if (beat.crescendo !== model.CrescendoType.None) report.add("crescendo", bar);
-  if (beat.hasChord) report.add("chord", bar);
-  if (beat.slashed) report.add("slashed", bar);
-  if (beat.ottava !== model.Ottavia.Regular) report.add("ottava", bar);
-  if (beat.hasWhammyBar) report.add("whammy", bar);
-  if (beat.isTremolo) report.add(kind === "percussion" ? "technique" : "tremolo", bar);
-  if (beat.fermata) report.add("fermata", bar);
-  if (beat.vibrato !== model.VibratoType.None || beat.deadSlapped || beat.golpe !== model.GolpeType.None || beat.fade !== model.FadeType.None || beat.pickStroke !== model.PickStroke.None) {
-    report.add("technique", bar);
-  }
+  if (others.some((line) => line !== "")) report.add("lyricLines", index);
+  const hairpin = HAIRPINS[beat.crescendo];
+  if (hairpin) json.hairpin = hairpin;
+  if (beat.isLegatoOrigin) json.slur = true;
+  reportUnheld(beat, inBar);
   return json;
+}
+
+/** The grace chord a grace beat of the file is; none (reported) when none of its notes fit the part. */
+function readGrace(beat: AtBeat, inBar: InBar): GraceJSON | undefined {
+  const { index, report } = inBar;
+  const type = GRACES[beat.graceType];
+  const notes = readNotes(beat, inBar);
+  if (type === undefined || Object.keys(notes).length === 0) {
+    report.add("grace", index);
+    return undefined;
+  }
+  // What the score has on beats only.
+  if (beat.text || beat.brushType !== model.BrushType.None || beat.slap || beat.pop) report.add("technique", index);
+  reportUnheld(beat, inBar);
+  return { type, notes };
+}
+
+/** The beats of the score by the beats of the file they were read from; that of a grace beat is the beat it comes before. */
+type ReadBeats = Map<AtBeat, BeatJSON>;
+
+/**
+ * The beats of a voice of the file, each where those before it end: one too many for its bar stands
+ * past the end of it (docs/spec/flags.md), and time with nothing in it is left without a beat.
+ */
+function readVoice(voice: alphaTab.model.Voice | undefined, inBar: InBar, state: VoiceState, read: ReadBeats): BeatJSON[] {
+  const { index, report } = inBar;
+  const beats: BeatJSON[] = [];
+  let at = 0;
+  // The grace beat before the next beat: a beat of the score has one grace chord, the last before it.
+  let grace: AtBeat | undefined;
+  const dropGrace = () => {
+    if (grace) report.add("grace", index);
+    grace = undefined;
+  };
+  for (const beat of voice?.beats ?? []) {
+    if (beat.graceType !== model.GraceType.None) {
+      dropGrace();
+      grace = beat;
+      continue;
+    }
+    // Where a voice of a MusicXML file has nothing, alphaTab has one beat as long as that.
+    if (!holds(beat)) {
+      if (beat.crescendo !== model.CrescendoType.None) report.add("crescendo", index);
+      if (beat.overrideDisplayDuration === undefined) at += writtenLength(beat, tupletOf(beat, index, report));
+      else at = Math.max(at, unitsOf(beat.displayStart + beat.overrideDisplayDuration));
+      dropGrace();
+      continue;
+    }
+    const { duration, length } = timeOf(beat, inBar);
+    if (duration === undefined) {
+      dropGrace();
+    } else {
+      const json = readBeat(beat, grace, at, duration, inBar, state);
+      if (grace && json.grace) read.set(grace, json);
+      grace = undefined;
+      read.set(beat, json);
+      beats.push(json);
+    }
+    at += length;
+  }
+  dropGrace();
+  return beats;
+}
+
+/** Whether a beat of the file is one, not time a voice has nothing in. alphaTab takes one whose notes are all hidden for such time too. */
+function holds(beat: AtBeat): boolean {
+  return !beat.isEmpty || beat.notes.length > 0;
+}
+
+/**
+ * Give the beats of the score the slurs of a MusicXML file, which go from note to note: every beat
+ * of the voice from the one a slur starts on, up to the one it ends on. Those over a barline too,
+ * so once all bars of the part are read. Reported: a slur the score cannot hold (into another
+ * voice, or from a grace chord to its own beat), and one that touches another, as the two become one.
+ */
+function readSlurs(track: AtTrack, read: ReadBeats, report: Report): void {
+  // Chords have a slur for each note: one from beat to beat.
+  const seen = new Set<string>();
+  const under = new Set<BeatJSON>();
+  for (const staff of track.staves) {
+    for (const bar of staff.bars) {
+      for (const beat of bar.voices.flatMap((voice) => voice.beats)) {
+        for (const { slurDestination } of beat.notes) {
+          const end = slurDestination?.beat;
+          if (!end || seen.has(`${beat.id} ${end.id}`)) continue;
+          seen.add(`${beat.id} ${end.id}`);
+          const run = beatsUnder(beat, end, read);
+          const last = read.get(end);
+          if (run === undefined || last === undefined || [...run, last].some((json) => under.has(json))) report.add("slur", bar.index);
+          for (const json of run ?? []) {
+            json.slur = true;
+            under.add(json);
+          }
+          if (run !== undefined && last !== undefined) under.add(last);
+        }
+      }
+    }
+  }
+}
+
+/** The beats of the score from one of the file up to a later one, that not included; undefined when there are none, or time without a beat among them. */
+function beatsUnder(start: AtBeat, end: AtBeat, read: ReadBeats): BeatJSON[] | undefined {
+  const run = new Set<BeatJSON>();
+  for (let beat: AtBeat | null = start; beat !== end; beat = beat.nextBeat) {
+    if (beat === null) return undefined;
+    const json = read.get(beat);
+    if (json) run.add(json);
+    // Only a grace beat left out is passed over.
+    else if (beat.graceType === model.GraceType.None) return undefined;
+  }
+  const last = read.get(end);
+  if (last) run.delete(last);
+  return run.size > 0 ? [...run] : undefined;
+}
+
+/**
+ * Give the beats of the score the fermatas of the file: alphaTab has them by the time in the bar,
+ * for all tracks. As they are drawn, one on each staff that has a note there, else on a rest there;
+ * one where nothing starts is reported.
+ */
+function readFermatas(score: AtScore, read: ReadBeats, report: Report): void {
+  score.masterBars.forEach(({ fermata: fermatas }, index) => {
+    if (!fermatas?.size) return;
+    const staves = score.tracks
+      .flatMap((track) => track.staves)
+      .map((staff) =>
+        (staff.bars[index]?.voices ?? [])
+          .flatMap((voice) => voice.beats)
+          .flatMap((beat) => {
+            const json = beat.graceType === model.GraceType.None ? read.get(beat) : undefined;
+            return json ? [{ json, starts: ticksInto(positionOf(json.at) as number), played: beat.playbackStart }] : [];
+          }),
+      );
+    const all = staves.flat();
+    for (const [offset, fermata] of fermatas) {
+      // Cut to whole ticks; or, of a MusicXML file, when alphaTab plays the beat: after a grace
+      // chord on it, or some ticks early after tuplets.
+      const near = (ticks: number) => Math.abs(ticks - offset) <= 1;
+      const starts = (all.find((beat) => near(beat.starts)) ?? all.find((beat) => near(beat.played)))?.starts;
+      const there = staves.map((beats) => beats.filter((beat) => beat.starts === starts).map(({ json }) => json));
+      const notes = there.flatMap((beats) => beats.find((json) => Object.keys(json.notes).length > 0) ?? []);
+      for (const json of notes.length > 0 ? notes : there.flat().slice(0, 1)) json.fermata = true;
+      if (starts === undefined) report.add("fermata", index);
+      // The score has one kind of fermata.
+      else if (fermata.type !== model.FermataType.Medium) report.add("technique", index);
+    }
+  });
 }
 
 /** Whether a beat says nothing: a rest with nothing written on it. A voice of such beats is an empty one. */
 function saysNothing(beat: BeatJSON): boolean {
-  return Object.keys(beat.notes).length === 0 && Object.keys(beat).every((field) => ["id", "value", "dots", "tuplet", "notes"].includes(field));
+  return Object.keys(beat.notes).length === 0 && Object.keys(beat).every((field) => ["at", "value", "dots", "tuplet", "notes"].includes(field));
 }
 
-/** The beats of a voice of the file, none for one with nothing in it (a whole-bar rest is an empty voice). */
-function readVoice(voice: alphaTab.model.Voice | undefined, kind: PartKind, strings: number, bar: number, state: VoiceState, report: Report): BeatJSON[] {
-  if (voice === undefined) return [];
-  const beats: BeatJSON[] = [];
-  for (const beat of voice.beats) {
-    if (beat.isEmpty) continue;
-    const read = readBeat(beat, kind, strings, bar, state, report);
-    if (read) beats.push(read);
+/** Whether a beat is a rest that says nothing, in no tuplet: one there may be without its being written. */
+function isPlainRest(beat: BeatJSON): boolean {
+  return beat.tuplet === undefined && saysNothing(beat);
+}
+
+function withoutSlur(beat: BeatJSON): BeatJSON {
+  return Object.fromEntries(Object.entries(beat).filter(([field]) => field !== "slur")) as BeatJSON;
+}
+
+/** Where the last of some beats of a voice, in order, ends. */
+function endOf(beats: readonly BeatJSON[]): number {
+  const last = beats.at(-1);
+  return last ? (positionOf(last.at) as number) + lengthOf(last) : 0;
+}
+
+/** The rests before, between and after the other beats of a voice, in order: one list more than there are others. */
+function restsBetween<B extends BeatJSON>(beats: readonly B[], isRest: (beat: B) => boolean): B[][] {
+  const between: B[][] = [[]];
+  for (const beat of beats) {
+    if (isRest(beat)) (between.at(-1) as B[]).push(beat);
+    else between.push([]);
   }
-  return beats.every(saysNothing) ? [] : beats;
+  return between;
+}
+
+/**
+ * The beats of a voice without the rests that say nothing and that are there without being written
+ * (docs/adr/0007): a file has a rest wherever there is no note, and a score exported and read back
+ * would have them all as if members had written them. Rests written in another way than the score
+ * fills the time with stay, and so do those of tuplets. Those at the end that go past the end of the
+ * bar are left out: a bar is not too full of nothing. A pickup bar is `pickup` long, the end of its
+ * last beat in any voice, and the voices that end before are drawn with rests up to there.
+ */
+function withoutFilling(beats: readonly BeatJSON[], bar: BarJSON, pickup: number): BeatJSON[] {
+  if (beats.every(saysNothing)) return [];
+  const kept = [...beats];
+  for (let last = kept.at(-1); last && isPlainRest(last) && endOf(kept) > barLength(bar.timeSig); last = kept.at(-1)) kept.pop();
+  // A slur over the line after a pickup bar goes on over the rests that fill the bar.
+  const last = kept.filter((beat) => !isPlainRest(withoutSlur(beat))).at(-1);
+  const slurred = bar.anacrusis === true && last?.slur === true;
+  const isFilling = (beat: BeatJSON) => isPlainRest(beat) || (slurred && kept.indexOf(beat) > kept.indexOf(last));
+  const written = restsBetween(kept, isFilling);
+  const others = kept.filter((beat) => !isFilling(beat));
+  const end = endOf(others);
+  const after = bar.anacrusis ? splitLength(end, pickup - end, bar.timeSig).map(({ at, duration }) => ({ at: positionKey(at), ...duration, notes: {}, gap: true as const })) : [];
+  const filled = restsBetween([...filledBeats(others, bar), ...after], (beat) => beat.gap === true);
+  const same = (rest: BeatJSON, other: BeatJSON | undefined) => rest.at === other?.at && lengthOf(rest) === lengthOf(other);
+  const dropped = new Set(written.filter((rests, index) => rests.length === filled[index]?.length && rests.every((rest, place) => same(rest, filled[index]?.[place]))).flat());
+  return kept.filter((beat) => !dropped.has(beat));
+}
+
+/** The parts as the score has them, once everything written on their beats is read: only then is it known which rests say nothing. */
+function settled(parts: readonly PartJSON[], bars: readonly BarJSON[]): PartJSON[] {
+  const [first] = bars;
+  const inFirst = first ? parts.flatMap((part) => Object.values(part.content[first.id] ?? {})) : [];
+  const pickup = Math.max(0, ...inFirst.map((beats) => endOf(beats.filter((beat) => !isPlainRest(beat)))));
+  return parts.map((part) => settledPart(part, bars, pickup));
+}
+
+function settledPart(part: PartJSON, bars: readonly BarJSON[], pickup: number): PartJSON {
+  const content: PartJSON["content"] = {};
+  for (const bar of bars) {
+    const voices = Object.entries(part.content[bar.id] ?? {}).map(([key, beats]) => [key, withoutFilling(beats, bar, pickup)] as const);
+    // The first voice of each staff is always written, the second only when it has beats (as docToJson writes them).
+    content[bar.id] = Object.fromEntries(voices.filter(([key, beats]) => beats.length > 0 || key.endsWith(":0")));
+  }
+  return { ...part, content } as PartJSON;
 }
 
 /** Whether a voice of the file has anything in it. */
 function voiceHolds(voice: alphaTab.model.Voice): boolean {
-  return voice.beats.some((beat) => !beat.isEmpty);
+  return voice.beats.some(holds);
 }
 
 /** The clef a staff of a pitched part has, from its first bar; another than the score has is a treble clef (reported). */
@@ -494,8 +819,8 @@ function clefOf(staff: AtStaff, report: Report): Staff["clef"] {
   return clef;
 }
 
-/** A track of the file as a part of `kind` (`kindsOf`), with the content of every bar. */
-function readPart(track: AtTrack, kind: PartKind, barIds: readonly string[], report: Report): PartJSON {
+/** A track of the file as a part of `kind` (`kindsOf`), with the beats of every bar as the file has them (`settled`). */
+function readPart(track: AtTrack, kind: PartKind, bars: readonly BarJSON[], report: Report, read: ReadBeats): PartJSON {
   const name = cut(track.name, MAX_PART_NAME, report, "partNameTruncated");
   const first = track.staves[0] as AtStaff;
   const staffCount = kind === "pitched" ? Math.min(MAX_STAVES, track.staves.length) : 1;
@@ -519,21 +844,20 @@ function readPart(track: AtTrack, kind: PartKind, barIds: readonly string[], rep
 
   const states = staves.map(() => [{ dynamic: START_DYNAMIC }, { dynamic: START_DYNAMIC }] as VoiceState[]);
   const content: PartJSON["content"] = {};
-  barIds.forEach((barId, barIndex) => {
+  bars.forEach((barJson, barIndex) => {
     const voices: Record<string, BeatJSON[]> = {};
+    const inBar: InBar = { kind, strings: tuning.length, bar: barJson, index: barIndex, report };
     staves.forEach((staff, staffIndex) => {
       const bar = staff.bars[barIndex] as AtBar | undefined;
       const state = states[staffIndex] as VoiceState[];
       if (bar?.sustainPedals.length) report.add("pedal", barIndex);
       if (bar && kind !== "pitched" && bar.clefOttava !== model.Ottavia.Regular) report.add("ottava", barIndex);
-      // The first voice of each staff is always written, the second only when it has beats (as docToJson writes them).
-      voices[voiceKey(staffIndex, 0)] = readVoice(bar?.voices[0], kind, tuning.length, barIndex, state[0] as VoiceState, report);
-      const second = readVoice(bar?.voices[1], kind, tuning.length, barIndex, state[1] as VoiceState, report);
-      if (second.length > 0) voices[voiceKey(staffIndex, 1)] = second;
+      for (const voice of [0, 1]) voices[voiceKey(staffIndex, voice)] = readVoice(bar?.voices[voice], inBar, state[voice] as VoiceState, read);
       if (bar?.voices.slice(2).some(voiceHolds)) report.add("voices", barIndex);
     });
-    content[barId] = voices;
+    content[barJson.id] = voices;
   });
+  readSlurs(track, read, report);
 
   const id = newId();
   const staffClefs: Staff[] = kind === "pitched" ? staves.map((staff) => ({ clef: clefOf(staff, report) })) : [...KIND_DEFAULTS[kind].staves];
@@ -594,7 +918,6 @@ function readBars(score: AtScore, report: Report): BarJSON[] {
 
     if (masterBar.directions?.size) report.add("jump", index);
     if (masterBar.tripletFeel !== model.TripletFeel.NoTripletFeel) report.add("swing", index);
-    if (masterBar.fermata?.size) report.add("fermata", index);
     return bar;
   });
 }
@@ -624,17 +947,129 @@ function titleOfFile(fileName: string): string {
   return fileName.replace(/\.[^.]*$/, "").trim() || fileName.trim();
 }
 
-/** The score alphaTab reads from a file, or null when it cannot read it. */
-function load(bytes: Uint8Array): AtScore | null {
+/** What of a MusicXML file `placedFromStart` looks at: comments and unparsed text, passed over, and a few elements. */
+const XML_TOKENS = /<!--|-->|<!\[CDATA\[|\]\]>|<(\/?)(measure|part|note|grace|cue|chord|pitch|unpitched|forward|backup)(?=[\s/>])[^<>]*>|(<duration(?=[\s>])[^<>]*>)([^<]*)/g;
+
+/** A `<forward>` over some divisions, back over them when there are less than none; no text for none. */
+function forwardOver(divisions: number): string {
+  return divisions === 0 ? "" : `<forward><duration>${divisions}</duration></forward>`;
+}
+
+/**
+ * A MusicXML file as alphaTab 1.9 places its notes right, and the index of the bar of each cue note
+ * in it. Any other text is given back as it is.
+ *
+ * - alphaTab takes no notice of a `<backup>` before the first note of a measure, as after a first
+ *   voice or staff with nothing in it, and all that comes after would stand that much too late, past
+ *   the end of the bar. Such a `<backup>` becomes a `<forward>` the other way, as far as the start of
+ *   the measure and no further.
+ * - It passes over a cue note and the time it takes, and all that comes after would stand that much
+ *   too early: a `<forward>` as long comes after it. The others of its chord take no time of their
+ *   own, and a grace note none at all. The first note of a chord that is not a cue note, after some
+ *   that are, would be one of the beat before: it starts the chord instead.
+ */
+function placedFromStart(text: string): { text: string; cueBars: number[] } {
+  const cueBars: number[] = [];
+  const root = /<score-(partwise|timewise)[\s>]/.exec(text)?.[1];
+  if (root === undefined || !/<(?:backup|cue)[\s/>]/.test(text)) return { text, cueBars };
+  const written: string[] = [];
+  let copied = 0;
+  const replace = (start: number, end: number, by: string) => {
+    written.push(text.slice(copied, start), by);
+    copied = end;
+  };
+  let passedOver: string | null = null;
+  let bar = -1;
+  // Whether alphaTab has read a note of the measure, and where in it the file is until then.
+  let started = false;
+  let position = 0;
+  let moving: string | null = null;
+  let note = { start: 0, isGrace: false, isCue: false, inChord: false, isRest: true, divisions: 0 };
+  let inNote = false;
+  // The divisions a chord of only cue notes so far has taken; null for any other.
+  let cueChord: number | null = null;
+  for (const { 0: token, 1: closing, 2: name, 3: duration, 4: divisions, index: start } of text.matchAll(XML_TOKENS)) {
+    const end = start + token.length;
+    if (passedOver !== null) {
+      if (token === passedOver) passedOver = null;
+    } else if (token === "<!--") {
+      passedOver = "-->";
+    } else if (token === "<![CDATA[") {
+      passedOver = "]]>";
+    } else if (name === "measure" || name === "part") {
+      started = false;
+      position = 0;
+      cueChord = null;
+      if (!closing && name === "measure") bar += 1;
+      if (!closing && name === "part" && root === "partwise") bar = -1;
+    } else if (name === "note" && !closing) {
+      inNote = true;
+      note = { start, isGrace: false, isCue: false, inChord: false, isRest: true, divisions: 0 };
+    } else if (name === "note") {
+      inNote = false;
+      if (!note.isCue) {
+        started = true;
+        cueChord = null;
+        continue;
+      }
+      if (!note.isRest) cueBars.push(bar);
+      if (note.inChord) continue;
+      cueChord = note.isGrace ? 0 : note.divisions;
+      position += cueChord;
+      replace(end, end, forwardOver(cueChord));
+    } else if (name === "grace") {
+      note.isGrace = true;
+    } else if (name === "cue") {
+      note.isCue = true;
+    } else if (name === "pitch" || name === "unpitched") {
+      note.isRest = false;
+    } else if (name === "chord") {
+      note.inChord = true;
+      if (note.isCue || cueChord === null) continue;
+      replace(note.start, note.start, forwardOver(-cueChord));
+      replace(start, end, "");
+      cueChord = null;
+    } else if (name === "forward" || name === "backup") {
+      moving = closing ? null : name;
+      if (name === "backup" && !started) replace(start, end, `<${closing}forward>`);
+    } else if (duration !== undefined) {
+      const told = Number.parseFloat(divisions ?? "") || 0;
+      if (inNote) note.divisions = told;
+      else if (moving === "forward") position += told;
+      else if (moving === "backup" && !started) {
+        const moved = Math.min(told, position);
+        position -= moved;
+        replace(start, end, `${duration}${-moved}`);
+      }
+    }
+  }
+  return { text: written.join("") + text.slice(copied), cueBars };
+}
+
+/** The score alphaTab reads from a file, with the bars of the cue notes it leaves out of it (`placedFromStart`), or null when it cannot read it. */
+function load(bytes: Uint8Array): { score: AtScore; cueBars: number[] } | null {
+  // alphaTab reads the text of a MusicXML file itself, out of a compressed one too, which only it can
+  // open: what it reads is put right on the way (`placedFromStart`). Global as well, and put back.
+  const { IOHelper } = alphaTab.io;
+  const readText = IOHelper.toString.bind(IOHelper);
+  // Its readers try the file one after the other: the last text read is that of the score.
+  let cueBars: number[] = [];
+  IOHelper.toString = (data, encoding) => {
+    const placed = placedFromStart(readText(data, encoding));
+    cueBars = placed.cueBars;
+    return placed.text;
+  };
   // A file alphaTab cannot read is an answer (`unreadable`), not an error of the page: its loader
   // would log one to the console for each (#70). Its log level is global, so it is put back.
   const level = alphaTab.Logger.logLevel;
   alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
   try {
-    return alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+    const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+    return { score, cueBars };
   } catch {
     return null;
   } finally {
+    IOHelper.toString = readText;
     alphaTab.Logger.logLevel = level;
   }
 }
@@ -646,19 +1081,23 @@ function load(bytes: Uint8Array): AtScore | null {
  */
 export function importScore(bytes: Uint8Array, fileName: string): ImportResult {
   if (bytes.length > MAX_IMPORT_FILE_BYTES) return { ok: false, failure: "fileTooLarge" };
-  const score = load(bytes);
-  if (score === null) return { ok: false, failure: "unreadable" };
+  const loaded = load(bytes);
+  if (loaded === null) return { ok: false, failure: "unreadable" };
+  const { score, cueBars } = loaded;
   const kinds = kindsOf(score);
   if (kinds.length > MAX_PARTS) return { ok: false, failure: "tooManyParts" };
   if (kinds.filter((kind) => kind !== "percussion").length > MAX_NON_PERCUSSION_PARTS) return { ok: false, failure: "tooManyNonDrumParts" };
   if (score.masterBars.length > MAX_BARS) return { ok: false, failure: "tooManyBars" };
 
   const report = new Report();
+  for (const bar of cueBars) report.add("cue", bar);
   const title = cut(spaced(score.title).trim() || titleOfFile(fileName), MAX_TITLE, report, "titleTruncated");
   const artist = score.artist ? cut(spaced(score.artist), MAX_TITLE, report, "artistTruncated") : undefined;
   const bars = readBars(score, report);
-  const barIds = bars.map((bar) => bar.id);
-  const parts = score.tracks.map((track, index) => readPart(track, kinds[index] as PartKind, barIds, report));
+  const read: ReadBeats = new Map();
+  const asWritten = score.tracks.map((track, index) => readPart(track, kinds[index] as PartKind, bars, report, read));
+  readFermatas(score, read, report);
+  const parts = settled(asWritten, bars);
   const json: ScoreJSON = { schemaVersion: SCHEMA_VERSION, title, ...(artist ? { artist } : {}), bars, parts };
   if (jsonBytes(json) > MAX_IMPORT_BYTES) return { ok: false, failure: "tooLarge" };
   const checked = importedScoreSchema.safeParse(json);

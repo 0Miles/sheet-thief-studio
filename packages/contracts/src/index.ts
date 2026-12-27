@@ -26,8 +26,6 @@ export {
   barsFragmentSchema,
   barSchema,
   type BeatJSON,
-  type BeatsFragment,
-  beatsFragmentSchema,
   beatSchema,
   type Fragment,
   fragmentSchema,
@@ -38,6 +36,8 @@ export {
   type PartKind,
   partKindSchema,
   partSchema,
+  type RangeFragment,
+  rangeFragmentSchema,
   type ScoreJSON,
   scoreSchema,
 } from "@studio/score-model";

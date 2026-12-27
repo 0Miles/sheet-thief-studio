@@ -41,14 +41,15 @@
 | fretted 音符 | `s<弦數 − note.string + 1>`、`fret`（超過 36 時丟掉並列入報告） |
 | percussion 音符的 `percussionArticulation` | `p<id>` |
 | pitched 音符 | `n<實際音高>`；`accidentalMode` 是強制升、降、重升、重降或本位時寫入 `spell`（#69 加上本位，見 2.2），其他情況不寫（投影時依調號決定，[`schema.md`](schema.md) 8.1） |
-| 技巧欄位 | [`schema.md`](schema.md) 第 8 節投影對照的反向；支援範圍以外的列入報告 |
+| 技巧欄位、fermata、漸強漸弱、圓滑線、裝飾音 | [`schema.md`](schema.md) 第 8 節投影對照的反向；支援範圍以外的列入報告（2.2） |
+| 拍點的起點 | `at`：前面拍點的長度加起來。檔案裡什麼都沒有的時間不留拍點；和補上的休止完全相同的休止不寫（2.2） |
 | `beat.lyrics[0]` | `lyric`（截到 32 字元）；第二行以後列入報告 |
 | `beat.text` | `text`（截到 64 字元） |
 | `beat.dynamics` | `dynamic`：ppp → `pp`、fff → `ff`，其他照名稱（補充） |
 | 聲線 | 每個譜表取前 2 條聲線；更多的列入報告 |
 
 - **補充**：bend 轉成最接近的支援形式：依 `bendType` 對應 `bend`、`bendRelease`、`preBend`、`preBendRelease`（`Custom`、`Hold`、`Release`、`PrebendBend` 取最接近的一種並列入報告），半音數取 bend points 的最大值換算後四捨五入，夾在 1–4。
-- 列入報告的「不做」項目（[`schema.md`](schema.md) 第 3、8 節）：D.S.、D.C.、Coda、Fine 等跳躍，小節中途變速或變拍，swing feel，速度文字，裝飾音、搖桿、tremolo picking、trill、自由推弦曲線、指法、漸強漸弱，flam、roll、choke，圓滑線、踏板、ottava、跨譜表連桿、和弦指法圖、斜線節奏譜，移調樂器。
+- 列入報告的「不做」項目（[`schema.md`](schema.md) 第 3、8 節）：D.S.、D.C.、Coda、Fine 等跳躍，小節中途變速或變拍，swing feel，速度文字，搖桿、tremolo picking、trill、自由推弦曲線、指法、flam、roll、choke，cue 音符、踏板、ottava、跨譜表連桿、和弦指法圖、斜線節奏譜，移調樂器。
 - 多小節休止在 alphaTab 的模型裡本來就是一個個小節，照常匯入。
 
 ### 2.2 實作（#69）
@@ -63,8 +64,14 @@
 - **調號從哪個譜表讀**（更正 2.1）：第一個不是鼓的譜表（全部是鼓時才用第一個）。理由：鼓譜表沒有調號，alphaTab 讀成 C 大調；MusicXML 每個 part 有自己的 `<key>`，第一個 part 是鼓時，照原文會把整份讀成 C 大調。測試：`importExport.test.ts` 的「the key of a bar is that of the first staff that is not a drum staff …」。
 - **只顯示五線譜的吉他、貝斯**：照上面的規則讀成 pitched，調弦與格號不保留。GP6–8 裡每個只有五線譜的譜表讀出來都有調弦（我們自己匯出的 pitched 聲部也是），分不出原本是不是弦樂器，所以只在 program 是 General MIDI 的吉他或貝斯（從 0 起算 24–39）時列入報告，代碼 `tablatureHidden`；鋼琴、人聲等不列。
 - **速度與調號**：第一小節一律寫 `tempo`（和新團譜一樣），之後只在改變的小節寫；`keySig` 只在和 C 大調或前一個生效的調號不同時寫。小節開頭有多個速度 automation 時取最後一個；速度夾在 20–400，超出時列入報告。
-- **聲線**：每個譜表的第一條聲線一律寫出，第二條只在有拍點時寫出（和 `docToJson` 相同）。整條聲線都是什麼都沒寫的休止（例如投影補上的整小節休止）讀成空的聲線。alphaTab 的 `isEmpty` 拍點略過。
-- **音符**：dead note 的格號是 0 時不寫 `fret`（和介面在空弦上做出的 dead note 相同，投影也一樣用 0）；`beat.tap` 寫在拍點每個音符上；重音的 `Heavy` 讀成 `accent` 並列入報告，`Tenuto` 只列入報告。
+- **聲線**：每個譜表的第一條聲線一律寫出，第二條只在有拍點時寫出（和 `docToJson` 相同）。alphaTab 的 `isEmpty` 拍點不寫，但它佔的時間照算。
+- **位置與休止**：每個拍點從前一個結束的地方開始。小節裡的休止如果和補上的休止（[`schema.md`](schema.md) 第 6 節）一模一樣而且沒有記號，就不寫；整條聲線都是這樣時，讀成空的聲線。時值不在 `ScoreJSON` 支援的範圍裡的拍點列入報告（`duration`、`dots`、`tuplet`），但仍佔原本的時間，後面的拍點不移動。全是休止而超出小節結尾的拍點丟掉。
+- **裝飾音**：拍點前的裝飾和弦讀成 `grace`（每個拍點一個）；前面有好幾個時留最後一個，其餘、以及沒有可用音符的列入報告（`grace`）。
+- **圓滑線**：從一個拍點的音連到同一條聲線後面拍點的音時，路上的每個拍點（最後一個除外）寫 `slur`。連到另一條聲線、從裝飾音連到自己的拍點、或和另一條首尾相接而會併成一條的，列入報告（`slur`）。
+- **漸強漸弱**：寫在它蓋到的每個拍點上；只有落在沒有拍點的時間時列入報告（`crescendo`）。
+- **fermata**：依小節內的時間讀，每個譜表在那個時間開始的一個拍點寫 `fermata`；那個時間沒有拍點開始時列入報告（`fermata`）。長、短等其他種類讀成一般的 fermata，並列入報告（`technique`）。
+- **MusicXML 的時間**：alphaTab 1.9 不理會小節裡第一個音之前的 `<backup>`，也不替 cue 音符留時間。`importScore` 讓 alphaTab 讀改寫過的文字（`placedFromStart`），讓後面的音站在對的位置（`.mxl` 也是）；cue 音符本身不讀，列入報告（`cue`）。
+- **音符**：dead note 的格號是 0 時不寫 `fret`（和介面在空弦上做出的 dead note 相同，投影也一樣用 0）；`beat.tap` 寫在拍點每個音符上；重音的 `Normal`、`Heavy`、`Tenuto` 讀成 `accent`、`marcato`、`tenuto`；鼓沒有的（例如 tenuto）列入報告（`technique`）。
 - **鼓**：音符的 `percussionArticulation` 是 track 的 `percussionArticulations` 的索引（索引超出時才是 articulation id）；鍵是那個 articulation 的 `id`。
 - **段落**：`section.text` 是空的時取 `section.marker`（MusicXML 的 rehearsal 在那裡）。
 - **標題與 artist**：alphaTab 讀 MusicXML 時把空白換成不換行空白（`_sanitizeDisplay`），匯入換回一般空白。
@@ -74,7 +81,7 @@
 
 - **介面**：`/` 的「匯入」按鈕開檔案選擇（`.gp`、`.gp3`、`.gp4`、`.gp5`、`.gpx`、`.musicxml`、`.xml`、`.mxl`）。選好檔案後開「匯入檔案」對話框（`apps/web/src/components/ImportScoreDialog.vue`）：先檢查 20 MB（`MAX_IMPORT_FILE_BYTES`，在讀檔前），再以動態 import 載入 score-render 讀檔（`/` 不帶 alphaTab；為此 zod 的 jitless 設定改成 vite alias，見 [`security.md`](security.md) 第 7 節）。讀完顯示標題、artist、聲部數與小節數，以及匯入報告（每一項是代碼的文字、幾處、在哪些小節；超過 8 個小節時列前 8 個加總數）；報告是空的時說「所有內容都能轉換」。按「建立團譜」才送出，成功後打開新團譜。讀不了或超過上限時只顯示原因（`strings.importScore.failures`），沒有建立按鈕。
 - **`MAX_IMPORT_FILE_BYTES`** 定義在 score-model（score-render 照舊匯出），介面文字讀它時不必載入 alphaTab。
-- **伺服器**：`POST /api/scores/import` 的 body 上限是 `IMPORT_BODY_LIMIT`（5 MB 加 `BODY_MARGIN` 64 KB，`apps/server/src/limits.ts`；fragment 的上限也改用 `BODY_MARGIN`），超過時 Fastify 在讀完 body 之前回 413 `payload_too_large`。body 以 `parsePlain` 讀（只留自有欄位、`__proto__` 鍵與超過深度上限的值都不通過），驗證是 contracts 的 `importScoreRequest`：`importedScoreSchema`（聲部、小節、5 MB）加上 `schemaVersion` 必須是目前的版本（`jsonToDoc` 只寫這個版本）。不通過時回 400 `invalid_request`，不建立任何東西。通過後以 `writableCopy` 的複本，和新增團譜同一條路（`makeScore`）：建立 `scores` 列（標題與 artist 寫入）與 Owner 成員，再以參與者身分（`collab.change`）用 `jsonToDoc` 寫入文件；寫入失敗時刪掉這一列。
+- **伺服器**：`POST /api/scores/import` 的 body 上限是 `IMPORT_BODY_LIMIT`（5 MB 加 `BODY_MARGIN` 64 KB，`apps/server/src/limits.ts`；fragment 的上限也改用 `BODY_MARGIN`），超過時 Fastify 在讀完 body 之前回 413 `payload_too_large`。body 以 `parsePlain` 讀（只留自有欄位、`__proto__` 鍵與超過深度上限的值都不通過），驗證是 contracts 的 `importScoreRequest`：`importedScoreSchema`（聲部、小節、5 MB）加上 `schemaVersion` 必須是目前的版本（`jsonToDoc` 只寫這個版本；升級前開著的舊分頁送來的舊版本也是 400，重新整理後再匯入）。不通過時回 400 `invalid_request`，不建立任何東西。通過後以 `writableCopy` 的複本，和新增團譜同一條路（`makeScore`）：建立 `scores` 列（標題與 artist 寫入）與 Owner 成員，再以參與者身分（`collab.change`）用 `jsonToDoc` 寫入文件；寫入失敗時刪掉這一列。
 - **標題**（更正 2.1 的「空的時候用檔名」）：`importScore` 先去掉標題前後的空白，剩下空的時用檔名：去掉副檔名後再去掉前後空白；這樣是空的（例如 `.gp`）時用整個檔名去掉前後空白。最後截到 100 字元（截斷時列入報告）。檔名整個是空白時沒有標題可用（`invalid`），所以介面在檔名整個是空白時改傳 `strings.score.untitled`（「未命名」，和讀到空標題時顯示的相同）。伺服器與 `importScore` 用同一個 `importedScoreSchema`：標題 1–100 字元、不能只有空白（和建立團譜相同，[`schema.md`](schema.md) 第 2 節），不通過時回 400。
 - **上限的數字**：報告文字裡的速度範圍、反覆次數、弦數、譜表數、格數取自 score-model 的 `TEMPO_RANGE`、`MAX_REPEAT`、`STRING_COUNTS`、`MAX_STAVES`、`MAX_FRET`（schema 與 `importScore` 也用它們），不另外寫死。
 - **alphaTab 的 log**：讀不了的檔案是一個答案（`unreadable`），不是頁面的錯誤；`importScore` 讀檔時把 alphaTab 的全域 log level 設成 `None`，讀完放回。
@@ -94,6 +101,9 @@
 
 - **MIDI**：和播放器同一個投影（`projectScore`）、同一個 `MidiFileGenerator`，handler 用標準 MIDI 檔的模式（`AlphaSynthMidiFileHandler(file, true)`）：不寫 alphaTab 自己的休止與節拍器事件，per-note bend 改成聲道的 pitch bend。0 個小節或 0 個聲部時是沒有音符的 MIDI 檔（alphaTab 對這種模型會丟例外，所以不呼叫 generator）。測試比對匯出檔的 note on/off 與播放器模式的產生結果（`importExport.test.ts`）。
 - **GP7**：投影之外再補兩件只有檔案需要的事：`score.artist`（畫譜時不設，免得畫出作者）；旋律的空音節（melisma）寫成 `beat.lyrics = [""]`，讀回來才是 `""`（畫譜時照 [`schema.md`](schema.md) 第 6 節不寫）。
+- **休止**：檔案裡沒有「沒寫東西的時間」，所以補上的休止照寫；讀回來時再略掉（2.2）。重疊的拍點在檔案裡只能一個接一個，後面的（和它的 fermata）讀回來會往後移。
+- **fermata**：GP7 把它記在小節的某個時間上。落在七連音裡或 64 分音符的位置時，alphaTab 的 writer 寫不出來，會遺失。
+- **畫面上沒有、但檔案裡有的**：alphaTab 不在 TAB 上畫圓滑線、accent、tenuto；匯出的檔案照樣帶著。
 - **GP7 的調號**：GP7 一個小節只有一個調號，alphaTab 從整份的第一個譜表寫出。投影的鼓譜表不帶調號（C 大調，免得畫出升降記號），所以第一個聲部是鼓時，檔案裡就沒有調號了。匯出時把鼓譜表的調號也設成當時生效的調號（只在匯出用的投影上）。
 - **GP7 的鼓**（alphaTab 1.9 的問題）：投影讓鼓的音符直接帶 articulation id、track 沒有自己的 articulation 清單。這時 alphaTab 的 GP7 writer 寫出整套鼓組，卻把 id 當成清單的索引寫進音符，讀回來變成別的鼓（hi-hat 42 變成清單第 43 個的 agogo）。所以匯出前把每個鼓的音符用到的 articulation 登記到 track（`getOrRegisterPercussionArticulation`），音符改帶索引。alphaTab 的鼓組表不公開，每次匯出有鼓的團譜時，用同一份 settings 把「一個沒有清單、只有一個空小節的鼓聲部」匯出再讀回來取得（`drumKit`），不跨呼叫快取。
 

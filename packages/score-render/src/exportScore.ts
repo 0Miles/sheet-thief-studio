@@ -3,12 +3,28 @@
 import * as alphaTab from "@coderline/alphatab";
 import { COMMON_TIME, type KeySignature, keySigsOf, SCHEMA_VERSION, type ScoreJSON } from "@studio/score-model";
 
-import { beatOf, KEY_SIGNATURE_TYPES, type Projection, projectScore } from "./projection";
+import { addressOf, beatOf, drawnVoiceKey, fermata, KEY_SIGNATURE_TYPES, type Place, type Projection, projectScore, ticksInto } from "./projection";
+
+/**
+ * Where a beat starts in a file, in units from the start of its bar: after all those before it in its
+ * voice. That is where it is in the score, but after beats one over another, which a file has one
+ * after the other.
+ */
+function startInFile(projection: Projection, place: Place): number {
+  const address = addressOf(projection, place);
+  if (address === null) return 0;
+  const { track, staff, bar, voice, beat } = address;
+  const before = projection.times.get(drawnVoiceKey(track, staff, bar, voice))?.slice(0, beat) ?? [];
+  return before.reduce((start, { at, end }) => start + end - at, 0);
+}
 
 /**
  * The projection to export, with what only a file holds: the artist, and the empty syllable of a
  * melisma, which the drawing leaves out (`[""]` would be a syllable of nothing there) but a file
- * keeps, so that reading it back gives the same lyric.
+ * keeps, so that reading it back gives the same lyric. And the fermatas of each bar where the beats
+ * they are written on start in the file (`startInFile`), and nowhere else: alphaTab notes them down where it would play their beats, which is later
+ * after a grace chord and off by some ticks after a septuplet. Its Guitar Pro 7 writer leaves out one
+ * at a place that is not whole eighths, sixths or fifths of a quarter (in a septuplet, on a 64th).
  */
 function projectForExport(json: ScoreJSON, settings: alphaTab.Settings): Projection {
   const projection = projectScore(json, settings);
@@ -27,13 +43,20 @@ function projectForExport(json: ScoreJSON, settings: alphaTab.Settings): Project
       });
     }
   }
+  for (const masterBar of projection.score.masterBars) masterBar.fermata = null;
+  const beatsOfFile = projection.score.tracks.flatMap((track) => track.staves.flatMap((staff) => staff.bars.flatMap((bar) => bar.voices.flatMap((voice) => voice.beats))));
+  // The beats too: the writer works on a copy, which would note theirs down again.
+  for (const beat of beatsOfFile) beat.fermata = null;
   for (const part of json.parts) {
-    for (const voices of Object.values(part.content)) {
-      for (const beats of Object.values(voices)) {
+    for (const [barId, voices] of Object.entries(part.content)) {
+      for (const [voice, beats] of Object.entries(voices)) {
         for (const beat of beats) {
-          if (beat.lyric !== "") continue;
-          const projected = beatOf(projection, beat.id);
-          if (projected) projected.lyrics = [""];
+          if (beat.lyric !== "" && !beat.fermata) continue;
+          const place = { partId: part.id, barId, voice, at: beat.at };
+          const projected = beatOf(projection, place);
+          if (projected === null) continue;
+          if (beat.lyric === "") projected.lyrics = [""];
+          if (beat.fermata) projected.voice.bar.masterBar.addFermata(ticksInto(startInFile(projection, place)), fermata());
         }
       }
     }

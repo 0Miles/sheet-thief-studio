@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// How many flags the score has, and the button that goes to the next one as F8 does (docs/spec/
-// flags.md, section 4; docs/spec/keymap.md, section 7): a Mac's F8 needs Fn. The flag stopped at
+// How many flags the score has, and the button that goes to the next one as its key does (docs/spec/
+// flags.md, section 4; docs/spec/keymap.md, section 7): on a Mac that key needs Fn. The flag stopped at
 // is told in words.
 import { AppButton } from "@karyl-chan/ui";
 import type { Flag } from "@studio/score-model";
@@ -12,7 +12,7 @@ defineProps<{
   /** The view has a cursor to move: the edit views. */
   canGo: boolean;
   /** The key of the button, as this platform names it. */
-  shortcut: string;
+  shortcut: string | null;
   /** The kind of the flag the cursor was taken to, while it is still there. */
   stoppedAt: Flag["kind"] | null;
 }>();

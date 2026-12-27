@@ -78,7 +78,10 @@ def build():
     up = beat(bars[2].voices[0], 2, [note(4, 3, harmonic=gp.ArtificialHarmonic(), slides=[gp.SlideType.outDownwards])], dotted=True)
     up.effect.stroke = gp.BeatStroke(gp.BeatStrokeDirection.up, gp.Duration.sixtyFourth)
     beat(bars[2].voices[0], 4)
-    beat(bars[3].voices[0], 2, [note(1, 0)], dotted=True)
+    # A rest among softer notes: the file has no dynamic for it. Then a grace note, hammered on.
+    beat(bars[3].voices[0], 4, [note(1, 3, MP, heavyAccentuatedNote=True)])
+    beat(bars[3].voices[0], 4)
+    beat(bars[3].voices[0], 4, [note(1, 5, MP, grace=gp.GraceEffect(fret=3, transition=gp.GraceEffectTransition.hammer))])
     tempo = bars[3].voices[0].beats[0]
     tempo.effect.mixTableChange = gp.MixTableChange(tempo=gp.MixTableItem(value=140), hideTempo=False)
 

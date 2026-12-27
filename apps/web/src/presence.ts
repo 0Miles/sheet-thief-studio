@@ -2,10 +2,10 @@
 // this tab tells the others through the provider's awareness, what it reads of theirs, and where
 // their cursors, selections and name tags are drawn. A guest takes no part in any of it. Who a
 // state belongs to is the server's word (ADR 0005); a state that is not of a presence's shape is
-// left out. Others' cursors are anchors in the score, placed again after every change of it.
+// left out. Others' cursors are places in the score, settled again after every change of it.
 import { type LocalPresenceState, type PresenceMode, type PresenceState, presenceState } from "@studio/contracts";
 import type { LocalPresence, View } from "@studio/score-editor";
-import { type Cursor, lineRange, partKindOf, partsOf, type Selection, settleCursor, stringCountOf } from "@studio/score-model";
+import { type Cursor, lineRange, partKindOf, partsOf, type Selection, settleCursor, stringCountOf, withoutHidden } from "@studio/score-model";
 import type { Rect, ScoreRenderer } from "@studio/score-render";
 import type * as Y from "yjs";
 
@@ -21,9 +21,10 @@ export function modeOf(view: View): PresenceMode {
   return view === "editable" ? "edit" : "read";
 }
 
-/** What this tab tells the others: in the Read view, no cursor and no selection. */
+/** What this tab tells the others: in the Read view, no cursor and no selection; never which parts the member hid (`Selection.hidden`), which is their own. */
 export function localStateOf(view: View, { cursor, selection }: LocalPresence): LocalPresenceState {
-  return view === "read" ? { mode: "read", cursor: null, selection: null } : { mode: modeOf(view), cursor, selection };
+  if (view === "read") return { mode: "read", cursor: null, selection: null };
+  return { mode: modeOf(view), cursor, selection: selection && withoutHidden(selection, []) };
 }
 
 /** The other tabs' presences, by client: this tab's own and any state not of a presence's shape left out. */
@@ -60,9 +61,9 @@ export function membersOf(peers: readonly Peer[], self: string | null): PresentM
 
 /**
  * Where another tab's cursor is in the score as this tab has it (docs/spec/commands.md, section
- * 2): the cursor itself while its anchors are there; on the last beat of its voice once its beat
- * is gone (this tab does not know where the beat was), until that tab says where it went; none
- * once its part, bar or voice is gone, or in a document that cannot be read. Its line kept on its part's.
+ * 2): the cursor itself while its place is there; at the place that holds its time once that is
+ * gone, until that tab says where it went; none once its part, bar or voice is gone, or in a
+ * document that cannot be read. Its line kept on its part's.
  */
 export function peerCursorOf(doc: Y.Doc, cursor: Cursor): Cursor | null {
   try {
@@ -109,7 +110,7 @@ export interface PeerMark {
   name: string;
   color: string;
   mode: PresenceMode;
-  /** The cursor drawn, by its anchors as placed here (for the e2e tests). */
+  /** The cursor drawn, by its place as settled here (for the e2e tests). */
   at: Cursor | null;
   cursor: Rect | null;
   tag: Rect | null;
@@ -139,12 +140,11 @@ export function peerMarksOf(renderer: Pick<ScoreRenderer, "boundsOf" | "boundsOf
 
 /**
  * A selection's boxes out of the reserved areas: none when what it names is gone or not drawn. A
- * bar range's box over a whole system is cut only where it is under an area (`clearPieces`), so
- * that its other bars keep their height; a beat range's, inside one bar, as any overlay is (`clearOf`).
+ * box may go over a whole system: it is cut only where it is under an area (`clearPieces`), so
+ * that the rest of it keeps its height.
  */
 export function selectionBoxes(renderer: Pick<ScoreRenderer, "boundsOfSelection">, selection: Selection, reserved: readonly Rect[]): Rect[] {
-  const boxes = renderer.boundsOfSelection(selection);
-  return selection.kind === "bars" ? boxes.flatMap((box) => clearPieces(box, reserved)) : boxes.map((box) => clearOf(box, reserved));
+  return renderer.boundsOfSelection(selection).flatMap((box) => clearPieces(box, reserved));
 }
 
 /** The clients whose state an awareness change added, changed or removed. */

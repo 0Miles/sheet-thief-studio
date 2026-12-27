@@ -3,12 +3,13 @@
 // (alphaTab spells a white key E♯ or C♭ in a key of six or seven sharps or flats when left to
 // itself). Laid out with alphaTab in Node, as geometry.test.ts does.
 import * as alphaTab from "@coderline/alphatab";
-import { addPart, createScore, type Cursor, cursorAt, docToJson, insertBars, insertBeat, type KeySignature, lineOfPitch, type NoteJSON, type ScoreJSON, setKeySig, setNote } from "@studio/score-model";
+import { addPart, createScore, type Cursor, cursorAt, docToJson, insertBars, type KeySignature, lineOfPitch, type NoteJSON, type ScoreJSON, setKeySig } from "@studio/score-model";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
 import { cursorRect, noteHeads, type PartShape, type StaffMetrics } from "../src/geometry";
 import { projectScore } from "../src/projection";
+import { write } from "./writing";
 
 /** Lay a score out as the edit view does (Page layout, 1200 px wide). */
 function layOut(score: ScoreJSON) {
@@ -33,12 +34,8 @@ function staffOf(keySig: KeySignature, notes: [pitch: number, note: NoteJSON][])
   createScore(doc, "Keys");
   const [barId] = insertBars(doc, { after: null, count: 1 });
   const partId = addPart(doc, { name: "Keys", kind: "pitched" });
-  let cursor = cursorAt(doc, partId, barId!);
-  setKeySig(doc, cursor, keySig);
-  const beats = notes.map(([pitch, note]) => {
-    cursor = setNote(doc, insertBeat(doc, { ...cursor, at: "after" }, { value: 4 }), `n${pitch}`, note);
-    return { pitch, note, beat: cursor };
-  });
+  setKeySig(doc, cursorAt(doc, partId, barId!), keySig);
+  const beats = notes.map(([pitch, note]) => ({ pitch, note, beat: write(doc, partId, barId!, [[4, { [`n${pitch}`]: note }]]) }));
   return { beats, drawn: layOut(docToJson(doc)) };
 }
 

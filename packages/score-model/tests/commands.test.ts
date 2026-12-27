@@ -1,4 +1,6 @@
-import { expect, test } from "vitest";
+// Making a score and putting notes in it (docs/spec/commands.md, 5): the notes at the cursor, on a
+// beat or on a rest, and what new bars and parts come with. Writing over time is in overwrite.test.ts.
+import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 
 import {
@@ -6,23 +8,23 @@ import {
   contentOf,
   createScore,
   type Cursor,
-  cursorAt,
-  deleteBeat,
-  deleteNote,
   docToJson,
   fillMissingContent,
   flagsOf,
   insertBars,
-  insertBeat,
-  isRestAt,
+  drawnBeatAt,
   partsOf,
+  repeatAt,
+  repeatBeatAt,
   SCHEMA_VERSION,
-  setDuration,
   setFret,
-  setNote,
+  addNotes,
+  setTimeSig,
   STANDARD_GUITAR,
+  writeBeat,
 } from "../src/index";
-import { appendBeat, transactionsOf, undoOf } from "./support";
+import { copyOf, EIGHTH, editing, fret, HALF, over, QUARTER, typeNotes, wholeBars, WHOLE } from "./editing";
+import { accepted, beatsOf, transactionsOf, undoOf } from "./support";
 
 function score(bars = 2) {
   const doc = new Y.Doc();
@@ -56,167 +58,166 @@ test("bars inserted in the middle land between their neighbours, for every part"
   expect(json.parts.map((part) => part.id)).toContain(bass);
 });
 
-/** The beats of the first voice of a bar of the first part, as [id, value, dots, tuplet, notes]. */
-function beatsOf(doc: Y.Doc, barId: string, part = 0) {
-  return docToJson(doc).parts[part]!.content[barId]!["0:0"]!.map((beat) => [beat.id, beat.value, beat.dots, beat.tuplet, beat.notes]);
-}
+describe("a fret or a note at the cursor", () => {
+  test("typed on a rest nobody wrote it fills that rest, in one undo step; clearing a string there writes nothing", () => {
+    const { doc, at, shown } = editing();
+    const undo = undoOf(doc);
+    const transactions = transactionsOf(doc);
+    expect(setFret(doc, at("0", { line: 6 }), 5)).toEqual(at("0", { line: 6 }));
+    expect(transactions.count).toBe(1);
+    expect(shown()).toBe("s6=5/1 | ");
+    writeBeat(doc, at("1/4"), QUARTER, fret(7, 2));
+    setFret(doc, at("1/2"), 3);
+    expect(shown()).toBe("s6=5/4 s2=7/4 s1=3+s6=5/2 | ");
+    undo.undo();
+    undo.undo();
+    expect(shown()).toBe("s6=5/1 | ");
+    undo.undo();
+    expect(shown()).toBe(" | ");
+    const before = transactions.count;
+    setFret(doc, at("0"), null);
+    expect(transactions.count).toBe(before);
+  });
 
-const triplet = { actual: 3, normal: 2 };
+  test("in a bar no one beat lasts all of, the note that fills it is tied", () => {
+    const { doc, at, shown } = editing({ bars: 1, timeSig: { numerator: 5, denominator: 4 } });
+    setFret(doc, at("0"), 3);
+    expect(shown()).toBe("s1=3/1 ~s1=3/4");
+    expect(flagsOf(docToJson(doc))).toEqual([]);
+  });
 
-test("a beat is inserted before the beat of the cursor, as long as it, and the cursor moves onto it", () => {
-  const { doc, barIds, partId } = score();
-  const first = insertBeat(doc, cursorAt(doc, partId, barIds[0]!, 6), { value: 8, dots: 1, tuplet: triplet });
-  const second = insertBeat(doc, first);
-  expect(second).toEqual({ ...first, beatId: second.beatId, at: "on" });
-  expect(beatsOf(doc, barIds[0]!)).toEqual([
-    [second.beatId, 8, 1, triplet, {}],
-    [first.beatId, 8, 1, triplet, {}],
-  ]);
+  test("a fret goes on the string of the cursor; null clears it, and the other strings stay", () => {
+    const { doc, at } = editing();
+    writeBeat(doc, at("0"), QUARTER, {});
+    setFret(doc, at("0", { line: 6 }), 3);
+    setFret(doc, at("0", { line: 5 }), 5);
+    const notes = () => beatsOf(doc, at("0"))[0]!.notes;
+    expect(notes()).toEqual({ s6: { fret: 3 }, s5: { fret: 5 } });
+    setFret(doc, at("0", { line: 6 }), null);
+    expect(notes()).toEqual({ s5: { fret: 5 } });
+    // The last one cleared, the beat is a rest as long.
+    expect(drawnBeatAt(doc, at("0"))?.rest).toBe(false);
+    setFret(doc, at("0", { line: 5 }), null);
+    expect(beatsOf(doc, at("0"))).toEqual([{ at: "0", value: 4, dots: 0, notes: {} }]);
+    expect(drawnBeatAt(doc, at("0"))?.rest).toBe(true);
+    expect(drawnBeatAt(doc, at("1/4"))?.rest).toBe(true);
+    expect(drawnBeatAt(doc, at("1/8"))).toBeNull();
+  });
+
+  test("another fret keeps what else the note holds; the notes it is tied to take it too, as they sound as one", () => {
+    const { doc, at, shown } = editing();
+    writeBeat(doc, at("3/4"), HALF, { s1: { fret: 5, palmMute: true } });
+    const transactions = transactionsOf(doc);
+    setFret(doc, at("0", { bar: 1 }), 7);
+    expect(transactions.count).toBe(1);
+    expect(shown()).toBe("_/2 _/4 s1=7/4 | ~s1=7/4 _/4 _/2");
+    expect(beatsOf(doc, at("0"))[0]!.notes).toEqual({ s1: { fret: 7, palmMute: true } });
+    expect(flagsOf(docToJson(doc))).toEqual([]);
+  });
+
+  test("a note goes on its beat under its key, whole: a drum piece, a spelled pitch", () => {
+    const { doc, at } = editing({ parts: ["percussion", "pitched"] });
+    writeBeat(doc, at("0"), EIGHTH, {});
+    addNotes(doc, at("0"), { p36: {} });
+    addNotes(doc, at("0"), { p42: { ghost: true } });
+    const pitch = at("0", { part: 1 });
+    writeBeat(doc, pitch, QUARTER, {});
+    addNotes(doc, pitch, { n61: { spell: "C#" } });
+    addNotes(doc, pitch, { n61: { spell: "Db" } });
+    expect(beatsOf(doc, at("0"))[0]!.notes).toEqual({ p36: {}, p42: { ghost: true } });
+    expect(beatsOf(doc, pitch)[0]!.notes).toEqual({ n61: { spell: "Db" } });
+  });
+
+  test("in an empty second voice, which draws nothing, a note goes where the first voice has a place, as long as that lasts", () => {
+    const { doc, at, shown } = editing({ parts: ["pitched"], bars: 1 });
+    typeNotes(doc, at("0"), [{ n60: {} }, { n62: {} }]);
+    addNotes(doc, at("1/4", { voice: "0:1" }), { n50: {} });
+    expect(shown({ voice: "0:1" })).toBe("_/4 n50/4 _/2");
+  });
+
+  test("a command on a place that is gone changes nothing", () => {
+    const { doc, at } = editing();
+    writeBeat(doc, at("0"), HALF, fret(1));
+    const transactions = transactionsOf(doc);
+    const gone: Cursor[] = [at("1"), at("not a place"), at("0", { voice: "1:0" }), { ...at("0"), barId: "gone" }, { ...at("0"), partId: "gone" }];
+    for (const cursor of gone) {
+      expect(writeBeat(doc, cursor, QUARTER, {})).toBeNull();
+      expect(repeatBeatAt(doc, cursor)).toBeNull();
+    }
+    // In the middle of a beat there is nothing to change either, though one can be written there.
+    for (const cursor of [...gone, at("1/4")]) {
+      expect(setFret(doc, cursor, 1)).toEqual(cursor);
+      expect(addNotes(doc, cursor, { s1: {} })).toBe(false);
+    }
+    expect(transactions.count).toBe(0);
+  });
 });
 
-test("in the append slot a beat is appended after the anchor, as long as the anchor, or a quarter in an empty voice", () => {
-  const { doc, barIds, partId } = score();
-  const empty = cursorAt(doc, partId, barIds[0]!, 6);
-  expect(empty).toMatchObject({ beatId: null, at: "after" });
-  const first = insertBeat(doc, empty);
-  setDuration(doc, first, { value: 16, dots: 2 });
-  const second = appendBeat(doc, first);
-  expect(second.at).toBe("on");
-  expect(beatsOf(doc, barIds[0]!)).toEqual([
-    [first.beatId, 16, 2, undefined, {}],
-    [second.beatId, 16, 2, undefined, {}],
-  ]);
-  // An empty voice's append slot puts the beat first, whatever others have put there since.
-  const third = insertBeat(doc, empty);
-  expect(beatsOf(doc, barIds[0]!).map(([id, value]) => [id, value])).toEqual([
-    [third.beatId, 4],
-    [first.beatId, 16],
-    [second.beatId, 16],
-  ]);
+describe("R", () => {
+  test("the notes at the cursor again, right after them, as long, without what else the beat holds", () => {
+    const { doc, at, shown } = editing({ bars: 1 });
+    writeBeat(doc, at("0"), { value: 4, dots: 1 }, { s1: { fret: 3, accent: true } }, { dynamic: "f" });
+    const undo = undoOf(doc);
+    expect(repeatBeatAt(doc, at("0"))).toEqual({ cursor: at("3/4"), written: at("3/8") });
+    expect(shown()).toBe("s1=3/4. s1=3/4. _/4");
+    expect(beatsOf(doc, at("0"))[1]).toEqual({ at: "3/8", value: 4, dots: 1, notes: { s1: { fret: 3, accent: true } } });
+    undo.undo();
+    expect(shown()).toBe("s1=3/4. _/8 _/2");
+  });
+
+  test("on a rest, the last notes before it, there, in the bar before too; with none, nothing", () => {
+    const { doc, at, shown } = editing();
+    expect(repeatBeatAt(doc, at("1/2"))).toBeNull();
+    expect(repeatBeatAt(doc, at("0"))).toBeNull();
+    writeBeat(doc, at("0"), QUARTER, fret(3));
+    expect(repeatBeatAt(doc, at("1/2"))!.written).toEqual(at("1/2"));
+    expect(repeatBeatAt(doc, at("0", { bar: 1 }))!.cursor).toEqual(at("1/4", { bar: 1 }));
+    expect(shown()).toBe("s1=3/4 _/4 s1=3/4 _/4 | s1=3/4 _/4 _/2");
+  });
+
+  test("at the end of the score there is no time to repeat in", () => {
+    const { doc, at } = editing({ bars: 1 });
+    writeBeat(doc, at("1/2"), HALF, fret(3));
+    const transactions = transactionsOf(doc);
+    expect(repeatBeatAt(doc, at("1/2"))).toBeNull();
+    expect(repeatAt(doc, at("0"), wholeBars(at("0")))).toBeNull();
+    expect(transactions.count).toBe(0);
+  });
+
+  test("with a selection, all of it again right after it, over what is there; the range written is selected, so that R goes on from it", () => {
+    const { doc, at, shown } = editing();
+    typeNotes(doc, at("0"), [fret(1), fret(2), fret(3)]);
+    const undo = undoOf(doc);
+    const first = accepted(repeatAt(doc, at("0"), over(at("0"), at("1/4"))))!;
+    expect(shown()).toBe("s1=1/4 s1=2/4 s1=1/4 s1=2/4 | ");
+    expect(first).toMatchObject({ written: at("1/2"), cursor: at("0", { bar: 1 }), selection: over(at("1/2"), at("3/4")) });
+    const second = accepted(repeatAt(doc, first.cursor, first.selection))!;
+    expect(shown()).toBe("s1=1/4 s1=2/4 s1=1/4 s1=2/4 | s1=1/4 s1=2/4 _/2");
+    expect(second.selection).toEqual(over(at("0", { bar: 1 }), at("1/4", { bar: 1 })));
+    undo.undo();
+    expect(shown()).toBe("s1=1/4 s1=2/4 s1=1/4 s1=2/4 | ");
+  });
 });
 
-test("a note typed in the append slot makes a beat with the note on it, in one undo step, and the cursor moves onto it", () => {
-  const { doc, barIds, partId } = score();
-  const undo = undoOf(doc);
-  const transactions = transactionsOf(doc);
-  const first = setFret(doc, cursorAt(doc, partId, barIds[0]!, 6), 5);
-  expect(transactions.count).toBe(1);
-  expect(first.at).toBe("on");
-  expect(beatsOf(doc, barIds[0]!)).toEqual([[first.beatId, 4, 0, undefined, { s6: { fret: 5 } }]]);
-
-  setDuration(doc, first, { value: 8, dots: 1 });
-  const second = setFret(doc, { ...first, at: "after", line: 2 }, 7);
-  expect(second).toEqual({ ...first, beatId: second.beatId, line: 2 });
-  expect(beatsOf(doc, barIds[0]!)[1]).toEqual([second.beatId, 8, 1, undefined, { s2: { fret: 7 } }]);
-  undo.undo();
-  expect(beatsOf(doc, barIds[0]!).map(([id]) => id)).toEqual([first.beatId]);
-
-  // Clearing a string in the append slot makes no beat.
-  const before = transactions.count;
-  expect(setFret(doc, { ...first, at: "after" }, null)).toEqual({ ...first, at: "after" });
-  expect(transactions.count).toBe(before);
-});
-
-test("a drum piece typed in the append slot makes its beat as well", () => {
-  const { doc, barIds } = score();
-  const drums = addPart(doc, { name: "Drums", kind: "percussion" });
-  const hit = setNote(doc, cursorAt(doc, drums, barIds[0]!), "p36", {});
-  expect(beatsOf(doc, barIds[0]!, 1)).toEqual([[hit.beatId, 4, 0, undefined, { p36: {} }]]);
-});
-
-test("deleting a note takes the note off the cursor's string, in one undo step; a string without a note changes nothing", () => {
-  const { doc, barIds, partId } = score();
-  const undo = undoOf(doc);
-  const cursor = setFret(doc, cursorAt(doc, partId, barIds[0]!, 6), 3);
-  setFret(doc, { ...cursor, line: 5 }, 5);
-  expect(isRestAt(doc, cursor)).toBe(false);
-  expect(deleteNote(doc, cursor)).toEqual(cursor);
-  expect(beatsOf(doc, barIds[0]!)[0]![4]).toEqual({ s5: { fret: 5 } });
-  const transactions = transactionsOf(doc);
-  deleteNote(doc, { ...cursor, line: 4 });
-  expect(transactions.count).toBe(0);
-  undo.undo();
-  expect(beatsOf(doc, barIds[0]!)[0]![4]).toEqual({ s6: { fret: 3 }, s5: { fret: 5 } });
-});
-
-test("deleting a beat moves the cursor onto the beat that takes its place, or into the append slot after the new last beat", () => {
-  const { doc, barIds, partId } = score();
-  const undo = undoOf(doc);
-  const a = insertBeat(doc, cursorAt(doc, partId, barIds[0]!, 6));
-  const b = appendBeat(doc, a);
-  const c = appendBeat(doc, b);
-  expect(isRestAt(doc, b)).toBe(true);
-  expect(deleteBeat(doc, b)).toEqual(c);
-  expect(beatsOf(doc, barIds[0]!).map(([id]) => id)).toEqual([a.beatId, c.beatId]);
-  undo.undo();
-  expect(beatsOf(doc, barIds[0]!).map(([id]) => id)).toEqual([a.beatId, b.beatId, c.beatId]);
-
-  expect(deleteBeat(doc, c)).toEqual({ ...b, at: "after" });
-  deleteBeat(doc, b);
-  expect(deleteBeat(doc, a)).toEqual({ ...a, beatId: null, at: "after" });
-  expect(beatsOf(doc, barIds[0]!)).toEqual([]);
-});
-
-test("a fret goes on the string of the cursor; null clears it and other strings stay", () => {
-  const { doc, barIds, partId } = score();
-  const cursor = insertBeat(doc, cursorAt(doc, partId, barIds[0]!, 6), { value: 4 });
-  setFret(doc, cursor, 3);
-  setFret(doc, { ...cursor, line: 5 }, 5);
-  const notes = () => docToJson(doc).parts[0]!.content[barIds[0]!]!["0:0"]![0]!.notes;
-  expect(notes()).toEqual({ s6: { fret: 3 }, s5: { fret: 5 } });
-  setFret(doc, cursor, null);
-  expect(notes()).toEqual({ s5: { fret: 5 } });
-});
-
-test("a note goes on its beat under its key, whole: a drum piece, a spelled pitch", () => {
-  const { doc, barIds } = score();
-  const drums = addPart(doc, { name: "Drums", kind: "percussion" });
-  const keys = addPart(doc, { name: "Keys", kind: "pitched", program: 0 });
-  const hit = insertBeat(doc, cursorAt(doc, drums, barIds[0]!), { value: 8 });
-  setNote(doc, hit, "p36", {});
-  setNote(doc, hit, "p42", { ghost: true });
-  const pitch = insertBeat(doc, cursorAt(doc, keys, barIds[0]!), { value: 4 });
-  setNote(doc, pitch, "n61", { spell: "C#" });
-  setNote(doc, pitch, "n61", { spell: "Db" });
-  setNote(doc, pitch, "n64", {});
-  setNote(doc, pitch, "n64", null);
-  const beats = (index: number) => docToJson(doc).parts[index]!.content[barIds[0]!]!["0:0"]!;
-  expect(beats(1)[0]!.notes).toEqual({ p36: {}, p42: { ghost: true } });
-  expect(beats(2)[0]!.notes).toEqual({ n61: { spell: "Db" } });
-});
-
-test("a command on a beat that is gone changes nothing", () => {
-  const { doc, barIds, partId } = score();
-  const cursor: Cursor = { ...cursorAt(doc, partId, barIds[0]!), beatId: "gone", at: "on" };
-  const transactions = transactionsOf(doc);
-  expect(setFret(doc, cursor, 1)).toEqual(cursor);
-  expect(setDuration(doc, cursor, { value: 8 })).toEqual(cursor);
-  expect(insertBeat(doc, cursor)).toEqual(cursor);
-  expect(deleteNote(doc, cursor)).toEqual(cursor);
-  expect(deleteBeat(doc, cursor)).toEqual(cursor);
-  expect(transactions.count).toBe(0);
-});
-
-test("an append slot whose anchor is gone appends after the last beat of its voice, as long as it", () => {
-  const { doc, barIds, partId } = score();
-  const first = insertBeat(doc, cursorAt(doc, partId, barIds[0]!), { value: 8 });
-  const added = insertBeat(doc, { ...first, beatId: "gone", at: "after" });
-  expect(beatsOf(doc, barIds[0]!).map(([id, value]) => [id, value])).toEqual([
-    [first.beatId, 8],
-    [added.beatId, 8],
-  ]);
-});
-
-test("a voice that does not fill its bar is flagged; an empty or a full one is not", () => {
-  const { doc, barIds, partId } = score(3);
-  let cursor = insertBeat(doc, cursorAt(doc, partId, barIds[0]!), { value: 2 });
-  expect(flagsOf(docToJson(doc))).toEqual([{ kind: "underfull", partId, barId: barIds[0], voice: "0:0" }]);
-  cursor = appendBeat(doc, cursor, { value: 4 });
-  cursor = appendBeat(doc, cursor, { value: 8 });
-  cursor = appendBeat(doc, cursor, { value: 8 });
+test("a voice is never short of its bar: what nothing is written in is a rest; beats past the end, once the bar is shorter, are flagged", () => {
+  const { doc, at, partIds, barIds, shown } = editing({ bars: 1 });
   expect(flagsOf(docToJson(doc))).toEqual([]);
-  setDuration(doc, cursor, { value: 4, dots: 1 });
-  expect(flagsOf(docToJson(doc))).toEqual([{ kind: "overfull", partId, barId: barIds[0], voice: "0:0" }]);
+  typeNotes(doc, at("0"), [fret(1)], HALF);
+  expect(flagsOf(docToJson(doc))).toEqual([]);
+  typeNotes(doc, at("1/2"), [fret(2)], HALF);
+  expect(flagsOf(docToJson(doc))).toEqual([]);
+  setTimeSig(doc, at("0"), null, { numerator: 3, denominator: 4 });
+  expect(shown()).toBe("s1=1/2 s1=2/2");
+  expect(flagsOf(docToJson(doc))).toEqual([{ kind: "overfull", partId: partIds[0], barId: barIds[0], voice: "0:0" }]);
+});
+
+test("what one member puts in a score every member reads alike", () => {
+  const { doc, at, shown } = editing({ parts: ["fretted", "percussion"] });
+  typeNotes(doc, at("0"), [fret(1), {}, fret(3)]);
+  writeBeat(doc, at("1/2", { part: 1 }), WHOLE, { p38: {} });
+  const theirs = copyOf(doc);
+  expect(docToJson(theirs)).toEqual(docToJson(doc));
+  expect(shown({ part: 1 }, theirs)).toBe("_/2 p38/2 | r/2 _/2");
 });
 
 /** The voices the document holds for a bar of a part, whether or not they have beats. */

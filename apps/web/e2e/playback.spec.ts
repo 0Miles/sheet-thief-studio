@@ -8,7 +8,7 @@ import { expect, test } from "./test";
 import { overlaps } from "../src/overlay";
 import { strings } from "../src/strings";
 import { ADMIN, EDITOR, VIEWER } from "./environment";
-import { barsShown, cursorOf, loggedIn, oneAfterAnother, openScore, openToPlay, pageErrors, recordBarsShown, scoreOf, seedScore, soundReady, untilShown } from "./pages";
+import { barsShown, cursorOf, loggedIn, oneAfterAnother, openScore, openToPlay, pageErrors, recordBarsShown, scoreOf, seedScore, soundReady, startInput, untilShown } from "./pages";
 
 const text = strings.score.player;
 
@@ -103,7 +103,7 @@ test("a Viewer plays from the cursor too", async ({ browser }) => {
   expect(errors).toEqual([]);
 });
 
-test("at the start of every bar, playback is drawn where the cursor is in that bar, clear of the reserved areas", async ({ browser }) => {
+test("at the start of every bar, playback is drawn over the beat the cursor is on in that bar, clear of the reserved areas", async ({ browser }) => {
   const id = seed(12);
   const page = await loggedIn(browser, ADMIN);
   const errors = pageErrors(page);
@@ -124,13 +124,14 @@ test("at the start of every bar, playback is drawn where the cursor is in that b
     await expect(page.locator("[data-playing-bar]")).toHaveAttribute("data-bar", String(bar));
     expect(await scroller.evaluate((element) => element.scrollTop)).toBe(0);
 
-    // The cursor in the append slot of the empty voice is at the left edge of the bar's beat, on
-    // the top string; playback is drawn from that edge, the whole height of the system, but for
-    // what it would cover of a reserved area: from the top of the system down to that area's
+    // The cursor is on the rest of the empty bar, drawn in the middle of it, on the top string;
+    // playback is drawn over that beat, the bar's only one, the whole height of the system, but
+    // for what it would cover of a reserved area: from the top of the system down to that area's
     // bottom is cut away (src/overlay.ts).
     const cursor = (await page.locator("[data-cursor]").boundingBox())!;
     const played = (await playhead.boundingBox())!;
-    expect(played.x, `bar ${bar}`).toBeCloseTo(cursor.x, 1);
+    expect(played.x, `bar ${bar}`).toBeLessThan(cursor.x);
+    expect(played.x + played.width, `bar ${bar}`).toBeGreaterThan(cursor.x + cursor.width);
     const cutAt = reserved.find((area) => Math.abs(played.y - (area!.y + area!.height)) < 0.01);
     expect(played.y <= cursor.y || cutAt !== undefined, `bar ${bar}: ${played.y} is below the cursor's ${cursor.y}`).toBe(true);
     expect(played.y + played.height, `bar ${bar}`).toBeGreaterThanOrEqual(cursor.y + cursor.height);
@@ -141,8 +142,9 @@ test("at the start of every bar, playback is drawn where the cursor is in that b
 
 test("playback that goes off screen is followed; after an arrow key or a scroll it no longer is, until play is pressed again", async ({ browser }) => {
   const id = seed(24);
-  // Low enough that the second system of the score is not all on screen with the page at its top.
-  const page = await loggedIn(browser, ADMIN, { viewport: { width: 1280, height: 360 } });
+  // Low enough that the second system of the score is not all on screen with the page at its top,
+  // and high enough that the first one is.
+  const page = await loggedIn(browser, ADMIN, { viewport: { width: 1280, height: 400 } });
   const errors = pageErrors(page);
   await openToPlay(page, id);
   const scroller = page.locator("[data-scroller]");
@@ -156,12 +158,16 @@ test("playback that goes off screen is followed; after an arrow key or a scroll 
   }
 
   // The last bar of the first system: the cursor goes on to the next one, a line lower, and back.
-  const contentTop = async () => (await page.locator("[data-cursor]").boundingBox())!.y - view.y + (await scrollTop());
-  const firstTop = await contentTop();
+  // Told by its lower edge: under the engine's mark its upper one is cut.
+  const contentBottom = async () => {
+    const box = (await page.locator("[data-cursor]").boundingBox())!;
+    return box.y + box.height - view.y + (await scrollTop());
+  };
+  const firstBottom = await contentBottom();
   let last = 1;
   while (true) {
     await page.keyboard.press("ArrowRight");
-    if ((await contentTop()) !== firstTop) break;
+    if (Math.abs((await contentBottom()) - firstBottom) > 1) break;
     last += 1;
   }
   await page.keyboard.press("ArrowLeft");
@@ -182,8 +188,8 @@ test("playback that goes off screen is followed; after an arrow key or a scroll 
   await page.getByRole("button", { name: text.stop }).click();
   await toTop();
 
-  // An arrow key while it plays (the cursor is on the top string already: ↑ does not move it,
-  // so the page has no cursor to show): from then on the page stays where it is.
+  // An arrow key while it plays (the cursor is on a rest, where ↑ has no note to change: it does
+  // not move, so the page has no cursor to show): from then on the page stays where it is.
   const cursor = await cursorOf(page);
   await page.keyboard.press("Space");
   await expect(page.locator('[data-player="playing"]')).toBeVisible();
@@ -226,9 +232,10 @@ test("further into a bar of several beats, playback is drawn on the beat played"
   const page = await loggedIn(browser, EDITOR);
   const errors = pageErrors(page);
   await openToPlay(page, id);
-  // Two half notes in the first bar: a quarter note made one step longer, then one of the same length.
+  // Two half notes in the first bar, Shift+6 the length.
+  await startInput(page);
+  await page.keyboard.press("Shift+Digit6");
   await page.keyboard.press("3");
-  await page.keyboard.press("-");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("5");
   const start = await scoreOf(page);

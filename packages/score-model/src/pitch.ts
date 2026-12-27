@@ -86,7 +86,7 @@ export function defaultSpelling(pitch: number, keySig: KeySignature): string {
 }
 
 /**
- * How `]` and `[` spell the note they move a semitone (docs/spec/commands.md, 5.8): on a black key
+ * How a note moved a semitone is spelled (docs/spec/commands.md, 5.8): on a black key
  * sharp going up (`1`), flat going down (`-1`); on a white key natural.
  */
 export function semitoneSpelling(pitch: number, step: 1 | -1): string {
@@ -130,31 +130,98 @@ export function spellCarriedTo(pitch: number, spell: string | undefined, from: K
  * pitch is drawn as the key's default, as the projection draws it.
  */
 export function lineOfPitch(clef: PitchedClef, pitch: number, spell: string | undefined, keySig: KeySignature): number {
-  const { letter, alter } = drawnSpelling(pitch, spell, keySig);
-  const octave = Math.floor((pitch - alter - LETTER_CLASSES[letter]!) / 12) - 1;
-  return TOP_LINE[clef] - (octave * 7 + letter);
+  return TOP_LINE[clef] - stepOf(pitch, spell, keySig);
 }
 
-/** A note a letter key enters: its pitch, how it is spelled, and the staff position it is drawn on. */
-export interface EnteredPitch {
+/** The sharp, flat or natural a member puts on a note. */
+export type Accidental = "sharp" | "flat" | "natural";
+
+const ALTERS: Record<Accidental, number> = { sharp: 1, flat: -1, natural: 0 };
+
+/** A pitch and how it is spelled. */
+export interface SpelledPitch {
   pitch: number;
   spell: string;
-  line: number;
+}
+
+/** The note of a diatonic step moved `alter` semitones; none for a pitch out of 0 to 127. */
+function noteOfStep(step: number, alter: number): SpelledPitch | undefined {
+  const pitch = pitchOfStep(step) + alter;
+  return pitch < 0 || pitch > 127 ? undefined : { pitch, spell: spellOf({ letter: modulo(step, 7), alter }) };
+}
+
+/** The diatonic step a note is drawn on in a key. */
+function stepOf(pitch: number, spell: string | undefined, keySig: KeySignature): number {
+  const { letter, alter } = drawnSpelling(pitch, spell, keySig);
+  return Math.floor((pitch - alter - LETTER_CLASSES[letter]!) / 12) * 7 - 7 + letter;
+}
+
+/** The note `steps` steps of the scale of a key above another as it is drawn (below for fewer than 0); none for a pitch out of 0 to 127. */
+export function pitchAbove(pitch: number, spell: string | undefined, keySig: KeySignature, steps: number): SpelledPitch | undefined {
+  const step = stepOf(pitch, spell, keySig) + steps;
+  return noteOfStep(step, keyAlterOf(modulo(step, 7), keySig));
+}
+
+/** The semitones a note is drawn sharp (above 0) or flat (below 0). */
+export function drawnAlter(pitch: number, spell: string | undefined, keySig: KeySignature): number {
+  return drawnSpelling(pitch, spell, keySig).alter;
+}
+
+/** Whether a note is drawn with this accidental, or the key gives it. */
+export function hasAccidental(pitch: number, spell: string | undefined, keySig: KeySignature, accidental: Accidental): boolean {
+  return drawnAlter(pitch, spell, keySig) === ALTERS[accidental];
+}
+
+/** A note without an accidental of its own on the staff position it is drawn on: as sharp or flat as the one before it there in its bar (`held`), else as the key has it; none for a pitch out of 0 to 127. */
+export function withoutAccidental(pitch: number, spell: string | undefined, keySig: KeySignature, held: number | undefined): SpelledPitch | undefined {
+  const step = stepOf(pitch, spell, keySig);
+  return noteOfStep(step, held ?? keyAlterOf(modulo(step, 7), keySig));
+}
+
+/** A note with another accidental on the staff position it is drawn on; none for a pitch out of 0 to 127. */
+export function withAccidental(pitch: number, spell: string | undefined, keySig: KeySignature, accidental: Accidental): SpelledPitch | undefined {
+  return noteOfStep(stepOf(pitch, spell, keySig), ALTERS[accidental]);
 }
 
 /**
- * The note a letter key enters at a staff position (docs/spec/commands.md, 5.1): of all the notes
+ * The next way to write a pitch after the one it is drawn with, round to it again: C♯ and D♭,
+ * F and E♯. Doubles only for a pitch no other single accidental writes (D, G, A).
+ */
+export function respelled(pitch: number, spell: string | undefined, keySig: KeySignature): string {
+  const named = NOTE_LETTERS.flatMap((_, letter) => [-2, -1, 0, 1, 2].map((alter): Spelling => ({ letter, alter }))).filter((each) => spells(each, pitch));
+  const single = named.filter(({ alter }) => Math.abs(alter) <= 1);
+  const ways = (single.length > 1 ? single : named).map(spellOf);
+  return ways[(ways.indexOf(spellOf(drawnSpelling(pitch, spell, keySig))) + 1) % ways.length]!;
+}
+
+/** A note a letter key enters: its pitch, how it is spelled, and the staff position it is drawn on. */
+export interface EnteredPitch extends SpelledPitch {
+  line: number;
+}
+
+/** What decides the note of a letter besides the line it is near to. */
+export interface LetterOptions {
+  /** The next one above the line, never on it: on top of a chord. */
+  above?: boolean;
+  /** The accidental chosen for it. */
+  accidental?: Accidental | null | undefined;
+  /** How sharp or flat a line is from an accidental before on it in the bar; undefined as the key has it. */
+  held?: (line: number) => number | undefined;
+}
+
+/**
+ * The note a letter key enters near a staff position (docs/spec/commands.md, 5.1): of all the notes
  * of that letter, the one fewest steps of the scale from the natural note of the position (seven
- * letters are never as far one way as the other, so there is no tie), with the sharp or flat the
+ * letters are never as far one way as the other, so there is no tie), or the next one above it, with
+ * the accidental given, else the one that holds on its line in the bar, else the sharp or flat the
  * key gives the letter. None for a pitch out of 0 to 127.
  */
-export function enteredPitch(clef: PitchedClef, line: number, letter: NoteLetter, keySig: KeySignature): EnteredPitch | undefined {
+export function enteredPitch(clef: PitchedClef, line: number, letter: NoteLetter, keySig: KeySignature, { above = false, accidental, held }: LetterOptions = {}): EnteredPitch | undefined {
   const from = TOP_LINE[clef] - line;
   const index = NOTE_LETTERS.indexOf(letter);
   const up = modulo(index - from, 7);
-  const step = up <= 3 ? from + up : from + up - 7;
-  const alter = keyAlterOf(index, keySig);
-  const pitch = pitchOfStep(step) + alter;
-  if (pitch < 0 || pitch > 127) return undefined;
-  return { pitch, spell: spellOf({ letter: index, alter }), line: TOP_LINE[clef] - step };
+  const step = above ? from + (up || 7) : up <= 3 ? from + up : from + up - 7;
+  const entered = TOP_LINE[clef] - step;
+  const note = noteOfStep(step, accidental ? ALTERS[accidental] : (held?.(entered) ?? keyAlterOf(index, keySig)));
+  return note && { ...note, line: entered };
 }

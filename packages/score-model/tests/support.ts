@@ -2,11 +2,56 @@
 import { expect } from "vitest";
 import * as Y from "yjs";
 
-import { barsOf, type Cursor, type Duration, insertBeat, LOCAL, type NoteJSON, partsOf } from "../src/index";
+import {
+  barsOf,
+  type BeatJSON,
+  type Cursor,
+  docToJson,
+  type FilledBeat,
+  filledBeats,
+  lengthOf,
+  LOCAL,
+  type NoteJSON,
+  partsOf,
+  positionKey,
+  positionOf,
+  type TypedDuration,
+  type VoiceAddress,
+  writeBeat,
+} from "../src/index";
 
-/** A rest right after the beat of the cursor, the cursor then on it: as Insert does in the append slot after that beat. */
-export function appendBeat(doc: Y.Doc, after: Cursor, duration?: Duration): Cursor {
-  return insertBeat(doc, { ...after, at: "after" }, duration);
+/** The beats stored in a voice, in order, as reading gives them. */
+export function beatsOf(doc: Y.Doc, { partId, barId, voice }: VoiceAddress): BeatJSON[] {
+  return docToJson(doc).parts.find((part) => part.id === partId)?.content[barId]?.[voice] ?? [];
+}
+
+/**
+ * A rest written right where the beat of the cursor ends (at the cursor when there is no beat of
+ * its own there yet), the cursor then on it: a quarter unless said otherwise. It has to start in
+ * the same bar.
+ */
+export function appendBeat(doc: Y.Doc, after: Cursor, duration: TypedDuration = { value: 4 }): Cursor {
+  const beat = beatsOf(doc, after).find(({ at }) => at === after.at);
+  const at = beat === undefined ? after.at : positionKey(positionOf(beat.at)! + lengthOf(beat));
+  const written = writeBeat(doc, { ...after, at }, duration, {});
+  if (written === null) throw new Error(`no beat can start at ${at}`);
+  return written.written;
+}
+
+function noteText([key, { tie, fret, dead }]: [string, NoteJSON]): string {
+  return `${tie ? "~" : ""}${key}${fret === undefined ? "" : `=${fret}`}${dead ? "x" : ""}`;
+}
+
+/** A beat in short: its notes (`s1=5`, `~n60` tied), `r` for a rest that is stored or `_` for one that is not, then how long it lasts (`/8.`, `/8t` in a tuplet). */
+export function beatText({ value, dots, tuplet, notes, gap }: Pick<FilledBeat, "value" | "dots" | "tuplet" | "notes" | "gap">): string {
+  return `${Object.entries(notes).map(noteText).join("+") || (gap ? "_" : "r")}/${value}${".".repeat(dots)}${tuplet ? "t" : ""}`;
+}
+
+/** What is drawn in a voice, each beat as `beatText` puts it: `s1=5/4 r/4 _/2`. Empty for a voice with nothing in it. */
+export function drawn(doc: Y.Doc, address: VoiceAddress): string {
+  const bar = docToJson(doc).bars.find(({ id }) => id === address.barId);
+  if (bar === undefined) throw new Error(`no bar ${address.barId}`);
+  return filledBeats(beatsOf(doc, address), bar).map(beatText).join(" ");
 }
 
 /** What a command that may refuse gave (a drop, a paste), failing on a refusal. */

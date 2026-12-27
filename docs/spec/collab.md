@@ -28,7 +28,7 @@
 |---|---|
 | `onAuthenticate` | 用 collab ticket 查出帳號或唯讀連結，以及角色（第 3 節）。不存在、已刪除、或和 ticket 不符的團譜 id 一律拒絕，避免建出空文件（`spike-report.md:348`）。Viewer 與訪客設 `readOnly` |
 | `onLoadDocument` | 從 `scores.doc_state` 載入；跑 `Y.Doc` 那一面的遷移（[`schema.md`](schema.md) 第 10 節）。遷移只放在這裡。**補充**（#12）：遷移之後也執行一次 `fillMissingContent`（第 4 節）。文件比伺服器新、或缺少遷移步驟時，凍結這份文件（2.1）。**補充**（#102）：任何讀取之前，先檢查儲存的狀態（`updateWithinDepth`）；含有巢狀超過 `MAX_VALUE_DEPTH` 的值（這個上限之前寫進去的）時，在副本上拿掉（`dropTooDeep`）再載入，所以沒有成員收到這種值。warn log 寫出拿掉了幾個值，以及前 5 個的位置（`dropTooDeep` 回傳的路徑，例如 `parts/gtr/content/b1/0:0/3/notes/s6`）。凍結的文件也拿掉，但只在記憶體裡（不儲存）；沒有凍結的照下面的規則立刻存一次。伺服器自己也解不開的狀態：寫 error log，`onLoadDocument` 丟例外，這份團譜開不了，process 與其他團譜不受影響 |
-| `onChange` | debounce 過之後，以參與者身分執行 `fillMissingContent`（第 4 節） |
+| `onChange` | 先把 `meta.schemaVersion` 守在目前的版本（`keepSchema`，2.2）；debounce 過之後，以參與者身分執行 `fillMissingContent`（第 4 節） |
 | `beforeHandleMessage` | **補充**（#12）：文件被凍結時，把這條連線設成 `readOnly`（2.1） |
 | `beforeSync` | **補充**（#102）：非唯讀連線送來的 SyncStep2 與 Update，套用之前檢查（`updateWithinDepth`，第 9 節）：含有巢狀超過上限的值、或解碼本身失敗（lib0 `readAny` 的 `RangeError`）時，寫 warn log，先對這條連線送 `closed` 通知（2.1），再以 `Forbidden` 關閉這條連線與它的 socket（和第 6 節的 `close` 相同），這則訊息與它之後排隊的訊息都不套用。文件不變，其他成員收不到 |
 | `connected` | 連線進對照表（第 6 節）。**補充**（#12）：文件被凍結時，送出 `readOnly` 通知（2.1） |
@@ -75,6 +75,14 @@
 
   `tooDeep`：這條連線送來的更新含有巢狀太深的值（第 9 節）。這個值在分頁的文件裡，重連後同步時會再送一次、再被拒絕。Hocuspocus 的 provider 不論 close code 都會在約 1 秒後重連（每次一張新的 ticket），所以停止重連要靠客戶端：web 的 `apps/web/src/notices.ts` 的 `stopWhenClosed` 收到這則通知就讓 provider 的 socket 不再連線（`disconnect()`，在伺服器關閉 socket 之前），團譜頁接著丟掉 provider、顯示原因（`strings.score.closed`），並提供「重新載入」：以伺服器上的內容重新開啟團譜（`reopen`），這個分頁沒送到伺服器的修改全部丟掉，說明裡寫明這件事。close code 用 `Forbidden`（4403），沒有處理這則通知的舊分頁仍會重連。`readOnly` 通知的客戶端處理見上面的 #109 補充。
 
+### 2.2 版本標記不倒退（`keepSchema`）
+
+- 沒有凍結的文件在載入時已經遷移到目前的版本。之後任何修改把 `meta.schemaVersion` 改小時，伺服器在 `onChange` 裡**立刻**寫回 `SCHEMA_VERSION`，不等 debounce。
+- 會改小的情況：部署更新期間還開著的舊版分頁，還原一個版本（或復原那次還原）時寫入它自己的版本；或它在伺服器更新時寫的值，合併後勝過遷移寫的。
+- 不寫回的話，舊分頁會以為這份團譜是它懂的版本而繼續打（[`schema.md`](schema.md) 第 9 節），下次載入還會把已經遷移過的內容再遷移一次。寫回之後，舊分頁照「較新的 schema」鎖成唯讀。
+- 舊分頁在那之前建立的聲線（`Y.Array`）由補齊轉成目前的形狀（第 4 節）。
+- 測試：`apps/server/tests/collabUpkeep.test.ts`。
+
 ## 3. Collab ticket
 
 成員和訪客都用同一種短期 ticket（ADR 0005）。
@@ -94,7 +102,7 @@
 
 ## 4. 補齊內容容器
 
-- 只有伺服器補齊缺少的內容容器：在 debounce 過的 `onChange` 裡，以參與者身分執行 `fillMissingContent`（`commands.ts`）。客戶端不補（ADR 0002:21）。
+- 只有伺服器補齊缺少的內容容器：在 debounce 過的 `onChange` 裡，以參與者身分執行 `fillMissingContent`（`packages/score-model` 的 `bars.ts`）。客戶端不補（ADR 0002:21）。容器是空的 `Y.Map`；聲線還是 `Y.Array` 的（升級期間舊版分頁建立的小節或聲部），在這裡照遷移的規則換成以位置為鍵（[`schema.md`](schema.md) 1.1）。
 - `fillMissingContent` 也補齊缺少的聲線（[`schema.md`](schema.md) 1.1）。
 - **補充**：debounce 1000 ms。沒有缺漏時不開交易，避免觸發多餘的儲存。
 - **補充**（#12）：補齊直接在伺服器記憶體裡的文件上執行，像任何修改一樣廣播給成員並排進 debounce 的儲存。所有連線在 debounce 到期之前就離開、文件已卸載時，這次補齊不做；下次載入時在 `onLoadDocument` 補上並立刻儲存（第 2 節）。凍結的文件不補（2.1）。
@@ -108,7 +116,7 @@
 - 顏色的雜湊與調色盤見 [`views.md`](views.md) 第 8 節。
 - `displayName` 改了之後，下一次該成員送出 awareness 時就會帶上新名稱（補充：伺服器在每條連線的 context 裡保存顯示名稱，改名時一併更新）。
 - **補充**（#34）：寫法在 `apps/server/src/presence.ts` 與 `collab.ts` 的 `beforeHandleAwareness`。
-  - 成員的狀態一律重建（`presenceOf`）：`accountId`、`displayName`（`onAuthenticate` 從資料庫讀，`PATCH /api/me` 經 `app.collab.renamed` 更新）、`color`（`colorOf`）來自連線；`mode`、`cursor`、`selection` 照 `packages/contracts` 的 `presenceCursor`、`presenceSelection` 檢查，形狀不對就是 null（id 最長 64 字元、`line` 是 −64..64 的整數），`mode` 讀不懂就是 `read`；其他欄位一律丟掉，所以一個狀態的大小有上限，不會把大量資料廣播給每個成員。readOnly 的連線（Viewer、凍結的文件）一律是 `read`。
+  - 成員的狀態一律重建（`presenceOf`）：`accountId`、`displayName`（`onAuthenticate` 從資料庫讀，`PATCH /api/me` 經 `app.collab.renamed` 更新）、`color`（`colorOf`）來自連線；`mode`、`cursor`、`selection` 照 `packages/contracts` 的 `presenceCursor`、`presenceSelection` 檢查，形狀不對就是 null（id 最長 64 字元；`at` 是位置，最長 20 字元；`line` 是 −64..64 的整數；選取的兩端各自帶聲部、聲線與小節；schema 1 的 `beatId` 形狀不認得），`mode` 讀不懂就是 `read`；其他欄位一律丟掉，所以一個狀態的大小有上限，不會把大量資料廣播給每個成員。readOnly 的連線（Viewer、凍結的文件）一律是 `read`。
   - 一條連線只能代表一個 awareness client：它第一個提到的、而且不屬於同一份文件其他連線的那個（`clientsAllowed`）。其他 client 的狀態與移除都丟掉，所以 Editor 不能改寫或移除別人的游標。
   - 判斷集中在 `screenAwareness`：只有確定是成員的連線才套用；訪客、以及伺服器說不出是誰的連線（context 不明），整份更新都不套用（fail-closed）。伺服器自己的直接連線不送 awareness，不經過這裡。
 
@@ -208,8 +216,8 @@ M1a 只做自動建立，沒有介面；M5 做列表、預覽、命名、還原�
   - **補充**（#68，合併 #102 後）：版本頁顯示時伺服器送來 `closed` 通知（2.1）：譜頁照常停止重連、丟掉 provider（之後 `restoreVersion` 一律 `notOpen`，什麼都不送），並發出 `stopped`；`ScorePage` 收到就從版本頁回到 `/scores/:id`（`replace`），讓成員看到譜頁上的原因與「重新載入」。正在進行中的還原在寫入前就被拒絕（`replace` 先檢查 provider 還在）。
   - 在場（第 5 節）：版本頁顯示時，這個分頁仍連著 `/collab`，仍是在場的成員；它送出的狀態改成 `mode: "read"`、沒有游標與選取（和 Read view 一樣），所以其他成員在成員名單看到他「閱讀中」、譜上沒有他的游標。回到譜頁後恢復原本的模式與游標。
   - 流程在 `apps/web/src/restore.ts` 的 `restoreVersion`：譜還沒同步完成（`ScoreView` 還沒 `start`）或這個分頁不能修改時，什麼都不送（`notOpen`），因為寫進還沒同步的空文件，伺服器的內容之後會併到版本旁邊。否則 `POST`（不帶 `name`）→ `GET` 版本 → 寫入。前兩步任何一步失敗就不寫入、顯示錯誤。寫入成功後回到 `/scores/:id`。
-  - 寫入一律走 `EditorSession.replaceScore`（一個復原步驟；唯讀時拒絕）。可編輯視圖用原本的 session；Owner、Editor 的 Read view 開一個沒有游標的 session（`createEditorSession` 的 `cursorless`）：只有復原、重做兩個鍵有作用，點擊與復原都不產生游標，所以不會變成能打譜。`replaceScore(doc, version, migrations?)` 在 `commands.ts`：先 `migrateJson` 再寫入（`build.ts` 的 `writeScore`，和 `jsonToDoc` 共用），origin 是 `LOCAL`；讀不懂的版本丟例外、不改文件（session 的版本回 false）。
-  - 排序鍵：`jsonToDoc` 從零產生鍵、不加後綴；還原的小節與聲部各用一串自己的鍵（`commands.ts` 的 `keysOfARun`，[`schema.md`](schema.md) 第 1 節），所以和別人同時新增的、或同時還原的另一個版本不會交錯。測試：`packages/score-model/tests/restore.test.ts`（兩份文件同時還原、交換更新，跑 50 次）。
+  - 寫入一律走 `EditorSession.replaceScore`（一個復原步驟；唯讀時拒絕）。可編輯視圖用原本的 session；Owner、Editor 的 Read view 開一個沒有游標的 session（`createEditorSession` 的 `cursorless`）：只有復原、重做兩個鍵有作用，點擊與復原都不產生游標，所以不會變成能打譜。`replaceScore(doc, version, migrations?)` 在 `parts.ts`：先 `migrateJson` 再寫入（`build.ts` 的 `writeScore`，和 `jsonToDoc` 共用），origin 是 `LOCAL`；讀不懂的版本丟例外、不改文件（session 的版本回 false）。
+  - 排序鍵：`jsonToDoc` 從零產生鍵、不加後綴；還原的小節與聲部各用一串自己的鍵（`order.ts` 的 `keysOfARun`，[`schema.md`](schema.md) 第 1 節），所以和別人同時新增的、或同時還原的另一個版本不會交錯。測試：`packages/score-model/tests/restore.test.ts`（兩份文件同時還原、交換更新，跑 50 次）。
   - 確認對話框另外寫明：取代的是這個分頁目前看到的內容、其他人同時所做的修改會被取代並可以從「還原前」的版本找回、他們剛新增還沒同步到的小節與聲部會保留、回到譜頁可以用復原鍵復原。
   - e2e 掛鉤：見 [`testing.md`](testing.md) 第 2 節。
 

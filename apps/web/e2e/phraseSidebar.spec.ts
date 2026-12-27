@@ -184,9 +184,9 @@ test("a guitar phrase dragged over the drums shows it cannot go there, and dropp
   const item = await findPhrase(page, name);
   // Where the drums' first bar is drawn, beside the sidebar: the cursor taken there, and back to the guitar.
   await page.locator("[data-scroller]").focus();
-  await page.keyboard.press("Control+ArrowDown");
+  await page.keyboard.press("Alt+ArrowDown");
   const drums = await cursorPoint(page);
-  await page.keyboard.press("Control+ArrowUp");
+  await page.keyboard.press("Alt+ArrowUp");
 
   await dragTo(page, item, drums, async () => {
     await expect(page.locator('[data-drop="refused"]').first()).toBeVisible();
