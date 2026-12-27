@@ -8,4 +8,4 @@
 | `round-trip.gp5` | `make_round_trip_gp5.py` 以 PyGuitarPro 0.9 寫出一次。執行：`python -I -B make_round_trip_gp5.py round-trip.gp5`（需要 `pip install PyGuitarPro==0.9.3`；#69 用的是前身 repo 已有的虛擬環境，沒有在這台機器另外安裝） |
 | `round-trip.musicxml` | 手寫 |
 
-三份都有三種聲部、技巧、反覆與跳房子、段落、拍號的改變、歌詞；GP7 與 GP5 另外有速度與調號的改變。GP5 與 MusicXML 另外有 Segno、Coda、D.S. al Coda，用來確認匯入報告會列出它們。
+三份都有三種聲部、技巧、反覆與跳房子、段落、拍號的改變、歌詞；GP7 與 GP5 另外有速度與調號的改變。GP7 與 GP5 另外有倚音與 marcato；GP7 還有 slur、hairpin、fermata、tenuto，和什麼都沒寫的時間。GP5 與 MusicXML 另外有 Segno、Coda、D.S. al Coda，用來確認匯入報告會列出它們。

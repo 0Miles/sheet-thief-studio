@@ -3,7 +3,7 @@ import type { Cursor, Flag, Selection } from "@studio/score-model";
 import type { NoteHead } from "@studio/score-render";
 import { expect, test } from "vitest";
 
-import { clearOf, clearPieces, ENTRY_BOX, entryRect, flagMarksOf, overlaps, STRUCTURE_STROKE, structuralEnds, structureBoxesOf } from "../src/overlay";
+import { barsOfPart, clearOf, clearPieces, ENTRY_BOX, entryRect, flagMarksOf, overlaps, STRUCTURE_STROKE, structuralEnds, structureBoxesOf } from "../src/overlay";
 
 /** A reserved area 100 px wide above a staff whose first line is at y 40. */
 const AREA = { x: 200, y: 10, width: 100, height: 30 };
@@ -51,7 +51,7 @@ test("a box over a whole system is cut only under an area: the rest of it keeps 
 
 // Flags on the page (docs/spec/flags.md, section 4): a box on a bar, a mark on a note, out of the reserved areas.
 
-/** A renderer that draws bar "b" of every part, and the notes on strings 2 and 3 of beat "x"; it keeps the selections it is asked for. */
+/** A renderer that draws bar "b" of every part, and the notes on strings 2 and 3 of the beat at "1/4"; it keeps the selections it is asked for. */
 function drawing() {
   const asked: Selection[] = [];
   const renderer = {
@@ -60,7 +60,7 @@ function drawing() {
       return selection.kind === "bars" && selection.anchorBarId === "b" ? [{ x: 220, y: 20, width: 60, height: 80 }] : [];
     },
     noteHeadsOf: (cursor: Cursor): NoteHead[] =>
-      cursor.beatId === "x"
+      cursor.at === "1/4"
         ? [
             { key: "s2", rect: { x: 200, y: 0, width: 8, height: 10 } },
             { key: "s3", rect: { x: 240, y: 60, width: 8, height: 10 } },
@@ -70,24 +70,31 @@ function drawing() {
   return { renderer, asked };
 }
 
+/** A part drawn, of so many staves. */
+const part = (id: string, staves = 1) => ({ id, staves: Array.from({ length: staves }, () => ({ clef: "treble" as const })) });
+
+test("the bars of a part are selected on all its staves", () => {
+  expect(barsOfPart(part("k", 2), "b", "c")).toEqual({ kind: "bars", anchorPartId: "k", anchorVoice: "0:0", anchorBarId: "b", focusPartId: "k", focusVoice: "1:0", focusBarId: "c" });
+});
+
 test("a bar's flag is a box on it, its stroke inside what is kept clear of the reserved areas", () => {
   const { renderer, asked } = drawing();
-  const flags: Flag[] = [{ kind: "underfull", partId: "g", barId: "b", voice: "0:0" }];
-  expect(flagMarksOf(renderer, flags, ["g"], [AREA])).toEqual([{ kind: "underfull", shape: "box", rect: { x: 221, y: 41, width: 58, height: 58 } }]);
-  expect(asked).toEqual([{ kind: "bars", partId: "g", anchorBarId: "b", focusBarId: "b" }]);
+  const flags: Flag[] = [{ kind: "overfull", partId: "g", barId: "b", voice: "0:0" }];
+  expect(flagMarksOf(renderer, flags, [part("g")], [AREA])).toEqual([{ kind: "overfull", shape: "box", rect: { x: 221, y: 41, width: 58, height: 58 } }]);
+  expect(asked).toEqual([barsOfPart(part("g"), "b", "b")]);
   // A part not shown is not drawn on.
-  expect(flagMarksOf(renderer, flags, ["h"], [AREA])).toEqual([]);
+  expect(flagMarksOf(renderer, flags, [part("h")], [AREA])).toEqual([]);
 });
 
 test("a note's flag is a mark around its head; invalid content in a bar is a box on that bar in every part shown, or in its own part", () => {
   const { renderer } = drawing();
   const flags: Flag[] = [
-    { kind: "danglingTie", partId: "g", barId: "b", voice: "0:0", beatId: "x", noteKey: "s3" },
-    { kind: "danglingTie", partId: "g", barId: "b", voice: "0:0", beatId: "gone", noteKey: "s3" },
+    { kind: "danglingTie", partId: "g", barId: "b", voice: "0:0", at: "1/4", noteKey: "s3" },
+    { kind: "danglingTie", partId: "g", barId: "b", voice: "0:0", at: "1/2", noteKey: "s3" },
     { kind: "invalidContent", barId: "b", what: "bar.timeSig" },
     { kind: "invalidContent", partId: "h", what: "part.name" },
   ];
-  expect(flagMarksOf(renderer, flags, ["g", "h"], [])).toEqual([
+  expect(flagMarksOf(renderer, flags, [part("g"), part("h")], [])).toEqual([
     { kind: "danglingTie", shape: "note", rect: { x: 238, y: 58, width: 12, height: 14 } },
     { kind: "invalidContent", shape: "box", rect: { x: 221, y: 21, width: 58, height: 78 } },
     { kind: "invalidContent", shape: "box", rect: { x: 221, y: 21, width: 58, height: 78 } },
@@ -96,34 +103,42 @@ test("a note's flag is a mark around its head; invalid content in a bar is a box
 
 // The box of a beat's text (docs/spec/keymap.md, 6.1): below the cursor, out of the reserved areas.
 
+const SEEN = { x: 0, width: 1000 };
+
 test("the box of a beat's text opens just below the cursor, at its own size, when nothing is reserved there", () => {
   const cursor = { x: 250, y: 60, width: 10, height: 10 };
-  expect(entryRect(cursor, [AREA])).toEqual({ x: 250, y: 74, width: ENTRY_BOX.width, height: ENTRY_BOX.height });
+  expect(entryRect(cursor, [AREA], SEEN)).toEqual({ x: 250, y: 74, width: ENTRY_BOX.width, height: ENTRY_BOX.height });
   expect(ENTRY_BOX.height).toBe(28);
 });
 
 test("a box of a beat's text that would open into a reserved area opens below it, its height kept", () => {
   // The cursor's bottom at y 10: the box would open at y 14, inside the area, and reach to y 42, past its bottom edge.
   const cursor = { x: 250, y: 0, width: 10, height: 10 };
-  const box = entryRect(cursor, [AREA]);
+  const box = entryRect(cursor, [AREA], SEEN);
   expect(overlaps(box, AREA)).toBe(false);
   expect(box).toEqual({ x: 250, y: AREA.y + AREA.height, width: ENTRY_BOX.width, height: 28 });
   // Two areas one under the other: below both.
   const lower = { x: 200, y: 40, width: 100, height: 20 };
-  const below = entryRect(cursor, [AREA, lower]);
+  const below = entryRect(cursor, [AREA, lower], SEEN);
   expect([overlaps(below, AREA), overlaps(below, lower), below.y, below.height]).toEqual([false, false, 60, 28]);
 });
 
-// Structural boxes (docs/spec/commands.md, section 6): dashed over every part, for a bar range, or the panel of the cursor's bar.
+test("a box of a beat's text stays in what is seen from left to right, the score scrolled or not", () => {
+  const cursor = { x: 250, y: 60, width: 10, height: 10 };
+  const left = (seen: { x: number; width: number }) => entryRect(cursor, [], seen).x;
+  expect([left({ x: 0, width: 300 }), left({ x: 100, width: 300 }), left({ x: 200, width: 100 })]).toEqual([140, 240, 200]);
+});
 
-test("a bar range is drawn over every part; with the panel open, a beat range's bar or the cursor's bar is too", () => {
-  const cursor: Cursor = { partId: "p", barId: "c", voice: "0:0", beatId: null, at: "after", line: 1 };
-  const bars: Selection = { kind: "bars", partId: "p", anchorBarId: "a", focusBarId: "z" };
-  const beats: Selection = { kind: "beats", partId: "p", barId: "b", voice: "0:0", anchorBeatId: "x", focusBeatId: "y" };
+// Structural boxes (docs/spec/commands.md, section 6): dashed over every part, for a bar range, or while the member is in the bar's section of the properties panel.
+
+test("a bar range is drawn over every part; in the bar's section of the panel, a beat range's bars or the cursor's bar are too", () => {
+  const cursor: Cursor = { partId: "p", barId: "c", voice: "0:0", at: "0", line: 1 };
+  const bars = barsOfPart(part("p"), "a", "z");
+  const beats: Selection = { ...barsOfPart(part("p"), "b", "d"), kind: "beats", anchorAt: "0", focusAt: "1/4" };
   expect(structuralEnds(bars, cursor, false)).toEqual(["a", "z"]);
   expect(structuralEnds(bars, cursor, true)).toEqual(["a", "z"]);
   expect(structuralEnds(beats, cursor, false)).toBeNull();
-  expect(structuralEnds(beats, cursor, true)).toEqual(["b", "b"]);
+  expect(structuralEnds(beats, cursor, true)).toEqual(["b", "d"]);
   expect(structuralEnds(null, cursor, false)).toBeNull();
   expect(structuralEnds(null, cursor, true)).toEqual(["c", "c"]);
   expect(structuralEnds(null, null, true)).toBeNull();

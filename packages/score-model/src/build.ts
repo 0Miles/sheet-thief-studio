@@ -15,6 +15,7 @@ import {
   type YBarContent,
   type YBeat,
   type YPart,
+  type YVoice,
   voiceKeys,
 } from "./schema";
 
@@ -23,14 +24,19 @@ function setFields(map: Y.Map<unknown>, fields: object): void {
   for (const [field, value] of Object.entries(fields)) if (value !== undefined) map.set(field, value);
 }
 
-/** A beat as the document holds it: its fields, and its notes in a map of their own. Not in a document yet. */
-export function beatToY({ notes, ...fields }: BeatJSON): YBeat {
+/** A beat as the document holds it: its fields, and its notes in a map of their own. Where it stands is its key in the voice, not a field. Not in a document yet. */
+export function beatToY({ notes, ...fields }: Omit<BeatJSON, "at"> & { at?: string }): YBeat {
   const beat: YBeat = new Y.Map();
-  setFields(beat, fields);
+  setFields(beat, { ...fields, at: undefined });
   const map = new Y.Map();
   for (const [key, note] of Object.entries(notes)) map.set(key, note);
   beat.set("notes", map);
   return beat;
+}
+
+/** A voice as the document holds it: its beats by position. Not in a document yet. */
+export function voiceToY(beats: readonly BeatJSON[]): YVoice {
+  return new Y.Map(beats.map((beat): [string, YBeat] => [beat.at, beatToY(beat)]));
 }
 
 /**
@@ -72,11 +78,7 @@ export function writeScore(doc: Y.Doc, json: unknown, orderKeys: (count: number)
       for (const { id: barId } of score.bars) {
         // Every voice of every staff, filled before it joins the document (a map not in a document yet cannot be read).
         const voices: YBarContent = new Y.Map();
-        for (const voice of voiceKeys(fields.staves.length)) {
-          const beats = new Y.Array<YBeat>();
-          beats.push((beatsByBar[barId]?.[voice] ?? []).map(beatToY));
-          voices.set(voice, beats);
-        }
+        for (const voice of voiceKeys(fields.staves.length)) voices.set(voice, voiceToY(beatsByBar[barId]?.[voice] ?? []));
         content.set(barId, voices);
       }
       part.set("content", content);

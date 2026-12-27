@@ -2,9 +2,11 @@
 // recognizer.md, 7.2), and the report of what was read beside it and what it leaves out. Only
 // marks, never rewrites: a bar that overfills its time signature stays as it was read.
 import type { RecognitionReport, RecognitionSkipped, RecognizerBar, RecognizerBeat, RecognizerNote, RecognizerResult } from "@studio/contracts";
-import { BEND_SEMITONES, type BarsFragment, type BeatWithoutId, type BendType, DYNAMICS, type NoteJSON, type NoteValue, type TimeSignature, tuningFor } from "@studio/score-model";
+import { BEND_SEMITONES, type BarsFragment, type BendType, DYNAMICS, type FragmentBeat, type NoteJSON, type NoteValue, type TimeSignature, tuningFor, type TupletRatio } from "@studio/score-model";
 
-type FrettedFragment = Extract<BarsFragment, { kind: "fretted" }>;
+/** A beat as the recognizer has it: of a triplet, not which beats are together. */
+type RecognizedBeat = Omit<FragmentBeat, "tuplet"> & { tuplet?: TupletRatio };
+type RecognizedFragment = Omit<Extract<BarsFragment, { kind: "fretted" }>, "bars"> & { bars: { timeSig: TimeSignature; voices: Record<string, RecognizedBeat[]> }[] };
 type Dynamic = (typeof DYNAMICS)[number];
 
 /** The only voice of the only staff of a TAB. */
@@ -109,8 +111,8 @@ function barMarksOf(bars: readonly RecognizerBar[]): RecognitionSkipped[] {
   return skipped;
 }
 
-/** A recognized TAB as a fragment of bars of a fretted part, with its report. Check the fragment with `barsFragmentSchema` before keeping it. */
-export function fragmentOfRecognition(result: RecognizerResult): { fragment: FrettedFragment; report: RecognitionReport } {
+/** A recognized TAB as a fragment of bars of a fretted part, with its report. Before it is kept, `barsFragmentSchema` checks the fragment and tells its tuplets. */
+export function fragmentOfRecognition(result: RecognizerResult): { fragment: RecognizedFragment; report: RecognitionReport } {
   const tally: Tally = { graceNotes: 0, bendsClamped: 0 };
   let timeSig: TimeSignature = result.timeSignature;
   // The recognizer gives each note the dynamic in force, and a beat's dynamic holds from it on
@@ -118,8 +120,8 @@ export function fragmentOfRecognition(result: RecognizerResult): { fragment: Fre
   let dynamicInForce: Dynamic | undefined;
   const bars = result.bars.map((bar) => {
     timeSig = bar.timeSignature ?? timeSig;
-    const beats = bar.beats.map((beat): BeatWithoutId => {
-      const made: BeatWithoutId = { ...DURATIONS[beat.units], notes: {} };
+    const beats = bar.beats.map((beat): RecognizedBeat => {
+      const made: RecognizedBeat = { ...DURATIONS[beat.units], notes: {} };
       if (beat.tuplet) made.tuplet = { actual: 3, normal: 2 };
       const stroke = sharedValue(beat.notes, (note) => note.stroke);
       if (stroke !== undefined) made.stroke = stroke;

@@ -1,6 +1,6 @@
 # 團譜文件的 schema
 
-團譜的 Yjs 文件與它的純資料形式 `ScoreJSON`。設計理由見 ADR 0002 與它的增補。
+團譜的 Yjs 文件與它的純資料形式 `ScoreJSON`。設計理由見 ADR 0002 與它的增補；拍點以小節內的位置為鍵的理由見 [ADR 0007](../adr/0007-overwrite-rhythm-with-beats-keyed-by-position.md)，它取代 ADR 0002 裡「聲線是 `Y.Array`」的部分。
 
 - 程式裡唯一的真相是 `packages/score-model` 的 zod schema；TypeScript 型別由 zod 推出，`packages/contracts` 只 re-export。
 - 本檔與 zod schema 必須一致。改了其中一個，同一個 PR 也要改另一個（規則見 [`README.md`](README.md)）。
@@ -13,7 +13,7 @@ Y.Doc
 ├── meta   : Y.Map   schemaVersion, title, artist?
 ├── bars   : Y.Map<小節 id, Y.Map>        每個小節的欄位
 └── parts  : Y.Map<聲部 id, Y.Map>        每個聲部的欄位
-              └── content : Y.Map<小節 id, Y.Map<"譜表:聲線", Y.Array<Y.Map>>>
+              └── content : Y.Map<小節 id, Y.Map<"譜表:聲線", Y.Map<位置, 拍點>>>
                                                              └── 拍點（Y.Map）
                                                                   └── notes : Y.Map<音符鍵, NoteJSON>
 ```
@@ -21,21 +21,26 @@ Y.Doc
 - 小節、聲部的屬性是 `Y.Map` 的欄位，每個欄位各自後寫者勝。
 - 拍點層級的欄位直接放在拍點的 `Y.Map` 上，各自後寫者勝。
 - 音符是整顆 JSON（`NoteJSON`），以位置為鍵，同一個音符的同時修改是後寫者勝。
-- 每個聲部、每個小節、每條聲線是一個 `Y.Array<拍點>`。
+- 每個聲部、每個小節、每條聲線是一個 `Y.Map<位置, 拍點>`（schema 1 是 `Y.Array<拍點>`，遷移見第 10 節）。
+  - **位置**是拍點起點離小節開頭多遠，以全音符的分數表示，約到最簡：`"0"`、`"1/4"`、`"3/8"`、三連音的 `"1/12"`。一個位置只有一種寫法（`positions.ts` 的 `positionKey`）；別的寫法（`"2/8"`、`"01"`）讀不懂（`positionOf`）。
+  - 算位置與長度只用整數：一個全音符是 `UNITS` = 256 × 27720 單位（附點 64 分音符的最小格 × 2 到 12 的最小公倍數），任何音值、附點與連音的長度都除得盡，沒有捨入。
+  - **沒有寫任何東西的時間就是休止**，不存進文件；要畫、發聲或匯出時才補（「補上的休止」，第 6 節）。刻意寫下的休止可以存（沒有音符的拍點）。
+  - 兩個拍點重疊、或拍點超出小節結尾，都是合法的文件：只有同時修改或改短拍號會產生，標成 Flag（[`flags.md`](flags.md)），系統不自動改。
+  - 位置沒有上限，匯入或別的客戶端可以把拍點放在很遠的地方。取出片段時（複製、存成樂句、`R`），站在最長的小節（32/1）之後的拍點往前拉到彼此不到一個全音符，不把整段空白寫成休止（`timedVoice.ts` 的 `withoutVoids`）。
 - 小節與聲部的順序由各自的 `order` 欄位決定：fractional index 排序鍵，同鍵時依 id 排（`schema.ts` 的 `ordered`）。
-  - **補充**（#22）：fractional-indexing 在兩個鍵之間產生的鍵是確定的，兩個人同時插在同一個地方（例如都在同一個小節按 `Ctrl+Insert`、同時新增聲部）會拿到相同的鍵，而兩個相同的鍵之間產生不出鍵。所以指令產生的鍵一律經過 `commands.ts` 的 `keysAfter`，在產生的鍵後面加 5 個隨機的 base-62 字元（`withSuffix`；最後一個字元不是 `0`，因為鍵的小數部分不能以 `0` 結尾）。加了之後仍嚴格介於前後兩個鍵之間。產生的鍵是後一個鍵的前綴時（例如 `a1` 在 `a1Y…` 之下；後一個鍵帶後綴時常見），加了後綴可能超過後一個鍵：這時先在兩者之間再產生一個鍵，直到加上後綴放得下，所以每個鍵都帶後綴。指令不改寫其他項目的 `order`。
+  - **補充**（#22）：fractional-indexing 在兩個鍵之間產生的鍵是確定的，兩個人同時插在同一個地方（例如都在同一個小節前按 `Insert`、同時新增聲部）會拿到相同的鍵，而兩個相同的鍵之間產生不出鍵。所以指令產生的鍵一律經過 `order.ts` 的 `keysAfter`，在產生的鍵後面加 5 個隨機的 base-62 字元（`withSuffix`；最後一個字元不是 `0`，因為鍵的小數部分不能以 `0` 結尾）。加了之後仍嚴格介於前後兩個鍵之間。產生的鍵是後一個鍵的前綴時（例如 `a1` 在 `a1Y…` 之下；後一個鍵帶後綴時常見），加了後綴可能超過後一個鍵：這時先在兩者之間再產生一個鍵，直到加上後綴放得下，所以每個鍵都帶後綴。指令不改寫其他項目的 `order`。
     - 舊的資料裡同鍵的項目照樣依 id 排：插在其中一個之後時，新項目排在這一群同鍵的項目之後，不丟例外。
     - `jsonToDoc` 從零依序產生鍵，不加後綴。
     - **補充**（#68）：還原版本（`replaceScore`）的小節與聲部各用一串連續的鍵（`keysOfARun`）：先像 `keysAfter` 一樣產生第一個鍵再加上隨機後綴當作「字根」（`a0` 加 5 個隨機字元），每個鍵是字根接上 `a0` 與 `a1` 之間依序產生的鍵的小數部分。整串都排在字根之後、任何別的字根之前，所以兩人同時還原的兩串不會交錯。直接用 `keysAfter` 不行：它的每個鍵各有自己的後綴，兩串從零產生的鍵會輪流排列（`a0x`、`a0y`、`a1x`、`a1y`…）。**補充**（#58）：`insertBars` 也改用 `keysOfARun`，字根取在插入位置前後兩個小節的鍵之間，所以兩人同時在同一處插入或在譜尾附加的兩串小節同樣不交錯。
     - 測試在 `packages/score-model/tests/bars.test.ts`：兩人同時插在同一處；一人插在 X 之後、另一人同時插在 Y 之後，跑 200 次；三人同時插在同一處，抵達順序不同；產生的鍵是後一個鍵的前綴，跑 50 次；舊的同鍵資料；同時新增聲部。每個測試都斷言插入落在指定的位置、各份文件順序一致，之後在任何位置插入都不丟例外。
-- id 用 `nanoid(10)`（`commands.ts` 的 `newId`）。
+- id 用 `nanoid(10)`（`order.ts` 的 `newId`）。拍點沒有 id：它以位置為鍵。
 
 ### 1.1 內容容器
 
-- 每個聲部對每個小節都有一個「小節內容」`Y.Map`，鍵是 `"<譜表>:<聲線>"`，值是那條聲線的 `Y.Array`。
-- **補充**：容器預先建好聲部每個譜表的兩條聲線（`"0:0"`、`"0:1"`；兩個譜表時再加 `"1:0"`、`"1:1"`）。理由：兩個人同時「第一次寫進第二聲線」時，各自建立的 `Y.Array` 會互相覆蓋，一方的拍點無聲消失（ADR 0002 增補）。空的聲線讀起來就是整小節休止，投影時不產生第二聲線。
-- 建立小節的人，在同一筆交易裡替所有聲部建好容器；建立聲部的人，在同一筆交易裡替所有小節建好容器（ADR 0002:21，`commands.ts` 的 `addPart`、`insertBars`）。
-- 缺少的容器（含缺少的聲線）只由伺服器補齊：在 debounce 過的 `onChange` 裡以參與者身分執行 `fillMissingContent`（`commands.ts`）。客戶端不補。見 [`collab.md`](collab.md)。
+- 每個聲部對每個小節都有一個「小節內容」`Y.Map`，鍵是 `"<譜表>:<聲線>"`，值是那條聲線的 `Y.Map`。
+- **補充**：容器預先建好聲部每個譜表的兩條聲線（`"0:0"`、`"0:1"`；兩個譜表時再加 `"1:0"`、`"1:1"`）。理由：兩個人同時「第一次寫進第二聲線」時，各自建立的 `Y.Map` 會互相覆蓋，一方的拍點無聲消失（ADR 0002 增補）。空的聲線讀起來就是整小節休止，投影時不產生第二聲線。
+- 建立小節的人，在同一筆交易裡替所有聲部建好容器；建立聲部的人，在同一筆交易裡替所有小節建好容器（ADR 0002:21，`parts.ts` 的 `addPart`、`bars.ts` 的 `insertBars`）。
+- 缺少的容器（含缺少的聲線）只由伺服器補齊：在 debounce 過的 `onChange` 裡以參與者身分執行 `fillMissingContent`（`bars.ts`）。舊版的分頁寫進 schema 2 文件的聲線還是 `Y.Array`：它也在這時換成以位置為鍵的 `Y.Map`，拍點不丟。客戶端不補。見 [`collab.md`](collab.md)。
 - 新團譜的初始內容（聲部、小節、拍號、速度）由伺服器以參與者身分建立，客戶端不建。
 
 ## 2. meta
@@ -56,7 +61,7 @@ Y.Doc
 | `id` | string | `bars` 的鍵，不另存成欄位。**補充**：不得是 `__proto__`：小節 id 是 `ScoreJSON` 裡每個聲部 `content` 物件的鍵，而 zod 的 `z.record` 與用賦值建立的物件都不保留這個鍵（`JSON.parse` 會保留）。讀取時略過這樣的小節（所有聲部一起），並標 `invalidContent`（`bar`） |
 | `order` | string | fractional index 排序鍵 |
 | `timeSig` | `{ numerator, denominator }` | 每個小節都有，必填 |
-| `tempo?` | number | 每分鐘幾個四分音符，「從這小節起」；不寫表示不變；第一小節沒寫時用 120（`projection.ts:16`） |
+| `tempo?` | number | 每分鐘幾個四分音符，「從這小節起」；不寫表示不變；第一小節沒寫時用 120（`schema.ts` 的 `DEFAULT_TEMPO`） |
 | `keySig?` | `{ fifths: -7..7, mode: "major" \| "minor" }` | 「從這小節起」；不寫表示不變；全團共用，不做移調樂器 |
 | `repeatStart?` | `true` | 反覆開始 |
 | `repeatEnd?` | integer ≥ 2 | 反覆結束；值是總共演奏幾次 |
@@ -88,7 +93,7 @@ Y.Doc
 | `capo` | integer | 可改（Command） |
 | `program` | General MIDI program | 可改（Command） |
 | `staves` | `[{ clef }]` | 譜表數不可改；clef 可改（Command，只影響顯示，因為音符以 MIDI 音高為鍵） |
-| `content` | 小節 id → `"譜表:聲線"` → 拍點陣列 | 見 1.1 |
+| `content` | 小節 id → `"譜表:聲線"` → 位置 → 拍點 | 見 1.1 |
 
 各種類的限制：
 
@@ -115,19 +120,35 @@ Y.Doc
 
 | 欄位 | 形狀 | 適用的聲部 |
 |---|---|---|
-| `id` | string | 全部 |
+| `at` | 位置（第 1 節） | 全部；是聲線 `Y.Map` 的鍵，不另存成欄位 |
 | `value` | `1 \| 2 \| 4 \| 8 \| 16 \| 32 \| 64`（全音符的幾分之一） | 全部 |
 | `dots` | `0 \| 1 \| 2` | 全部 |
-| `tuplet?` | `{ actual, normal }`：`actual` 個音占 `normal` 個音的時間 | 全部 |
+| `tuplet?` | `{ actual, normal, start, end }`：`actual` 個音占 `normal` 個音的時間；這組連音在小節裡從 `start` 到 `end` 之前 | 全部 |
 | `notes` | `Y.Map<音符鍵, NoteJSON>`；空的表示休止 | 全部 |
 | `stroke?` | `"down" \| "up"` | fretted |
 | `slap?`、`pop?` | `true` | fretted |
 | `dynamic?` | `"pp" \| "p" \| "mp" \| "mf" \| "f" \| "ff"` | 全部 |
 | `text?` | string，1–64 字元；自由文字（例如和弦名稱），系統不解析也不移調 | 全部 |
 | `lyric?` | string，0–32 字元；一拍一個音節，只有一行 | pitched |
+| `fermata?` | `true`：延長記號 | 全部 |
+| `hairpin?` | `"crescendo" \| "decrescendo"` | 全部 |
+| `slur?` | `true`：圓滑線從這個拍點連到同一條聲線的下一個拍點 | 全部 |
+| `grace?` | `{ type: "acciaccatura" \| "appoggiatura", notes }`：拍點前的一個裝飾和弦，至少一個音 | 全部 |
 
-- `tuplet`：`actual` integer 2–12、`normal` integer 1–12、兩者不相等（補充）。介面只提供三連音 `{ actual: 3, normal: 2 }`。
-- 時值的 tick：全音符 3840（四分音符 960）；附點倍數 1、1.5、1.75；連音乘 `normal / actual`（`flags.ts` 的 `beatTicks`）。
+- `tuplet`：`actual` integer 2–12、`normal` integer 1–12、兩者不相等（補充）。`start`、`end` 是位置（第 1 節）。介面提供 2 到 9 連音，`normal` 由要分的時間算出（[`commands.md`](commands.md) 5.3）。
+- **一組連音由它的拍點各自記著**：`tuplet` 四個值都相同的相鄰拍點是同一組（`timedVoice.ts` 的 `sameTuplet`、`tupletsIn`），不從時值推測。所以兩組相鄰、比例相同的連音分得開，第一個拍點被改寫、或兩人同時寫同一組的不同位置時，剩下的拍點仍然知道自己的組。沒寫的時間照組的 `start`、`end` 補休止。
+  - 存起點與終點，不存單位音值：終點不必換算，整組可以是任何長度，例如加上附點的三連音占 3/8。
+  - 沒有記組的資料只有四種來源：schema 1（第 10 節）、匯入的檔案（[`import-export.md`](import-export.md) 2.2）、辨識的片段、舊的樂句與剪貼簿（[`phrases.md`](phrases.md) 1.1）。它們進來時由 `grouping.ts` 的 `grouped` 推出一次、寫進每個拍點，之後不再推測。
+  - 推測的規則：同一比例的拍點一個接一個，從不需要連音就到得了的位置開始，加起來等於 `normal` 個同一種音值時是一組。長度都相同的要滿 `actual` 個：六個十六分的 6:4 是一組，不是兩組；長短不一的到第一個這樣的長度為止。前幾個先湊成較短的一組、但剩下的不成一組時，繼續到整組完整。被截斷的一組，補到它該有的長度，最多到小節結尾。
+- 長度的單位是第 1 節的 `UNITS`（`positions.ts` 的 `lengthOf`、`barLength`）；附點倍數 1、1.5、1.75，連音乘 `normal / actual`。換成 alphaTab 的 tick（四分音符 960）只在 `score-render` 裡（`projection.ts` 的 `ticksInto`）。
+- **補上的休止**（`timedVoice.ts` 的 `filledBeats`）：畫、發聲、匯出、游標站的地方都用它。
+  - 沒有任何拍點的聲線保持是空的：第一條聲線是整小節休止，第二條什麼都不畫。
+  - 有拍點的聲線，拍點之間、第一個之前、最後一個之後到小節結尾，都補休止，讓每條聲線剛好填滿小節。每個休止站在自己長度的倍數上（四分休止只在四分的位置），6/8、9/8、12/8 裡不跨過附點的拍。
+  - 缺口落在一組連音裡時，補那個連音的休止。
+  - 弱起小節只補到最後一個拍點為止，因為它的長度就是裡面的內容；最後一個拍點的結尾仍是游標可以站、可以繼續輸入的位置（`pickupEnd`）。
+  - 不補超出小節結尾的時間。少於 64 分音符、沒有休止可以表示的零頭（只有同時修改，或別人改過同一組連音之後復原，才會留下）留空。
+- `hairpin`：連續帶同一種的拍點是同一個漸強或漸弱。`slur`：連續帶著的拍點是同一條圓滑線，畫到最後一個帶 `slur` 的拍點的下一個拍點為止；下一個拍點沒有音時不畫過去。
+- `grace` 不佔小節的時間，一個拍點只有一個。它的音符和拍點自己的音符用同一種鍵、同一套規則，讀取時逐個驗證；沒有一個音讀得懂時，整個裝飾和弦略過。
 - `lyric` 的空字串表示延長（melisma）。投影時空字串與沒寫都轉成 `beat.lyrics = null`，不要轉成 `[""]`。
 - 音節結尾帶 `-` 表示字還沒結束；照原樣存、照原樣投影。alphaTab 照原樣畫出 `-`（`LyricsGlyph.paint`，`alphaTab.core.mjs:57310-57315`），沒有跨音符的連字號圖形；它自己讀 GP 歌詞時也保留 `-`（:12522-12597）。
 - `text` 的空字串表示移除，所以存下來的 `text` 至少 1 個字元。
@@ -170,7 +191,9 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 | splash | `p55` | 55 | −2 |
 | cowbell | `p56` | 56 | 0 |
 
-**補充**（#44 改寫）：`EditorSession` 需要「鼓件 → 譜表位置」才能處理鼓的 `Delete` 與游標位置，但它不能依賴 alphaTab。做法：這張表（id、發出的 MIDI 音、譜表位置）只有一份，放在 `score-model` 的 `drums.ts`（`DRUM_PIECES`、`drumLineOf`、`drumLineOfKey`），編輯器、`score-render` 的測試與量測都讀它；`score-render` 不再有自己的一份，殼也不必轉交。表的值以 alphaTab 為準：`packages/score-render/tests/geometry.test.ts` 的「each of the 18 drum pieces is drawn on the line the table gives it」逐一畫出 18 個鼓件，確認符頭落在表上那條線的游標裡；`sound.test.ts` 確認發出的 MIDI 音。表裡沒有的 id，不受 `Delete` 的「整條線」規則影響，只能用 `Shift+R` 清空拍點。
+- 輸入時寫在哪條聲線（`DRUM_PIECES` 的 `voice`，照 MuseScore 的鼓組）：kick 與 hi-hat pedal 是第二聲線，其他是第一聲線。規則見 [`commands.md`](commands.md) 5.1；讀取時不限制，任何鼓件都可以在任一條聲線。
+
+**補充**（#44 改寫）：`EditorSession` 需要「鼓件 → 譜表位置」才能處理鼓的 `Delete` 與游標位置，但它不能依賴 alphaTab。做法：這張表（id、發出的 MIDI 音、譜表位置）只有一份，放在 `score-model` 的 `drums.ts`（`DRUM_PIECES`、`drumLineOf`、`drumLineOfKey`），編輯器、`score-render` 的測試與量測都讀它；`score-render` 不再有自己的一份，殼也不必轉交。表的值以 alphaTab 為準：`packages/score-render/tests/geometry.test.ts` 的「each of the 18 drum pieces is drawn on the line the table gives it」逐一畫出 18 個鼓件，確認符頭落在表上那條線的游標裡；`sound.test.ts` 確認發出的 MIDI 音。表裡沒有的 id 沒有線，游標站在哪條線上按 `Delete` 都刪不到它：要選取那個拍點再 `Delete`，或在一般模式把拍點變成休止（`0`）。
 
 ## 8. 音符（NoteJSON）
 
@@ -178,9 +201,11 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 |---|---|---|---|
 | `fret?` | integer 0–36 | fretted；只有 `dead` 時可以省略 | `Note.fret`、`Note.string`（alphaTab 從最低弦數起：`弦數 − 弦 + 1`） |
 | `dead?` | `true` | fretted | `isDead` |
-| `tie?` | `true` | fretted、pitched | `isTieDestination` |
+| `tie?` | `true` | 全部 | `isTieDestination`；鼓連到前面同一個鼓件的音 |
 | `ghost?` | `true` | fretted、percussion | `isGhost` |
-| `accent?` | `true` | 全部 | `accentuated` |
+| `accent?` | `true` | 全部 | `accentuated`：`Normal` |
+| `marcato?` | `true` | 全部 | `accentuated`：`Heavy` |
+| `tenuto?` | `true` | fretted、pitched | `accentuated`：`Tenuto` |
 | `staccato?` | `true` | fretted、pitched | `isStaccato` |
 | `legato?` | `true` | fretted；記在起點音上（搥弦、勾弦） | `isHammerPullOrigin` |
 | `slideOut?` | `"legato" \| "shift" \| "outUp" \| "outDown"` | fretted | `slideOutType`：`Legato`、`Shift`、`OutUp`、`OutDown` |
@@ -191,14 +216,15 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 | `letRing?` | `true` | fretted | `isLetRing` |
 | `tap?` | `true` | fretted | 拍點上任一音符有 `tap` 時，`Beat.tap = true` |
 | `harmonic?` | `"natural" \| "pinch" \| "artificial"` | fretted | `harmonicType`：`Natural`、`Pinch`、`Artificial`；`artificial` 的 `harmonicValue` 是 12（補充）；`natural` 的 `harmonicValue` 是自己的格號、`pinch` 是 12（補充，#29） |
-| `spell?` | 見 8.1 | pitched | `accidentalMode`（`projection.ts:100-117`） |
+| `spell?` | 見 8.1 | pitched | `accidentalMode`（`projection.ts` 的 `accidentalModeOf`） |
 
 - 欄位出現在不適用的聲部種類，或值超出範圍：讀取時略過整個音符並標 `invalidContent`。
+- `accent`、`marcato`、`tenuto` 互斥，一個音最多一個（`EXCLUSIVE_ARTICULATIONS`）：指令保證。兩人同時各加一種時可能同時出現，讀取時依 marcato、accent、tenuto 的順序只留第一個，不標 Flag；版本、匯入與 phrase fragment 的 JSON 同時帶兩個時驗證不通過。`staccato` 可以和它們任何一個並存。
 - 沒有 `fret` 而且沒有 `dead` 的 fretted 音符：讀不懂，略過並標記。投影時，沒有格號的 dead note 用格號 0：畫成那條弦上的 X，發出空弦的短音（#26，`projection.ts` 的 `projectNote`）。
 - **補充**（#27）：`legato` 與 `slideOut` 的 `legato`、`shift` 是連奏，連到「下一個音」：同一條聲線緊接在後的拍點上同一條弦的音，可以是下一個小節的第一個拍點（[`flags.md`](flags.md) 第 1 節，`flags.ts` 的 `beatAfter`）。投影只在那裡有音時設 `isHammerPullOrigin` 或 `slideOutType`；沒有時不設，那個音是 `danglingLink`。理由：alphaTab 自己找目的音時會跳過休止往後找最多 3 個小節（`Note.nextNoteOnSameLine`），畫出、發出團譜沒有的連奏；完全找不到時它也會自己清掉這兩個欄位。`outUp`、`outDown`、`slideIn` 不連到別的音，一律照設。alphaTab 的目的音由它自己在 `finish` 時找，和「下一個音」是同一個音。
   - **補充**（#27）：`replaceBars` 重建一個小節時，連奏跨過的小節線（重建前的 alphaTab 模型裡，或新的 `ScoreJSON` 裡）兩邊的小節也一起重建，連續跨過的一路重建下去：連奏由兩個音各自指向對方，而且是 alphaTab 在 finish 起點音那個小節時才建立的。所有要重建的小節先建好、放進模型，再依序 finish，讓每個連奏都建立在新的音之間。測試：`packages/score-render/tests/projection.test.ts` 比對部分重建與整份重新投影的連奏。
   - 聲音（alphaTab 1.9 的 `MidiFileGenerator`）：搥弦、勾弦的目的音比較小聲；`legato` 滑音把起點音滑到目的音，目的音不再撥一次；`shift` 滑音也滑過去，但目的音照樣撥；`outUp`、`outDown`、`inBelow`、`inAbove` 在音的結尾或開頭彎一下音高。測試：`packages/score-render/tests/sound.test.ts`。
-- `bend.semitones`：integer 1–4。新設定的 bend 預設 2 個半音（補充，見 [`keymap.md`](keymap.md)）。
+- `bend.semitones`：integer 1–4。新設定的 bend 預設 2 個半音（補充，見 [`commands.md`](commands.md) 5.4）。
   - **補充**（#28）：型與範圍在 `schema.ts` 的 `BEND_TYPES`、`BEND_SEMITONES`（`min` 1、`max` 4、新的 bend 用 `initial` 2）。
   - **補充**（#28）：投影是 `projection.ts` 的 `BENDS`。bend point 的 offset 是 alphaTab 的 0–60（整個音符的長度），值是 alphaTab 的四分之一音（`BendPoint.value`，1 個半音是 2）；下面的 `q` 是 `semitones × 2`，推到頂的值：
     - `bend` → `BendType.Bend`：`(0, 0)`、`(15, q)`：在音符的前四分之一推上去，之後保持。
@@ -211,24 +237,32 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
   - `natural` → `HarmonicType.Natural`，`harmonicValue` 是音符自己的格號。alphaTab 1.9 的自然泛音發出「那一格的節點」在空弦上的音（`Note.calculateRealValue` 與 `ModelUtils.harmonicValueToPitch`）：12 格高一個八度、7 格高一個八度加五度（19 個半音）、5 格高兩個八度（24 個半音），其他格照它的表；表裡對不到音程的整數格（0、1、2、11、13、18、20、21，以及 25 以上）發出空弦的音。2 格也在其中：表裡靠近它的節點是 2.4（兩格之間，Guitar Pro 匯入時才會用到），而這裡給的是整數格號 2（`sound.test.ts` 實測 0、1、2、11、13、25）。TAB 上把這個值畫成 `<格號>`，所以給的是格號本身；不給（0）時發出空弦的音。沒有節點的格不標 Flag。
   - `pinch` → `HarmonicType.Pinch`、`artificial` → `HarmonicType.Artificial`，`harmonicValue` 都是 12（`HARMONIC_OCTAVE`）：發出比按的音高一個八度的音，和 alphaTab 匯入 Guitar Pro 檔時一樣。`pinch` 不給值時，alphaTab 發出和沒有泛音相同的音。
   - 測試：`packages/score-render/tests/projection.test.ts` 比對型與值；`sound.test.ts` 比對 MIDI 音高（12 格的自然泛音比空弦高 12 個半音，pinch、artificial 和沒有泛音的音不同）。聽起來如何由人工判定（[`testing.md`](testing.md) 第 6 節第 2 項，#41）。
-- 拍點層級的投影對照：`stroke` → `Beat.brushType`（`down` → `BrushDown`、`up` → `BrushUp`）；`slap`、`pop` → `Beat.slap`、`Beat.pop`；`dynamic` → `Beat.dynamics`；`text` → `Beat.text`；`lyric` → `Beat.lyrics`。
+- 拍點層級的投影對照：`stroke` → `Beat.brushType`（`down` → `BrushDown`、`up` → `BrushUp`）；`slap`、`pop` → `Beat.slap`、`Beat.pop`；`dynamic` → `Beat.dynamics`；`text` → `Beat.text`；`lyric` → `Beat.lyrics`；`hairpin` → `Beat.crescendo`；`slur` → `Beat.isLegatoOrigin`；`grace` → 前面多一個 alphaTab 的裝飾音拍點（`acciaccatura` → `GraceType.BeforeBeat`、`appoggiatura` → `GraceType.OnBeat`）；`fermata` → `Beat.fermata`。
+  - 每個拍點與補上的休止都站在自己的位置發聲（`projection.ts` 的 `settleTimes`）：alphaTab 自己把拍點一個接一個排，七連音會少幾個 tick。重疊的拍點在 alphaTab 裡是一個接一個，後面的拍點以 `overrideDisplayDuration` 對齊其他譜表。
+  - `fermata` 停住整個樂團，和 alphaTab 一樣（它記在 `MasterBar` 上）：畫在每個在那個位置有第一聲線拍點的譜表。
+  - `slur` 只在下一個拍點有音時投影；跨小節線、跨過弱起小節補上的休止時照畫。
+  - `acciaccatura` 在前一個拍點的結尾發聲，全譜第一個拍點上的除外；`appoggiatura` 在拍點上發聲，拍點自己的音接在它之後。裝飾和弦最長 120 tick，最多佔被借走的拍點的三分之一。
+  - 音符之間補上的休止沿用前面那個音的 let ring 與 palm mute 標記，後面的音沒有時除外，這是 alphaTab 自己的規則。
+  - TAB 上 alphaTab 不畫圓滑線、重音與 tenuto：這些記號照樣存、照樣匯出。
   - **補充**（#30）：`stroke` 另外設 `Beat.brushDuration` 為 60 tick（`projection.ts` 的 `STROKE_TICKS`，64 分音符，120 BPM 時約 30 ms），短的拍點最多是拍點長度的四分之一：alphaTab 在 `brushDuration` 是 0 時所有弦同時發聲。down 從最低的弦開始，up 從最高的弦開始（alphaTab 的 `_fillBrushInfo`）。聽起來如何由人工判定（[`testing.md`](testing.md) 第 6 節第 2 項，#41）。
   - **補充**（#30，host 在 2026-11-14 的兩次裁定）：`dynamic` 表示「從這個拍點起」，和樂譜的寫法一樣：在同一個聲部、同一條聲線（`"譜表:聲線"`）裡往後延續，跨小節也延續，直到下一個寫著 `dynamic` 的拍點；在那之前沒有任何 `dynamic` 時是 alphaTab 的 `F`。投影時每個 alphaTab 拍點（包括補滿小節的休止）的 `Beat.dynamics` 都是當時生效的力度，所以後面沒寫的拍點聲音一樣小（`projection.ts` 的 `projectBar`：每條聲線以前一小節同一條聲線最後一個拍點的力度開始）。`replaceBars` 重建一個小節之後，若它留給下一小節的力度和原本不同，就連下一小節一起重建，直到某個小節的每條聲線都和原本接得上，也就是下一個寫著力度的地方。
   - **補充**（#30）：力度記號只畫在寫著 `dynamic` 的拍點上：每個拍點的 `Beat.showDynamics` 是「這個拍點寫著 `dynamic`」（alphaTab 1.9 的欄位；有設定時直接決定畫不畫，`shouldCreateDynamicsGlyph`）。不設的話，alphaTab 會在力度改變的地方畫，而且在每個譜表第一條聲線的第一個非休止拍點畫它預設的 `f`，從沒寫過力度的團譜也會出現 `f`。寫在休止拍點上的 `dynamic` 照樣往後延續，但 alphaTab 從不在休止上畫力度記號，所以改畫在後面的拍點（下一條 #97 補充）。測試：`packages/score-render/tests/dynamics.test.ts` 以 SVG 畫出整份譜，數力度記號。
   - **補充**（#97，使用者在 2026-11-17 的裁定）：寫在休止拍點上的 `dynamic`，記號畫在同一個聲部、同一條聲線裡下一個非休止拍點（投影後的 alphaTab `Beat.isRest` 為假，也就是至少投影出一個音），同一小節或之後的小節都可以：那個拍點的 `Beat.showDynamics` 設成 true，畫的是它的 `Beat.dynamics`，也就是當時生效的力度。所以那個拍點、或它之前的休止拍點自己也寫著 `dynamic` 時，只畫最後寫的那一個，休止上的被覆蓋，不重複畫。到譜尾都沒有非休止拍點就不畫。各聲線、各聲部各自獨立。只改繪製：文件內容不變，聲音照上面兩條從休止拍點開始生效。做法在 `projection.ts` 的 `projectBar`：每條聲線帶著「還沒畫的力度」，跨小節時從前一小節讀（`dynamicsUndrawn`，存在以 alphaTab `Bar` 為鍵的 `WeakMap`）；`replaceBars` 重建一個小節後，這個狀態和原本不同時也重建下一小節。測試：`dynamics.test.ts`（數 SVG 的力度記號）、`projection.test.ts`（部分重建與整份投影相同）、`sound.test.ts`（發聲和寫在休止後第一個音上相同）。
   - **補充**（#45，#30 留下的）：同一個聲部、同一個譜表、同一個小節裡，第二條聲線在和第一條聲線同一個位置（小節內的 tick）畫出同樣的力度時，只畫一次：第二條聲線那個拍點的 `Beat.showDynamics` 設成 false。不同的力度、或不同的位置，各自照畫；不同聲部也各自照畫。理由：設了 `showDynamics` 之後，alphaTab 跳過它自己「同位置、同力度，前面的聲線畫過就不畫」的檢查（`shouldCreateDynamicsGlyph`），兩條聲線會在同一處畫出兩個一樣的記號。只改繪製：聲音照舊，每條聲線各自從它的力度開始。做法在 `projection.ts` 的 `projectBar`（以小節為單位，`replaceBars` 重建小節時一起重算）。測試：`dynamics.test.ts` 的「the same dynamic written at the same place in both voices of a staff is drawn once …」。
 - 小節層級的投影對照：`keySig` → 每個聲部每個 `Bar` 的 `keySignature` 與 `keySignatureType`（`MasterBar` 上的同名欄位在 1.9 已 deprecated，`alphaTab.d.ts:11229-11250`）；`repeatStart` → `MasterBar.isRepeatStart`；`repeatEnd` → `repeatCount`；`voltas` → `alternateEndings` 的位元；`section` → `MasterBar.section`；`anacrusis` → `isAnacrusis`；`tempo` → 小節開頭的速度 automation。
-  - **補充**（#23）：寫法在 `projection.ts` 的 `projectScore` 與 `placesOf`。`keySig` 投影成該小節「生效的調號」（`keySigsOf`），所以 alphaTab 在調號改變的地方畫新調號；鼓聲部的 `Bar` 一律是 C 大調，不畫升降記號。`voltas` 的第 n 遍是 `alternateEndings` 的第 n−1 個位元；`section` 是 `Section` 的 `text`（`marker` 空白）。
-  - **補充**（#23）：弱起小節（第一小節帶 `anacrusis`）的長度是它在所有聲部、所有聲線裡最長的那一條（不超過拍號；全部是空的時就是拍號的長度）：每條聲線只用休止補到這個長度，空的第一條聲線也是，不畫整小節休止；alphaTab 以最長的聲線當這個小節的長度，下一小節緊接在它之後發聲。
+  - **補充**（#23）：寫法在 `projection.ts` 的 `projectScore`。`keySig` 投影成該小節「生效的調號」（`keySigsOf`），所以 alphaTab 在調號改變的地方畫新調號；鼓聲部的 `Bar` 一律是 C 大調，不畫升降記號。`voltas` 的第 n 遍是 `alternateEndings` 的第 n−1 個位元；`section` 是 `Section` 的 `text`（`marker` 空白）。
+  - **補充**（#23）：弱起小節（第一小節帶 `anacrusis`）的長度是它在所有聲部、所有聲線裡最長的那一條（不超過拍號；全部是空的時就是拍號的長度）：每條聲線只用休止補到這個長度，空的第一條聲線也是，不畫整小節休止；下一小節緊接在它之後發聲。這個長度由團譜算出（`pickupOf`），經一個小的 `MasterBar` 子類別 `PickupBar` 告訴 alphaTab：alphaTab 自己會把超出拍號的拍點也算進去。
   - **補充**（#24）：多個 fretted 聲部一起顯示時，alphaTab 預設把每個聲部的調弦列在譜的上方，會疊在一起（`spike-report.md` 的「其他意外」）。投影設 `score.stylesheet.tuningDisplayMode = TuningDisplayMode.Staff`：調弦的音名寫在各自 TAB 譜的弦旁，只在第一行譜（`projection.ts` 的 `projectScore`）。
-  - **補充**（#23）：ADR 0003 只在小節、聲部或聲線數變動時整份重新投影；這裡多一個例外：**弱起小節的長度改變時**。長度變了，後面每個小節的起點都跟著移動，alphaTab 只在整份 `finish` 時重算，所以 `replaceBars` 在新算出的弱起長度（`placesOf`）和模型裡舊的長度（`masterBars[0].calculateDuration()`，此時還是舊的小節）不同時回傳 null。長度不變的修改（例如改一條比最長聲線短的聲線）照常就地換小節，避免大譜在第一小節每打一個音都整份排版。測試：`projection.test.ts` 的「a change that keeps the length of a pickup bar …」與「a change of the length of a pickup bar …」。
+  - **補充**（#23）：ADR 0003 只在小節、聲部或聲線數變動時整份重新投影；這裡多一個例外：**弱起小節的長度改變時**。長度變了，後面每個小節的起點都跟著移動，alphaTab 只在整份 `finish` 時重算，所以 `replaceBars` 在修改前後兩份團譜的弱起長度（`pickupOf`）不同時回傳 null。長度不變的修改（例如改一條比最長聲線短的聲線）照常就地換小節，避免大譜在第一小節每打一個音都整份排版。測試：`projection.test.ts` 的「a change that keeps the length of a pickup bar …」與「a change of the length of a pickup bar …」。
+  - `replaceBars` 回傳「第一個畫法改變的小節」，可以比第一個重建的小節早：重建的小節前面若是補上的休止，它們的 let ring、palm mute 標記跟著後面的音改變（`settleRests`），部分繪製就從那些休止所在的小節開始。跨小節線的圓滑線或連結改變時，線兩邊的小節一起重建（`overLine`）。測試：`patching.test.ts`（隨機修改，部分重建與整份投影相同）。
 - 以上每一項 alphaTab 1.9 都有對應的欄位：`Beat` 的 `slap`、`pop`、`tap`、`brushType`、`dynamics`、`text`、`lyrics`（`alphaTab.d.ts:5018-5062,5203`），`Note` 的 `accentuated`（:13283）等，`MasterBar` 的 `isAnacrusis`（:11331）、`repeatCount`、`alternateEndings`、`section`。
 
 不做：
 
-- fretted：裝飾音、搖桿、tremolo picking、trill、自由推弦曲線、指法、漸強漸弱。
-- percussion：flam、roll、choke。
-- pitched：圓滑線、踏板、ottava、跨譜表連桿、裝飾音、和弦指法圖、斜線節奏譜。
+- 全部：一個拍點前一個以上的裝飾和弦、每個譜表的第 3、4 聲線、巢狀連音。
+- fretted：搖桿、tremolo picking、trill、自由推弦曲線、指法。
+- percussion：roll、choke（flam 可以用一個裝飾和弦寫）。
+- pitched：踏板、ottava、跨譜表連桿、和弦指法圖、斜線節奏譜。
 
 ### 8.1 Pitched 的拼寫
 
@@ -240,7 +274,7 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 
 ## 9. `schemaVersion` 與加法規則
 
-- 完整 schema 發布時是 `schemaVersion: 1`（補充）。M0 沒有持久化任何文件（`collab.ts:17-25` 只存在記憶體），不需要從 M0 遷移；現在的 `SCHEMA_VERSION = 1`（`schema.ts` 的 `SCHEMA_VERSION`）照用。
+- 目前是 `schemaVersion: 2`（`schema.ts` 的 `SCHEMA_VERSION`）：拍點以位置為鍵（ADR 0007，使用者在 2026-12-27 核准）。第一個發布的版本是 1，拍點是 `Y.Array`；第 10 節把它遷移過來。
 - 新增 optional 欄位屬於加法改動，**不升** `schemaVersion`。條件：同一個 PR 也改本檔、ADR 0002 的增補（形狀有變時）與 zod schema。
 - 讀到不認得的欄位：忽略，不標 Flag，並原樣保留。改寫音符的指令以儲存的原值為底（`{ ...原值, 修改 }`），不以 zod 解析後的值為底；否則部署新版之後還開著的舊分頁，會把新欄位刪掉。
   - **補充**（#103）：「原值」指它自己的欄位，和第 11 節的 `parsePlain` 一樣不算名為 `__proto__` 的欄位。做法是 score-model 的 `ownFields`：指令先把原值複製成只有這些欄位的新物件，再從它判斷（例如「已經是 ghost 了嗎」）、以它為底寫入。理由：寫入者手上 `__proto__` 是普通的鍵，其他成員解碼後它是 prototype，直接讀原值時兩邊的判斷不同（接收者以為已經是 ghost 而不寫入），寫入者還會把 `__proto__` 寫回去。複製是有界的遞迴，每一層都去掉 `__proto__`，所以 `__proto__` 欄位改寫後消失，不論誰寫，存下的值都相同。**更正**（#102）：原本只複製到 `PLAIN_DEPTH`（2）層、再往下原樣保留；現在複製到底，因為值的深度有上限（第 13 節），複製最多走 `MAX_VALUE_DEPTH` 層，巢狀再深也不會丟例外。會讓音符超過上限的欄位（不論認不認得）改寫時丟掉，所以指令寫出的音符一律在上限內。不認得的欄位照樣保留：`__proto__` 本來就不算欄位（#78），丟掉它不違反上面的「原樣保留」。原值不是物件（數字、字串、陣列、Y 型別）時沒有欄位可保留，`setFret` 寫成 `{ fret }`。
@@ -258,7 +292,14 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 - **補充**：`schemaVersion` 沒寫或讀不懂（不是 0 以上的整數）時，兩面都當成目前的版本，和讀取時（第 11 節）相同：不遷移，也不會因此被判定為較新。
 - **補充**：找不到某一步的遷移（部署漏了遷移，或文件被寫成一個沒有遷移可走的舊版本）時，`migrateDoc` 丟例外、不改文件；伺服器寫 error log，這份文件比照「比自己新」處理：不執行 `fillMissingContent`，所有連線設成 readOnly，直到部署補上那一步（[`collab.md`](collab.md) 2.1）。**補充**（#12）：缺步驟時丟的是 `MissingMigration`；遷移步驟自己丟出的例外原樣往外丟，伺服器同樣凍結這份文件，回報的原因是 `migrationFailed`。`migrateJson` 同樣丟例外：伺服器對那個版本回應錯誤，不能預覽或還原。
 - **`jsonToDoc`**：放在 `score-model`，把 `ScoreJSON` 寫進一份 `Y.Doc`。匯入與還原共用；保留 JSON 裡的 id，依陣列順序重新產生 `order`，建好所有內容容器。
-- **測試**（M1a）：一份假的舊版 fixture（`schemaVersion: 0`）與一個只在測試裡註冊的 0 → 1 遷移，兩面都要測：`Y.Doc` 從舊狀態遷移後的 `docToJson`，等於 JSON 遷移後的結果。正式的遷移清單在第一版是空的。
+- **測試**（M1a）：一份假的舊版 fixture（`schemaVersion: 0`）與一個只在測試裡註冊的 0 → 1 遷移，兩面都要測：`Y.Doc` 從舊狀態遷移後的 `docToJson`，等於 JSON 遷移後的結果。正式的遷移清單的測試在 `migrations.test.ts`，用一份 schema 1 的 fixture（`tests/fixtures/`）。
+- **目前的清單**（`migrations.ts` 的 `MIGRATIONS`）只有一步：
+  - **1 → 2 `listsToPositions`**（`toPositions.ts`）：每條聲線的 `Y.Array` 換成 `Y.Map`，每個拍點的位置是它前面所有拍點的長度加起來。休止全部留著，超出小節的拍點留在超出的位置，畫面與聲音和遷移前相同。
+  - schema 1 的連音只有比例：哪些拍點是一組在這裡推出一次（第 6 節的 `grouped`），寫成 `start`、`end`，兩面相同。
+  - schema 1 的規則在遷移裡另寫一份，不引用現在的 zod schema，之後改 schema 不影響它。
+  - schema 1 讀取時略過的拍點不佔時間，也不帶過來。拍點裡讀不懂的音符照樣帶過來，因為改調弦可能讓它們又讀得懂。schema 1 的聲線若存成 `Y.Map`（當時讀不懂），換成空的聲線。
+  - 拍點的 `id` 去掉。schema 1 不認得、schema 2 有意義的欄位名（拍點的 `at`、`fermata`、`hairpin`、`slur`、`grace`，音符的 `tenuto`、`marcato`）不帶過來。鼓的 `tie` 也是 schema 2 才有意義，但 schema 1 的介面與匯入都不會寫出它，所以不另外處理。
+  - 遷移當下還離線的舊分頁，重新連上後看到較新的版本就鎖住；它離線期間寫進舊 `Y.Array` 的拍點不帶過來（ADR 0007 的取捨），標題、小節這些欄位的修改照樣合併。舊分頁把 `schemaVersion` 改回 1 時怎麼辦，見 [`collab.md`](collab.md) 2.2。
 
 ## 11. 讀取時容錯
 
@@ -276,13 +317,15 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
   - `order` 不是字串：整個聲部略過，並標記（補充，和小節相同）。
   - `content` 不是 `Y.Map`：讀成沒有內容，並標記；某個小節的內容不是 `Y.Map`：那個小節讀成沒有內容，並標記（補充）。
 - 聲線鍵超出範圍：該聲線略過，並標記。
-- 拍點讀不懂：略過該拍點（後面的拍點照常讀），並標記。音符讀不懂：略過該音符，並標記。
+- 聲線的值不是 `Y.Map`（schema 2 文件裡的 `Y.Array` 也是）：該聲線略過，並標記 `voice`；伺服器之後把 `Y.Array` 換成 `Y.Map`（1.1）。
+- 拍點讀不懂，或它的鍵不是位置：略過該拍點（其他拍點照常讀），並標記 `beat`，Flag 的 `at` 是那個鍵。音符讀不懂：略過該音符，並標記。裝飾和弦的音符讀不懂：略過那個音，並標記 `beat.grace`；一個都讀不懂時整個裝飾和弦略過。
+- 連音的 `tuplet` 形狀對、但不成一組時，不略過也不標記：`start` 或 `end` 不是不需要連音就到得了的位置、拍點在這段時間之外、`end` 不在 `start` 之後，或這段時間裡有別的拍點（兩人同時寫，或其中一人復原時才會這樣）。這時只把記著相同 `tuplet` 的相鄰拍點自己的時間當成一組（`TupletGroup.whole` 是 false），不替它補休止到 `end`；時值仍照比例算。
 - 不認得的欄位：忽略，不標記（第 9 節）。
 - **補充**（#78）：文件裡的 JSON 值（音符、`tuplet`、`timeSig`、`keySig`、`staves`、`tuning` 等）只讀它自己的欄位，名為 `__proto__` 的欄位一律不算。理由：寫入者手上它是一個普通的鍵，其他成員經 lib0 `readAny` 解碼後它卻成了那個值的 prototype，zod 會讀到繼承來的欄位，各成員讀到的就不一樣。做法是所有讀取都經過 score-model 的 `parsePlain(schema, value)`（`docToJson`、`durationOf`、`staffCountOf`、`stringCountOf`、游標量小節長度都一樣）：先把值複製成只有自有欄位的物件，再交給 zod。
 - **補充**（#102，取代 #78 原本「更深的值落在不認得的欄位下照樣忽略」的寫法）：巢狀超過 `MAX_VALUE_DEPTH`（64 層，第 13 節）的值讀不懂，不論深度落在認得或不認得的欄位下，照上面各條標記（音符、拍點、`timeSig` 等）。`parsePlain` 的複製每一層都去掉 `__proto__`，最多走 65 層，所以巢狀再深（實測 20000 層）也不丟例外。拍點的欄位（`readBeatFields`、`durationOf`）各自是一個值，各自算深度（`parsePlainFields`：收集欄位那一層不算）；任一欄位超過上限，整個拍點讀不懂。上限內的不認得欄位照樣忽略、不標記、原樣保留。理由：lib0 的 `readAny` 解碼時每一層遞迴一次，幾千層的值寫入者讀得到，其他成員的 `Y.applyUpdate` 卻丟 `RangeError`，而且門檻隨瀏覽器的 stack 大小而不同；上限讓所有成員對「讀得懂」的判斷一致，伺服器也不放行、不送出這樣的值（[`collab.md`](collab.md) 第 2、9 節）。
 - **補充**（#78）：`ScoreJSON` 與 phrase fragment 裡的 record（聲部的 `content`、小節的聲線、拍點的 `notes`、fragment 的 `voices`）帶有自有的 `__proto__` 鍵時，驗證不通過（匯入與儲存樂句會被拒絕）；zod 的 `z.record` 本來會不經驗證就把這個鍵丟掉。
 - `meta`（補充）：`schemaVersion` 讀不懂當成目前的版本，`title` 讀不懂當成空字串，`artist` 讀不懂當成沒寫，讀不懂時各自標記。沒寫的欄位不標記：`schemaVersion` 沒寫當成目前的版本、`title` 沒寫當成空字串（還沒建立團譜的空文件就是這樣）。
-- 讀取的結果另外附上 `invalidContent` 的清單（`readScore`）；`docToJson` 只回傳 `ScoreJSON`。Flag 的 `what` 是讀不懂的那一層：`meta.<欄位>`、`bar`、`bar.order`、`bar.<欄位>`、`part`、`part.order`、`part.<欄位>`、`content`、`voice`、`beat`、`beat.pop`、`note`（補充）。
+- 讀取的結果另外附上 `invalidContent` 的清單（`readScore`）；`docToJson` 只回傳 `ScoreJSON`。Flag 的 `what` 是讀不懂的那一層：`meta.<欄位>`、`bar`、`bar.order`、`bar.<欄位>`、`part`、`part.order`、`part.<欄位>`、`content`、`voice`、`beat`、`beat.pop`、`beat.grace`、`note`（補充）。
 - 驗證結果用 `WeakMap` 快取，鍵是拍點的 `Y.Map`；某個小節有變動時，作廢那個小節的快取，只有變動的小節重新驗證。**補充**：作廢在交易結束、任何 observer 被呼叫之前做（Yjs 的 `beforeObserverCalls`，依 `transaction.changed`），所以在 observer 裡讀取也看得到這次的修改；交易進行中讀取時不用快取。
 - 伺服器端的讀取（建立版本、鏡射標題）用同一個函式。
 - 實測（Node 24、i9 桌機）：不快取時，4,000 個拍點逐一 `safeParse` 中位數 6.5 ms、p95 7.2 ms、第一次 20 ms，是 `docToJson` 本身 1.8 ms 的 3.6 倍。
@@ -322,17 +365,17 @@ interface PartJSON {
   capo: number;
   program: number;
   staves: { clef: "tab" | "neutral" | "treble" | "bass" | "treble-8vb" }[];
-  /** 小節 id → "譜表:聲線" → 拍點。空的聲線可以省略。 */
+  /** 小節 id → "譜表:聲線" → 存著的拍點，依位置排序。空的聲線可以省略。 */
   // docToJson 的寫法（補充）：每個有內容容器的小節都在；每個譜表的第一條聲線（"0:0"、"1:0"）一律寫出，
   // 空的就是 []；第二條聲線只在有拍點時寫出，所以空的第二聲線投影時不產生聲線。
   content: Record<string, Record<string, BeatJSON[]>>;
 }
 
 interface BeatJSON {
-  id: string;
+  at: string; // 位置（第 1 節）
   value: 1 | 2 | 4 | 8 | 16 | 32 | 64;
   dots: 0 | 1 | 2;
-  tuplet?: { actual: number; normal: number };
+  tuplet?: { actual: number; normal: number; start: string; end: string };
   notes: Record<string, NoteJSON>;
   stroke?: "down" | "up";
   slap?: true;
@@ -340,8 +383,15 @@ interface BeatJSON {
   dynamic?: "pp" | "p" | "mp" | "mf" | "f" | "ff";
   text?: string;
   lyric?: string;
+  fermata?: true;
+  hairpin?: "crescendo" | "decrescendo";
+  slur?: true;
+  grace?: { type: "acciaccatura" | "appoggiatura"; notes: Record<string, NoteJSON> };
 }
 ```
+
+- 一條聲線的拍點依位置排序，兩個拍點不能在同一個位置，否則驗證不通過。陣列裡只有存著的拍點：沒寫的時間不出現，讀的人自己用 `filledBeats` 補。重疊或超出小節的拍點可以在裡面。
+- `scoreSchema` 不收 `schemaVersion` 以外的舊形狀：舊版本先經 `migrateJson`（第 10 節）。
 
 `NoteJSON` 的欄位見第 8 節。Phrase fragment 的形狀見 [`phrases.md`](phrases.md)。
 

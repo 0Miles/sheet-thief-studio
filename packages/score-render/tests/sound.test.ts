@@ -3,6 +3,7 @@ import * as alphaTab from "@coderline/alphatab";
 import {
   addPart,
   type BeatChange,
+  type BeatJSON,
   BEND_TYPES,
   type BendType,
   changeBeatAt,
@@ -11,20 +12,27 @@ import {
   docToJson,
   DRUM_PIECES,
   dynamicCycle,
+  extendSelection,
+  type GraceType,
   insertBars,
-  insertBeat,
   type NoteJSON,
-  setNote,
+  positionKey,
+  type ScoreJSON,
+  addNotes,
   setRepeat,
   setVoltas,
   slapPopCycle,
   strokeCycle,
   toggleAnacrusis,
+  UNITS,
+  writeBeat,
 } from "@studio/score-model";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
 import { projectScore } from "../src/projection";
+import { barAtTick } from "../src/ticks";
+import { write } from "./writing";
 
 const settings = new alphaTab.Settings();
 const { DynamicValue } = alphaTab.model;
@@ -53,11 +61,7 @@ test("every drum piece of the table sounds on the percussion channel with its Ge
   const pieces = Object.values(DRUM_PIECES);
   const [barId] = insertBars(doc, { after: null, count: 1, timeSig: { numerator: pieces.length, denominator: 4 } });
   const drums = addPart(doc, { name: "Drums", kind: "percussion" });
-  let cursor = cursorAt(doc, drums, barId!);
-  for (const piece of pieces) {
-    cursor = insertBeat(doc, { ...cursor, at: "after" }, { value: 4 });
-    setNote(doc, cursor, `p${piece.id}`, {});
-  }
+  write(doc, drums, barId!, pieces.map((piece) => [4, { [`p${piece.id}`]: {} }]));
   const played = notesPlayed(doc);
   expect(played.map((note) => note.channel)).toEqual(pieces.map(() => 9));
   expect(played.map((note) => note.key)).toEqual(pieces.map((piece) => piece.midi));
@@ -70,11 +74,11 @@ test("a pitch sounds the same however it is spelled, and a fretted note sounds i
   const [barId] = insertBars(doc, { after: null, count: 1 });
   const keys = addPart(doc, { name: "Keys", kind: "pitched", program: 0 });
   const guitar = addPart(doc, { name: "Guitar", kind: "fretted" });
-  let cursor = insertBeat(doc, cursorAt(doc, keys, barId!), { value: 2 });
-  setNote(doc, cursor, "n61", { spell: "C#" });
-  cursor = insertBeat(doc, { ...cursor, at: "after" }, { value: 2 });
-  setNote(doc, cursor, "n61", { spell: "Db" });
-  setNote(doc, insertBeat(doc, cursorAt(doc, guitar, barId!), { value: 1 }), "s6", { fret: 3 });
+  write(doc, keys, barId!, [
+    [2, { n61: { spell: "C#" } }],
+    [2, { n61: { spell: "Db" } }],
+  ]);
+  write(doc, guitar, barId!, [[1, { s6: { fret: 3 } }]]);
   const played = notesPlayed(doc);
   expect(played.map((note) => [note.tick, note.key])).toEqual([
     [0, 43],
@@ -103,9 +107,10 @@ function midiOf(note: NoteJSON): { file: alphaTab.midi.MidiFile; key: number } {
   createScore(doc, "Techniques");
   const [barId] = insertBars(doc, { after: null, count: 1 });
   const guitar = addPart(doc, { name: "Guitar", kind: "fretted" });
-  const first = insertBeat(doc, cursorAt(doc, guitar, barId!), { value: 4 });
-  setNote(doc, first, "s3", note);
-  setNote(doc, insertBeat(doc, { ...first, at: "after" }, { value: 4 }), "s1", { fret: 0 });
+  write(doc, guitar, barId!, [
+    [4, { s3: note }],
+    [4, { s1: { fret: 0 } }],
+  ]);
   const { score } = projectScore(docToJson(doc), settings);
   const file = new alphaTab.midi.MidiFile();
   new alphaTab.midi.MidiFileGenerator(score, settings, new alphaTab.midi.AlphaSynthMidiFileHandler(file)).generate();
@@ -158,8 +163,7 @@ function chordPlayed(...changes: BeatChange<unknown>[]): { key: number; velocity
   createScore(doc, "Chord");
   const [barId] = insertBars(doc, { after: null, count: 1 });
   const guitar = addPart(doc, { name: "Guitar", kind: "fretted" });
-  const beat = insertBeat(doc, cursorAt(doc, guitar, barId!), { value: 4 });
-  for (const key of ["s1", "s2", "s3"]) setNote(doc, beat, key, { fret: 0 });
+  const beat = write(doc, guitar, barId!, [[4, { s1: { fret: 0 }, s2: { fret: 0 }, s3: { fret: 0 } }]]);
   for (const change of changes) changeBeatAt(doc, beat, change);
   const { score } = projectScore(docToJson(doc), settings);
   const file = new alphaTab.midi.MidiFile();
@@ -207,14 +211,9 @@ test("a dynamic holds from its beat on, in its part and voice: the beats after i
   const barIds = insertBars(doc, { after: null, count: 2 });
   const guitar = addPart(doc, { name: "Guitar", kind: "fretted" });
   const plain = addPart(doc, { name: "Other", kind: "fretted" });
-  let cursor = cursorAt(doc, guitar, barIds[0]!);
-  const beats = [0, 1, 2].map((index) => {
-    cursor = insertBeat(doc, { ...cursor, ...(index === 2 ? { barId: barIds[1]!, beatId: null } : {}), at: "after" }, { value: 4 });
-    setNote(doc, cursor, "s3", { fret: index });
-    return cursor;
-  });
+  const beats = [0, 1, 2].map((index) => write(doc, guitar, barIds[index === 2 ? 1 : 0]!, [[4, { s3: { fret: index } }]]));
   changeBeatAt(doc, beats[0]!, dynamicCycle);
-  setNote(doc, insertBeat(doc, cursorAt(doc, plain, barIds[1]!), { value: 4 }), "s3", { fret: 4 });
+  write(doc, plain, barIds[1]!, [[4, { s3: { fret: 4 } }]]);
   const { score } = projectScore(docToJson(doc), settings);
   const drawn = [0, 0, 1].map((bar, index) => score.tracks[0]!.staves[0]!.bars[bar]!.voices[0]!.beats[bar === 0 ? index : 0]!);
   expect(drawn.map((beat) => beat.dynamics)).toEqual([DynamicValue.PP, DynamicValue.PP, DynamicValue.PP]);
@@ -238,12 +237,7 @@ test("a dynamic written on a rest holds from the rest, drawn on a later beat or 
     createScore(doc, "Softly");
     const barIds = insertBars(doc, { after: null, count: 2 });
     const guitar = addPart(doc, { name: "Guitar", kind: "fretted" });
-    let cursor = cursorAt(doc, guitar, barIds[0]!);
-    const beats = [null, 0, 1, 2].map((fret, index) => {
-      cursor = insertBeat(doc, { ...cursor, ...(index === 3 ? { barId: barIds[1]!, beatId: null } : {}), at: "after" }, { value: 4 });
-      if (fret !== null) setNote(doc, cursor, "s3", { fret });
-      return cursor;
-    });
+    const beats = [null, 0, 1, 2].map((fret, index) => write(doc, guitar, barIds[index === 3 ? 1 : 0]!, [[4, fret === null ? {} : { s3: { fret } }]]));
     if (marked !== undefined) changeBeatAt(doc, beats[marked]!, dynamicCycle);
     return eventsOf(doc);
   };
@@ -265,7 +259,7 @@ function eventsOf(doc: Y.Doc): string[] {
 }
 
 /**
- * Two quarters on string 3 of a guitar, frets 5 and 7, the second in the next bar when `across`;
+ * Two quarters on string 3 of a guitar, frets 5 and 7, over a bar line when `across`;
  * the first with `fields`, the second with `second`.
  */
 function twoNotes(fields: Partial<NoteJSON>, { across = false, second = {} }: { across?: boolean; second?: Partial<NoteJSON> } = {}): string[] {
@@ -273,10 +267,8 @@ function twoNotes(fields: Partial<NoteJSON>, { across = false, second = {} }: { 
   createScore(doc, "Links");
   const barIds = insertBars(doc, { after: null, count: 2 });
   const guitar = addPart(doc, { name: "Guitar", kind: "fretted" });
-  const first = insertBeat(doc, cursorAt(doc, guitar, barIds[0]!), { value: 4 });
-  setNote(doc, first, "s3", { fret: 5, ...fields });
-  const next = across ? cursorAt(doc, guitar, barIds[1]!) : { ...first, at: "after" as const };
-  setNote(doc, insertBeat(doc, next, { value: 4 }), "s3", { fret: 7, ...second });
+  writeBeat(doc, { ...cursorAt(doc, guitar, barIds[0]!), at: across ? "3/4" : "0" }, { value: 4 }, { s3: { fret: 5, ...fields } });
+  write(doc, guitar, barIds[across ? 1 : 0]!, [[4, { s3: { fret: 7, ...second } }]]);
   return eventsOf(doc);
 }
 
@@ -318,13 +310,14 @@ test("a dangling link sounds as the note would plain: alphaTab is not told of it
   createScore(doc, "Dangling");
   const [barId] = insertBars(doc, { after: null, count: 1 });
   const guitar = addPart(doc, { name: "Guitar", kind: "fretted" });
-  const first = insertBeat(doc, cursorAt(doc, guitar, barId!), { value: 4 });
-  setNote(doc, first, "s3", { fret: 5 });
-  const rest = insertBeat(doc, { ...first, at: "after" }, { value: 4 });
-  setNote(doc, insertBeat(doc, { ...rest, at: "after" }, { value: 4 }), "s3", { fret: 7 });
+  const first = write(doc, guitar, barId!, [[4, { s3: { fret: 5 } }]]);
+  write(doc, guitar, barId!, [
+    [4, {}],
+    [4, { s3: { fret: 7 } }],
+  ]);
   const plain = eventsOf(doc);
   for (const fields of [{ legato: true }, { slideOut: "legato" }, { slideOut: "shift" }] as const) {
-    setNote(doc, first, "s3", { fret: 5, ...fields });
+    addNotes(doc, first, { s3: { fret: 5, ...fields } });
     expect(eventsOf(doc)).toEqual(plain);
   }
 });
@@ -403,9 +396,9 @@ function fourBars() {
   createScore(doc, "Repeats");
   const barIds = insertBars(doc, { after: null, count: 4 });
   const guitar = addPart(doc, { name: "Guitar", kind: "fretted" });
-  barIds.forEach((barId, index) => setNote(doc, insertBeat(doc, cursorAt(doc, guitar, barId), { value: 4 }), "s1", { fret: index + 1 }));
+  barIds.forEach((barId, index) => write(doc, guitar, barId, [[4, { s1: { fret: index + 1 } }]]));
   const at = (bar: number) => cursorAt(doc, guitar, barIds[bar]!);
-  const range = (first: number, last: number) => ({ kind: "bars" as const, partId: guitar, anchorBarId: barIds[first]!, focusBarId: barIds[last]! });
+  const range = (first: number, last: number) => extendSelection(null, at(first), at(last), "bar");
   const barsPlayed = () => notesPlayed(doc).map((note) => note.key - 64);
   return { doc, at, range, barsPlayed };
 }
@@ -516,10 +509,10 @@ function partsOfKinds(kinds: ("fretted" | "pitched" | "percussion")[], doc = new
 function writeChannelBar(doc: Y.Doc, partId: string, barId: string, kind: "fretted" | "pitched" | "percussion"): void {
   const key = kind === "fretted" ? "s3" : kind === "pitched" ? "n60" : "p38";
   const plain: NoteJSON = kind === "fretted" ? { fret: 5 } : {};
-  let cursor = insertBeat(doc, cursorAt(doc, partId, barId), { value: 4 });
-  setNote(doc, cursor, key, plain);
-  cursor = insertBeat(doc, { ...cursor, at: "after" }, { value: 4 });
-  setNote(doc, cursor, key, kind === "fretted" ? { fret: 5, bend: { type: "bend", semitones: 2 } } : plain);
+  write(doc, partId, barId, [
+    [4, { [key]: plain }],
+    [4, { [key]: kind === "fretted" ? { fret: 5, bend: { type: "bend", semitones: 2 } } : plain }],
+  ]);
 }
 
 test("sixteen parts, fifteen not drums: each sounds on a primary channel of its own, none 9; the drums on 9", () => {
@@ -579,4 +572,160 @@ test("parts added at once past the limit share the channels of the fifteenth, th
   expect(own.map((part) => part.notes)).toEqual([[0], [1], [2], [3], [4], [5], [6], [7], [8], [10], [11], [12], [13], [14], [15], [15]]);
   expect(own.every((part) => part.bent[0] === part.notes[0])).toBe(true);
   expect(heard.filter((_, index) => kinds[index] === "percussion").map((part) => part.notes)).toEqual([[9]]);
+});
+
+/** The notes alphaTab plays for keys (one part, bars of 4/4 unless changed) with these beats in its bars: when each starts, its key and how long it lasts. */
+function keysPlayed(bars: BeatJSON[][], change: (json: ScoreJSON) => void = () => {}): [tick: number, key: number, length: number][] {
+  const doc = new Y.Doc();
+  createScore(doc, "Keys");
+  insertBars(doc, { after: null, count: bars.length });
+  addPart(doc, { name: "Keys", kind: "pitched" });
+  const json = docToJson(doc);
+  json.bars.forEach((bar, index) => (json.parts[0]!.content[bar.id] = { "0:0": bars[index]! }));
+  change(json);
+  const { score } = projectScore(json, settings);
+  const file = new alphaTab.midi.MidiFile();
+  new alphaTab.midi.MidiFileGenerator(score, settings, new alphaTab.midi.AlphaSynthMidiFileHandler(file)).generate();
+  return file.events
+    .filter((event): event is alphaTab.midi.NoteOnEvent => event instanceof alphaTab.midi.NoteOnEvent)
+    .map((on): [number, number, number] => {
+      const off = file.events.find((event) => event instanceof alphaTab.midi.NoteOffEvent && event.noteKey === on.noteKey && event.tick > on.tick);
+      return [on.tick, on.noteKey, (off?.tick ?? NaN) - on.tick];
+    })
+    .sort(([a, one], [b, other]) => a - b || one - other);
+}
+
+const beat = (at: string, key: number | null, more: Partial<BeatJSON> = {}): BeatJSON => ({ at, value: 4, dots: 0, notes: key === null ? {} : { [`n${key}`]: {} }, ...more });
+const grace = (type: GraceType, key = 72): Pick<BeatJSON, "grace"> => ({ grace: { type, notes: { [`n${key}`]: {} } } });
+
+test("where nothing is written nothing sounds, and what comes after is at its own time", () => {
+  expect(keysPlayed([[beat("1/4", 60), beat("3/4", 62)], [], [beat("1/2", 64)]])).toEqual([
+    [960, 60, 960],
+    [2880, 62, 960],
+    [2 * 3840 + 1920, 64, 960],
+  ]);
+  // The same with the rests written.
+  expect(keysPlayed([[beat("0", null), beat("1/4", 60), beat("1/2", null), beat("3/4", 62)], [beat("0", null, { value: 1 })], [beat("0", null, { value: 2 }), beat("1/2", 64)]])).toEqual(
+    keysPlayed([[beat("1/4", 60), beat("3/4", 62)], [], [beat("1/2", 64)]]),
+  );
+});
+
+test("a tied note after a gap is struck: the note before the gap does not go on through it", () => {
+  const tied: Partial<BeatJSON> = { notes: { n60: { tie: true } } };
+  expect(keysPlayed([[beat("0", 60), beat("1/4", null, tied)]])).toEqual([[0, 60, 1920]]);
+  expect(keysPlayed([[beat("0", 60), beat("1/2", null, tied)]])).toEqual([
+    [0, 60, 960],
+    [1920, 60, 960],
+  ]);
+});
+
+test("a tied note with a grace chord on its own string keeps its own fret, and is struck after it; on another string the tie goes on over the chord", () => {
+  const played = (chord: Record<string, NoteJSON>) => {
+    const doc = new Y.Doc();
+    createScore(doc, "Tied");
+    const [barId] = insertBars(doc, { after: null, count: 1 });
+    addPart(doc, { name: "Guitar", kind: "fretted" });
+    const json = docToJson(doc);
+    const quarter = (at: string, more: Partial<BeatJSON>): BeatJSON => ({ at, value: 4, dots: 0, notes: {}, ...more });
+    json.parts[0]!.content[barId!] = { "0:0": [quarter("0", { notes: { s1: { fret: 3 } } }), quarter("1/4", { notes: { s1: { fret: 3, tie: true } }, grace: { type: "appoggiatura", notes: chord } })] };
+    const file = new alphaTab.midi.MidiFile();
+    new alphaTab.midi.MidiFileGenerator(projectScore(json, settings).score, settings, new alphaTab.midi.AlphaSynthMidiFileHandler(file)).generate();
+    return file.events.filter((event): event is alphaTab.midi.NoteOnEvent => event instanceof alphaTab.midi.NoteOnEvent).map((event) => [event.tick, event.noteKey]);
+  };
+  expect(played({ s1: { fret: 5 } })).toEqual([
+    [0, 67],
+    [960, 69],
+    [1080, 67],
+  ]);
+  expect(played({ s2: { fret: 5 } })).toEqual([
+    [0, 67],
+    [960, 64],
+  ]);
+});
+
+test("an acciaccatura sounds at the end of the beat before, an appoggiatura at the start of its own: no other beat moves", () => {
+  const bar = (more: Partial<BeatJSON>) => [[beat("0", 60), beat("1/4", 62, more), beat("1/2", 64), beat("3/4", 65)]];
+  const [first, second, third, fourth] = keysPlayed(bar({}));
+  expect(keysPlayed(bar(grace("acciaccatura")))).toEqual([[0, 60, 840], [840, 72, 120], second, third, fourth]);
+  expect(keysPlayed(bar(grace("appoggiatura")))).toEqual([first, [960, 72, 120], [1080, 62, 840], third, fourth]);
+});
+
+test("an acciaccatura on the first beat of a bar sounds in the bar before, over a rest there too; on the first of the score at its start, which moves nothing", () => {
+  expect(keysPlayed([[beat("0", 60, { value: 1 })], [beat("0", 62, grace("acciaccatura")), beat("1/4", 64)]])).toEqual([
+    [0, 60, 3720],
+    [3720, 72, 120],
+    [3840, 62, 960],
+    [4800, 64, 960],
+  ]);
+  expect(keysPlayed([[], [beat("0", 62, grace("acciaccatura"))]])).toEqual([
+    [3720, 72, 120],
+    [3840, 62, 960],
+  ]);
+  expect(keysPlayed([[beat("0", 62, grace("acciaccatura")), beat("1/4", 64)]])).toEqual([
+    [0, 72, 120],
+    [120, 62, 840],
+    [960, 64, 960],
+  ]);
+});
+
+test("a grace chord beside a beat shorter than itself takes a part of that beat only, and both sound", () => {
+  const short = (type: GraceType) =>
+    keysPlayed([[beat("0", 60, { value: 64 }), beat("1/64", 62, { value: 64, ...grace(type) }), beat("1/32", 64)]]);
+  expect(short("acciaccatura")).toEqual([
+    [0, 60, 40],
+    [40, 72, 20],
+    [60, 62, 60],
+    [120, 64, 960],
+  ]);
+  expect(short("appoggiatura")).toEqual([
+    [0, 60, 60],
+    [60, 72, 20],
+    [80, 62, 40],
+    [120, 64, 960],
+  ]);
+});
+
+test("a grace chord does not make a pickup bar longer or shorter: the bars after it start where its beats end", () => {
+  const pickup = (json: ScoreJSON) => (json.bars[0]!.anacrusis = true);
+  const plain = keysPlayed([[beat("0", 60)], [beat("0", 62)]], pickup);
+  expect(plain).toEqual([
+    [0, 60, 960],
+    [960, 62, 960],
+  ]);
+  for (const type of ["acciaccatura", "appoggiatura"] as const) {
+    const starts = keysPlayed([[beat("0", 60, grace(type))], [beat("0", 62, grace("appoggiatura")), beat("1/4", 64)]], pickup);
+    expect(starts).toEqual([
+      [0, 72, 120],
+      [120, 60, 840],
+      [960, 72, 120],
+      [1080, 62, 840],
+      [1920, 64, 960],
+    ]);
+  }
+  expect(keysPlayed([[beat("0", 60)], [beat("0", 62, grace("acciaccatura"))]], pickup).filter(([, key]) => key !== 72)).toEqual(plain);
+});
+
+test("bars with grace chords and septuplets start where they do without them: a place of the score is found at its tick", () => {
+  const doc = new Y.Doc();
+  createScore(doc, "Lookup");
+  const barIds = insertBars(doc, { after: null, count: 3 });
+  addPart(doc, { name: "Keys", kind: "pitched" });
+  const json = docToJson(doc);
+  const septuplet = Array.from({ length: 7 }, (_, index) => beat(positionKey((UNITS / 7) * index), 60, { value: 4, tuplet: { actual: 7, normal: 4, start: "0", end: "1" } }));
+  json.parts[0]!.content[barIds[0]!] = { "0:0": [{ ...septuplet[0]!, ...grace("acciaccatura") }, ...septuplet.slice(1)] };
+  json.parts[0]!.content[barIds[1]!] = { "0:0": [{ ...septuplet[0]!, ...grace("acciaccatura") }, ...septuplet.slice(1)] };
+  const { score } = projectScore(json, settings);
+  const generator = new alphaTab.midi.MidiFileGenerator(score, settings, new alphaTab.midi.AlphaSynthMidiFileHandler(new alphaTab.midi.MidiFile()));
+  generator.generate();
+  expect(generator.tickLookup.masterBars.map((bar) => [bar.start, bar.end])).toEqual([0, 1, 2].map((bar) => [bar * 3840, (bar + 1) * 3840]));
+  for (const tick of [0, 3839, 3840, 2 * 3840 - 1, 2 * 3840]) expect(barAtTick(generator.tickLookup, tick)).toEqual({ index: Math.floor(tick / 3840), offset: tick % 3840 });
+});
+
+test("slurs, hairpins, fermatas and tenuto are drawn only; a marcato is louder than an accent", () => {
+  const marked = (more: Partial<BeatJSON>) => keysPlayed([[beat("0", 60, more), beat("1/4", 62, more), beat("1/2", 64)]]);
+  for (const more of [{ slur: true }, { hairpin: "crescendo" }, { fermata: true }] as const) expect(marked(more)).toEqual(marked({}));
+  const [plain, tenuto, accent, marcato] = ([{}, { tenuto: true }, { accent: true }, { marcato: true }] satisfies NoteJSON[]).map((fields: NoteJSON) => soundOf({ fret: 5, ...fields }));
+  expect(tenuto).toEqual(plain);
+  expect(accent!.velocity).toBeGreaterThan(plain!.velocity);
+  expect(marcato!.velocity).toBeGreaterThan(accent!.velocity);
 });

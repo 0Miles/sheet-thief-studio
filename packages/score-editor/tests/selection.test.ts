@@ -1,265 +1,230 @@
-// Selecting in the editor session (docs/spec/commands.md, section 4): a beat range in one voice
-// of one bar, a bar range in one part, how each is extended and collapsed, and Delete on them.
-import { addPart, contentOf, cursorAt, docToJson, partsOf, setFret } from "@studio/score-model";
-import { expect, test } from "vitest";
+// Selecting in the editor session (docs/spec/keymap.md, section 2; docs/spec/commands.md,
+// section 4): a stretch of time over a run of staves, or whole bars; how each is extended and
+// ended, what Delete and the other commands do to it, and what others' changes leave of it.
+import { deleteBarsAt, writeBeat } from "@studio/score-model";
+import { describe, expect, test } from "vitest";
 
-import { createEditorSession, type LocalPresence } from "../src/index";
-import { keyOf, otherMember, sessionOn } from "./support";
+import type { LocalPresence } from "../src/index";
+import { band, DRUMS, GUITAR, KEYS, KEYS_LOWER, KEYS_SECOND } from "./band";
+import { another, changesOf, member, PLATFORMS, undoEach } from "./support";
 
-/** A session whose first bar holds quarter beats with these frets, the cursor on the first of them. */
-function typed(frets: number[], bars = 3, platform: "other" | "mac" = "other") {
-  const on = sessionOn("fretted", bars, platform);
-  for (const [index, fret] of frets.entries()) {
-    if (index > 0) on.press("ArrowRight");
-    on.press(String(fret));
-  }
-  for (let index = 1; index < frets.length; index++) on.press("ArrowLeft");
-  return { ...on, ids: on.beats().map((beat) => beat.id) };
-}
+const FOUR = "s1=1/4 s1=2/4 s1=3/4 s1=4/4";
 
-const shift = { shiftKey: true };
+describe.each(PLATFORMS)("on %s", (platform) => {
+  test("Shift+→ and Shift+← extend the selection from the beat the cursor was on, over barlines; the cursor goes with its end", () => {
+    const { type, selected, place, session, partIds, barIds } = member({ platform, given: FOUR });
+    type("→ → Shift+→");
+    expect(session.selection).toEqual({ kind: "beats", anchorPartId: partIds[0], anchorVoice: "0:0", anchorBarId: barIds[0], anchorAt: "1/2", focusPartId: partIds[0], focusVoice: "0:0", focusBarId: barIds[0], focusAt: "3/4" });
+    type("Shift+→");
+    expect(selected()).toBe("0:1/2 – 1:0");
+    expect(place()).toBe("1:0 @1");
+    type("Shift+← Shift+← Shift+←");
+    // Back past where it started: from the beat before it.
+    expect(selected()).toBe("0:1/2 – 0:1/4");
+    expect(place()).toBe("0:1/4 @1");
+    expect(session.presence()).toEqual({ cursor: session.cursor, selection: session.selection });
+  });
 
-test("Shift+→ and Shift+← extend a beat range from the beat the cursor was on; the focus follows the cursor", () => {
-  const { session, press, ids, partId, barIds } = typed([1, 2, 3]);
-  expect(press("ArrowRight", 1000, shift)).toBe(true);
-  expect(press("ArrowRight", 1000, shift)).toBe(true);
-  expect(session.selection).toEqual({ kind: "beats", partId, barId: barIds[0], voice: "0:0", anchorBeatId: ids[0], focusBeatId: ids[2] });
-  expect(session.cursor).toMatchObject({ beatId: ids[2], at: "on" });
-  press("ArrowLeft", 1000, shift);
-  expect(session.selection).toMatchObject({ kind: "beats", anchorBeatId: ids[0], focusBeatId: ids[1] });
-  expect(session.presence()).toEqual({ cursor: session.cursor, selection: session.selection });
-});
+  test("Ctrl+Shift+→ and ← select whole bars from the cursor's, and at either end of the score the cursor's bar at least", () => {
+    const { type, selected, place } = member({ platform, bars: 3, given: FOUR });
+    type("→ Ctrl+Shift+→");
+    expect(selected()).toBe("bars 0 – 1");
+    expect(place()).toBe("1:0 @1");
+    type("Ctrl+Shift+→ Ctrl+Shift+→");
+    expect(selected()).toBe("bars 0 – 2");
+    type("Ctrl+Shift+← Ctrl+Shift+← Ctrl+Shift+←");
+    expect(selected()).toBe("bars 0 – 0");
+    type("Esc Ctrl+Shift+←");
+    expect(selected()).toBe("bars 0 – 0");
+    // Whole bars once, whole bars from then on.
+    type("Shift+→");
+    expect(selected()).toBe("bars 0 – 0");
+    type("Esc Home Shift+→ Ctrl+Shift+→");
+    expect(selected()).toBe("bars 0 – 1");
+  });
 
-test("Shift+→ past the end of a beat range's bar makes it the range of bars from its bar to the cursor's, and it stays one", () => {
-  const { session, press, ids, partId, barIds } = typed([1, 2, 3, 4]);
-  for (let step = 0; step < 3; step++) press("ArrowRight", 1000, shift);
-  expect(session.selection).toMatchObject({ kind: "beats", anchorBeatId: ids[0], focusBeatId: ids[3] });
-  // The bar is full: → goes on to the next bar.
-  press("ArrowRight", 1000, shift);
-  expect(session.cursor).toMatchObject({ barId: barIds[1], beatId: null, at: "after" });
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[0], focusBarId: barIds[1] });
-  press("ArrowRight", 1000, shift);
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[0], focusBarId: barIds[2] });
-  // Back in the bar it started in, it is still a bar range: of that one bar.
-  press("ArrowLeft", 1000, shift);
-  press("ArrowLeft", 1000, shift);
-  expect(session.cursor).toMatchObject({ barId: barIds[0], beatId: ids[3] });
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[0], focusBarId: barIds[0] });
-});
+  test("Shift+↓ and Shift+↑ take in the staff below and above, over parts, the time selected staying", () => {
+    const mine = band({ platform });
+    const { type, selected } = mine;
+    type("Shift+→ Shift+↓");
+    expect(selected()).toBe("0:0 – 1/0:0 0:1/2");
+    type("Shift+↓ Shift+↓ Shift+↓");
+    expect(selected()).toBe("0:0 – 2/0:0 0:1/2");
+    type("Shift+↑ Shift+↑ Shift+↑ Shift+↑");
+    expect(selected()).toBe("0:0 – 0:1/2");
+    // With nothing selected yet, from the cursor's beat.
+    type("Esc Home Shift+↓");
+    expect(selected()).toBe("0:0 – 1/0:0 0:0");
+  });
 
-test("in a bar that is not full, Shift+→ into the append slot keeps the range up to the last beat; one more goes on to the next bar", () => {
-  const { session, press, ids, barIds } = typed([1, 2]);
-  press("ArrowRight", 1000, shift);
-  press("ArrowRight", 1000, shift);
-  expect(session.cursor).toMatchObject({ beatId: ids[1], at: "after" });
-  expect(session.selection).toMatchObject({ kind: "beats", anchorBeatId: ids[0], focusBeatId: ids[1] });
-  press("ArrowRight", 1000, shift);
-  expect(session.selection).toMatchObject({ kind: "bars", anchorBarId: barIds[0], focusBarId: barIds[1] });
-});
+  test("Delete makes rests of the notes selected, on every staff and in both voices of it, in one step; the rest of the score stays", () => {
+    const mine = band({ platform });
+    const { type, shown, selected, session } = mine;
+    const all = () => [GUITAR, KEYS, KEYS_SECOND, KEYS_LOWER, DRUMS].map(shown);
+    const before = all();
+    mine.session.moveTo(mine.at("0", KEYS));
+    // The first two quarters of the upper staff; its second voice holds a half as long.
+    type("Shift+→ Delete");
+    expect(shown(KEYS)).toBe("r/4 r/4 E5/4 F5/4 |  | G5/4 A5/4 _/2");
+    expect(shown(KEYS_SECOND)).toBe("r/2 _/2 |  | ");
+    expect([GUITAR, KEYS_LOWER, DRUMS].map(shown)).toEqual([before[0], before[3], before[4]]);
+    expect(selected()).toBe("1/0:0 0:0 – 1/0:0 0:1/4");
+    undoEach(session, all, [before]);
+  });
 
-test("Shift+← from the first beat of a bar makes the range of bars from the bar before to the bar it started in", () => {
-  const { session, press, barIds, partId } = typed([1, 2]);
-  press("ArrowRight");
-  press("ArrowRight");
-  press("ArrowRight");
-  press("5");
-  expect(session.cursor).toMatchObject({ barId: barIds[1], at: "on" });
-  press("ArrowLeft", 1000, shift);
-  expect(session.cursor).toMatchObject({ barId: barIds[0] });
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[1], focusBarId: barIds[0] });
-});
+  test("Delete over staves and parts takes the notes of each in that time", () => {
+    const mine = band({ platform });
+    // Up to the end of the third quarter: the guitar's two notes, three quarters, the half of the second voice, and the whole that starts there.
+    mine.type("Shift+→ Shift+↓ Shift+↓ Shift+↓ Delete");
+    expect(mine.shown(GUITAR)).toBe("r/2 r/4 _/4 |  | s1=5/1");
+    expect(mine.shown(KEYS)).toBe("r/4 r/4 r/4 F5/4 |  | G5/4 A5/4 _/2");
+    expect(mine.shown(KEYS_SECOND)).toBe("r/2 _/2 |  | ");
+    expect(mine.shown(KEYS_LOWER)).toBe("r/1 |  | ");
+    // Both ends at the start of the bar, one on the drums' rest, which lasts the whole of it: so does the selection.
+    const whole = band({ platform });
+    whole.type("Shift+↓ Shift+↓ Shift+↓ Delete");
+    expect([GUITAR, KEYS, KEYS_SECOND, KEYS_LOWER].map((where) => whole.shown(where).split(" | ")[0])).toEqual(["", "", "", ""]);
+  });
 
-test("in an empty voice there is no beat to select: Shift+← at the start of the score selects nothing", () => {
-  const { session, press } = sessionOn();
-  expect(press("ArrowLeft", 1000, shift)).toBe(true);
-  expect(session.selection).toBeNull();
-});
-
-test("in an empty voice in the middle of the score, Shift+→ and Shift+← leave the bar, so they make a bar range from it, as any beat range extended past its bar", () => {
-  const { session, press, partId, barIds, doc } = sessionOn("fretted", 3);
-  session.moveTo(cursorAt(doc, partId, barIds[1]!, 6));
-  expect(press("ArrowRight", 1000, shift)).toBe(true);
-  expect(session.cursor).toMatchObject({ barId: barIds[2], beatId: null, at: "after" });
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[1], focusBarId: barIds[2] });
-  session.moveTo(cursorAt(doc, partId, barIds[1]!, 6));
-  press("ArrowLeft", 1000, shift);
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[1], focusBarId: barIds[0] });
-  // At the end of the score the cursor stays in the bar: there is still no beat to select.
-  session.moveTo(cursorAt(doc, partId, barIds[2]!, 6));
-  press("ArrowRight", 1000, shift);
-  expect(session.selection).toBeNull();
+  test("whole bars selected are emptied by Delete, in both voices of every staff selected, and stay selected", () => {
+    const mine = band({ platform });
+    const { type, shown, selected, session } = mine;
+    mine.session.moveTo(mine.at("0", KEYS));
+    type("Ctrl+Shift+→ Delete");
+    expect(shown(KEYS)).toBe(" |  | G5/4 A5/4 _/2");
+    expect(shown(KEYS_SECOND)).toBe(" |  | ");
+    expect(shown(KEYS_LOWER)).toBe("C3/1 |  | ");
+    expect(shown(GUITAR)).toBe("s1=5/2 s1=7/4 _/4 |  | s1=5/1");
+    expect(selected()).toBe("bars 1/0:0 0 – 1/0:0 1");
+    undoEach(session, () => shown(KEYS), ["C5/4 D5/4 E5/4 F5/4 |  | G5/4 A5/4 _/2"]);
+  });
 });
 
 test.each([
-  ["→", "ArrowRight", {}],
-  ["←", "ArrowLeft", {}],
-  ["↑", "ArrowUp", {}],
-  ["↓", "ArrowDown", {}],
-  ["Esc", "Escape", {}],
-  ["a digit", "7", {}],
-  ["Insert", "Insert", {}],
-  ["undo", "z", { ctrlKey: true }],
-])("%s ends the selection", (_, key, modifiers) => {
-  const { session, press } = typed([1, 2, 3]);
-  press("ArrowRight", 1000, shift);
-  expect(session.selection).not.toBeNull();
-  expect(press(key, 1000, modifiers)).toBe(true);
-  expect(session.selection).toBeNull();
+  ["→", "→"],
+  ["←", "←"],
+  ["Esc", "Esc"],
+  ["N, going into input mode", "N"],
+  ["Insert", "Insert"],
+  ["undo", "Ctrl+Z"],
+  ["a rest typed after N", "N ;"],
+])("%s ends the selection, and the others are told", (_, keys) => {
+  const { type, selected, session } = member({ given: FOUR });
+  type("2 Shift+→");
+  expect(selected()).not.toBeNull();
+  type(keys);
+  expect(selected()).toBeNull();
   expect(session.presence().selection).toBeNull();
 });
 
-test("a click on the page ends the selection; Esc without a selection changes nothing", () => {
-  const { session, press, cursor } = typed([1, 2, 3]);
-  press("ArrowRight", 1000, shift);
-  const at = cursor();
-  session.moveTo({ ...at, line: 3 });
-  expect(session.selection).toBeNull();
-  expect(press("Escape")).toBe(true);
-  expect(session.cursor).toMatchObject({ beatId: at.beatId, line: 3 });
-});
-
 test.each([
-  ["Windows and Linux", "other", { ctrlKey: true, shiftKey: true }],
-  ["a Mac", "mac", { altKey: true, shiftKey: true }],
-] as const)("on %s, Shift with Nav and ←/→ extends a bar range from the cursor's bar, the cursor on each bar's first place", (_, platform, modifiers) => {
-  const { session, press, ids, partId, barIds } = typed([1, 2], 3, platform);
-  press("ArrowRight");
-  expect(press("ArrowRight", 1000, modifiers)).toBe(true);
-  expect(session.cursor).toMatchObject({ barId: barIds[1], beatId: null, at: "after" });
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[0], focusBarId: barIds[1] });
-  press("ArrowRight", 1000, modifiers);
-  // At the end of the score the cursor stays, and so does the range.
-  press("ArrowRight", 1000, modifiers);
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[0], focusBarId: barIds[2] });
-  press("ArrowLeft", 1000, modifiers);
-  press("ArrowLeft", 1000, modifiers);
-  expect(session.cursor).toMatchObject({ barId: barIds[0], beatId: ids[0], at: "on" });
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[0], focusBarId: barIds[0] });
+  ["Shift+→ and a mark", "Shift+S"],
+  ["a duration", "Shift+4"],
+  ["a fret", "7"],
+  ["a rest", ";"],
+  ["Delete", "Delete"],
+  ["a dynamic", "Ctrl+D"],
+  ["↑", "↑"],
+])("%s works on the selection, which stays", (_, key) => {
+  const { type, selected, shown } = member({ given: FOUR });
+  type("→ Shift+→");
+  const before = shown();
+  type(key);
+  expect(selected()).toBe("0:1/4 – 0:1/2");
+  expect(shown()).not.toBe(before);
+  // The beats around it are not its own.
+  expect(shown()).toMatch(/^s1=1\/4 .*s1=4\/4 \| $/);
 });
 
-test("a beat range extended bar by bar becomes the range of bars from its bar", () => {
-  const { session, press, partId, barIds } = typed([1, 2, 3]);
-  press("ArrowRight", 1000, shift);
-  press("ArrowRight", 1000, { ctrlKey: true, shiftKey: true });
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[0], focusBarId: barIds[1] });
+test("a tie works on the selection, which stays", () => {
+  const { type, selected, shown } = member({ given: "s1=1/4 s1=2/4 s1=2/4 s1=4/4" });
+  type("→ Shift+→ T");
+  expect(selected()).toBe("0:1/4 – 0:1/2");
+  expect(shown()).toBe("s1=1/4 s1=2/4 ~s1=2/4 s1=4/4 | ");
 });
 
-test("on a Mac, Ctrl+Shift+→ is not a key (macOS takes Ctrl with the arrows); on Windows and Linux, Option's Alt+Shift+→ is not either", () => {
-  const mac = typed([1, 2], 3, "mac");
-  expect(mac.press("ArrowRight", 1000, { ctrlKey: true, shiftKey: true })).toBe(false);
-  expect(mac.session.selection).toBeNull();
-  const other = typed([1, 2]);
-  expect(other.press("ArrowRight", 1000, { altKey: true, shiftKey: true })).toBe(false);
-  expect(other.session.selection).toBeNull();
+test("a rest in normal mode makes one of each beat selected, its length staying", () => {
+  const { type, shown, session } = member({ parts: ["pitched"], given: "C5/8 D5/8 E5/4 F5/2" });
+  type("→ 0");
+  expect(shown()).toBe("C5/8 r/8 E5/4 F5/2 | ");
+  type("Home Shift+→ Shift+→ 0");
+  expect(shown()).toBe("r/8 r/8 r/4 F5/2 | ");
+  undoEach(session, shown, ["C5/8 r/8 E5/4 F5/2 | ", "C5/8 D5/8 E5/4 F5/2 | "]);
 });
 
-/** The same score with a second part whose first two bars each hold a beat, and how to read that part. */
-function withAnotherPart(on: ReturnType<typeof typed>) {
-  const otherId = addPart(on.doc, { name: "Bass", kind: "fretted", tuning: [43, 38, 33, 28] });
-  for (const barId of on.barIds.slice(0, 2)) setFret(on.doc, cursorAt(on.doc, otherId, barId, 1), 3);
-  const other = () => docToJson(on.doc).parts[1]!.content;
-  return { other, before: other() };
-}
-
-const undoKeys = { other: { ctrlKey: true }, mac: { metaKey: true } } as const;
-
-test.each(["other", "mac"] as const)("on %s, Delete on a beat range makes its beats rests in one undo step, and leaves the other parts alone", (platform) => {
-  const on = typed([1, 2, 3, 4], 3, platform);
-  const { other, before } = withAnotherPart(on);
-  const { session, press, beats, ids } = on;
-  press("ArrowRight");
-  press("ArrowRight", 1000, shift);
-  press("ArrowRight", 1000, shift);
-  expect(press("Delete")).toBe(true);
-  expect(beats().map((beat) => [beat.id, beat.value, beat.notes])).toEqual([
-    [ids[0], 4, { s6: { fret: 1 } }],
-    [ids[1], 4, {}],
-    [ids[2], 4, {}],
-    [ids[3], 4, {}],
-  ]);
-  expect(other()).toEqual(before);
-  // The beats are still there: so is the selection.
-  expect(session.selection).toMatchObject({ kind: "beats", anchorBeatId: ids[1], focusBeatId: ids[3] });
-  expect(press("z", 1000, undoKeys[platform])).toBe(true);
-  expect(beats().map((beat) => beat.notes.s6?.fret)).toEqual([1, 2, 3, 4]);
+test("with Shift+click the selection ends where the click was, on another staff as well; a click without Shift ends it", () => {
+  const mine = band();
+  mine.type("→");
+  mine.session.moveTo(mine.at("1/4", { ...KEYS, bar: 2 }), { extend: true });
+  expect(mine.selected()).toBe("0:1/2 – 1/0:0 2:1/4");
+  mine.session.moveTo(mine.at("0"));
+  expect(mine.selected()).toBeNull();
+  expect(mine.place()).toBe("0:0 @1");
 });
 
-test("Delete again, on a beat range of rests, removes the beats: the cursor goes onto the one that takes their place", () => {
-  const { session, press, beats, ids } = typed([1, 2, 3, 4]);
-  press("ArrowRight");
-  press("ArrowRight", 1000, shift);
-  press("Delete");
-  press("Delete");
-  expect(beats().map((beat) => beat.id)).toEqual([ids[0], ids[3]]);
-  expect(session.cursor).toMatchObject({ beatId: ids[3], at: "on" });
-  expect(session.selection).toBeNull();
-  // One step each: the beats come back as rests, then with their notes.
-  press("z", 1000, { ctrlKey: true });
-  expect(beats().map((beat) => beat.notes.s6?.fret ?? null)).toEqual([1, null, null, 4]);
-  press("z", 1000, { ctrlKey: true });
-  expect(beats().map((beat) => beat.notes.s6?.fret)).toEqual([1, 2, 3, 4]);
+describe("with another member", () => {
+  test("bars added or changed before and in it leave the selection on what it was on; the beat it ends on written over, it ends where that time is now", () => {
+    const mine = member({ given: FOUR });
+    mine.type("→ Shift+→");
+    const theirs = another(mine);
+    theirs.session.insertBar("before");
+    // A half over the second and the third quarter.
+    writeBeat(theirs.doc, theirs.at("1/4"), { value: 2 }, { s1: { fret: 9 } });
+    theirs.send();
+    expect(mine.shown()).toBe(" | s1=1/4 s1=9/2 s1=4/4 | ");
+    // The third quarter's time is in the half now.
+    expect(mine.selected()).toBe("1:1/4 – 1:1/4");
+    expect(mine.place()).toBe("1:1/4 @1");
+  });
+
+  test("the bar it starts on deleted, the selection ends and the others are told, once", () => {
+    const mine = member({ bars: 3, given: FOUR });
+    mine.type("End Shift+→");
+    expect(mine.selected()).toBe("0:3/4 – 1:0");
+    const told: LocalPresence[] = [];
+    mine.session.onPresence((presence) => told.push(presence));
+    const theirs = another(mine);
+    deleteBarsAt(theirs.doc, theirs.at("0"), null);
+    theirs.send();
+    expect(mine.selected()).toBeNull();
+    // The cursor is in a bar that is there still.
+    expect(mine.place()).toBe("0:0 @1");
+    expect(told).toEqual([{ cursor: mine.session.cursor, selection: null }]);
+  });
+
+  test("the part it ends in deleted, the selection ends, the cursor in that part going to the start of the score", () => {
+    const mine = band();
+    mine.type("→ Shift+↓");
+    const theirs = another(mine);
+    theirs.session.deletePart(mine.partIds[1]!);
+    theirs.send();
+    expect(mine.selected()).toBeNull();
+    expect(mine.place()).toBe("0:0 @1");
+  });
 });
 
-test("removed at the end of the voice, the beats leave the cursor in the append slot after the new last beat", () => {
-  const { session, press, beats, ids } = typed([1, 2, 3]);
-  press("ArrowRight");
-  press("ArrowRight", 1000, shift);
-  press("Delete");
-  press("Delete");
-  expect(beats().map((beat) => beat.id)).toEqual([ids[0]]);
-  expect(session.cursor).toMatchObject({ beatId: ids[0], at: "after" });
+test("read-only, what is selected may be selected, but not changed", () => {
+  const { type, selected, shown, doc, refused } = member({ given: FOUR, readOnly: true });
+  const changes = changesOf(doc);
+  type("Shift+→ Shift+→ Delete Shift+S 7 Shift+4 ; R");
+  expect(selected()).toBe("0:0 – 0:1/2");
+  expect(shown()).toBe(`${FOUR} | `);
+  expect(changes.count).toBe(0);
+  expect(refused.count).toBe(1);
 });
 
-test.each(["other", "mac"] as const)("on %s, Delete on a bar range empties every voice of the part in those bars in one undo step, and leaves the other parts alone", (platform) => {
-  const on = typed([1, 2, 3, 4], 3, platform);
-  const { other, before } = withAnotherPart(on);
-  const { doc, session, press, beats, barIds, partId } = on;
-  // A beat in the second voice of the first bar, and one in the second bar.
-  setFret(doc, { ...cursorAt(doc, partId, barIds[0]!, 2), voice: "0:1", beatId: null, at: "after" }, 5);
-  setFret(doc, cursorAt(doc, partId, barIds[1]!, 2), 6);
-  const nav = platform === "mac" ? { altKey: true, shiftKey: true } : { ctrlKey: true, shiftKey: true };
-  press("ArrowRight", 1000, nav);
-  expect(session.selection).toMatchObject({ kind: "bars", anchorBarId: barIds[0], focusBarId: barIds[1] });
-  expect(press("Delete")).toBe(true);
-  const content = () => docToJson(doc).parts[0]!.content;
-  for (const barId of barIds.slice(0, 2)) expect(Object.values(content()[barId]!).flat()).toEqual([]);
-  expect(other()).toEqual(before);
-  expect(session.cursor).toMatchObject({ barId: barIds[1], beatId: null, at: "after" });
-  expect(session.selection).toMatchObject({ kind: "bars", anchorBarId: barIds[0], focusBarId: barIds[1] });
-  expect(press("z", 1000, undoKeys[platform])).toBe(true);
-  expect(beats().map((beat) => beat.notes.s6?.fret)).toEqual([1, 2, 3, 4]);
-  expect(content()[barIds[0]!]!["0:1"]!.map((beat) => beat.notes)).toEqual([{ s2: { fret: 5 } }]);
-  expect(content()[barIds[1]!]!["0:0"]!.map((beat) => beat.notes)).toEqual([{ s2: { fret: 6 } }]);
-});
-
-test("while read-only, a Viewer selects, but Delete on the selection changes nothing", () => {
-  const { doc, beats, barIds, partId, session: writer } = typed([1, 2]);
-  writer.destroy();
-  const session = createEditorSession(doc, { platform: "other", cursor: cursorAt(doc, partId, barIds[0]!, 6), readOnly: true });
-  const before = beats();
-  expect(session.press(keyOf("ArrowRight", shift))).toBe(true);
-  expect(session.selection).toMatchObject({ kind: "beats" });
-  expect(session.press(keyOf("Delete"))).toBe(true);
-  expect(beats()).toEqual(before);
-  expect(session.selection).toMatchObject({ kind: "beats" });
-});
-
-test("when another member removes a beat the selection ends on, the selection ends and the presence is told", () => {
-  const { doc, session, press, ids, partId, barIds } = typed([1, 2, 3]);
-  press("ArrowRight", 1000, shift);
-  const told: LocalPresence[] = [];
-  session.onPresence((presence) => told.push(presence));
-  const { other, send } = otherMember(doc);
-  other.transact(() => contentOf(partsOf(other).get(partId)!).get(barIds[0]!)!.get("0:0")!.delete(1, 1));
-  send();
-  expect(session.selection).toBeNull();
-  expect(session.cursor).toMatchObject({ beatId: ids[2] });
-  expect(told.at(-1)).toEqual({ cursor: session.cursor, selection: null });
-});
-
-test("with no selection, Shift with Nav and → at the end of the score selects the cursor's bar", () => {
-  const { session, press, partId, barIds } = sessionOn("fretted", 1);
-  expect(press("ArrowRight", 1000, { ctrlKey: true, shiftKey: true })).toBe(true);
-  expect(session.cursor).toMatchObject({ barId: barIds[0] });
-  expect(session.selection).toEqual({ kind: "bars", partId, anchorBarId: barIds[0], focusBarId: barIds[0] });
+test("notes taken to the other voice stay selected, all of their time, where that is divided otherwise", () => {
+  const mine = member({ parts: ["pitched"], given: ({ write }) => (write("C5/4"), write("D4/4 E4/4 F4/4 G4/4", { voice: "0:1" })) });
+  mine.type("Shift+End Ctrl+Alt+1");
+  expect(mine.shown()).toBe("D4+C5/4 E4/4 F4/4 G4/4 | ");
+  expect(mine.selected()).toBe("0:0 – 0:3/4");
+  mine.type("Ctrl+Alt+2");
+  expect(mine.shown()).toBe(" | ");
+  expect(mine.shown({ voice: "0:1" })).toBe("D4+C5/4 E4/4 F4/4 G4/4 | ");
+  // The same with the end it started from the later one.
+  const back = member({ parts: ["pitched"], given: ({ write }) => (write("C5/4"), write("D4/4 E4/4 F4/4 G4/4", { voice: "0:1" })) });
+  back.type("End Shift+Home Ctrl+Alt+1");
+  expect(back.selected()).toBe("0:3/4 – 0:0");
+  back.type("Shift+→");
+  expect(back.selected()).toBe("0:3/4 – 0:1/4");
 });

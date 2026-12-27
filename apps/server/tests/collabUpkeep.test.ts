@@ -2,7 +2,7 @@
 // docs/spec/schema.md, sections 9 and 10): migrate it when it loads it, fill in the content two
 // members left missing, and mirror its title and artist to the `scores` table when it stores it.
 import { collabNotice, type CollabNotice } from "@studio/contracts";
-import { addPart, barsOf, contentOf, docToJson, fillMissingContent, insertBars, metaOf, type Migration, partsOf, SCHEMA_VERSION, STANDARD_GUITAR } from "@studio/score-model";
+import { addPart, barsOf, contentOf, docToJson, fillMissingContent, insertBars, metaOf, type Migration, MIGRATIONS, partsOf, readScore, SCHEMA_VERSION, STANDARD_GUITAR } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
 import type { Sequelize } from "sequelize";
@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import * as Y from "yjs";
 
 import { docV0, zeroToOne } from "../../../packages/score-model/tests/fixtures/scoreV0";
+import { type BeatV1, docV1, guitarV1 } from "../../../packages/score-model/tests/fixtures/scoreV1";
 import { createAccount } from "../src/accounts";
 import { buildApp } from "../src/app";
 import { FILL_DEBOUNCE_MS } from "../src/collab";
@@ -68,14 +69,15 @@ async function startApp(migrations?: readonly Migration[]): Promise<Started> {
   return { app, url, session: await sessionOf(app, "anna", PASSWORD) };
 }
 
-/** Open the score as anna, collecting what the server tells this connection about the document. */
-async function open({ app, url, session }: Started, scoreId: string): Promise<OpenScore & { notices: CollabNotice[] }> {
+/** Open the score as anna, collecting what the server tells this connection about the document; with a tab's document of before (`openScore`), when given. */
+async function open({ app, url, session }: Started, scoreId: string, tab?: Y.Doc): Promise<OpenScore & { notices: CollabNotice[] }> {
   const notices: CollabNotice[] = [];
   const score = await openScore(
     url,
     scoreId,
     () => ticketFor(app, scoreId, session),
     (payload) => notices.push(collabNotice.parse(JSON.parse(payload))),
+    tab,
   );
   opened.push(score);
   return { ...score, notices };
@@ -122,7 +124,7 @@ const failing: Migration = {
 const SLOW = 20_000;
 
 test("a score stored in an older schema reaches the provider migrated to the current one", async () => {
-  const started = await startApp([zeroToOne]);
+  const started = await startApp([zeroToOne, ...MIGRATIONS]);
   const id = await createScore(started.app, started.session);
   await storeAs(id, docV0(), 0);
 
@@ -150,7 +152,7 @@ test("a score stored in an older schema reaches the provider migrated to the cur
 });
 
 test("a migrated score is a score like any other: a member changes it, and the row follows", async () => {
-  const started = await startApp([zeroToOne]);
+  const started = await startApp([zeroToOne, ...MIGRATIONS]);
   const id = await createScore(started.app, started.session);
   await storeAs(id, docV0(), 0);
   const { provider, doc, notices } = await open(started, id);
@@ -159,6 +161,116 @@ test("a migrated score is a score like any other: a member changes it, and the r
   expect(await applied).toBe(true);
   expect(notices).toEqual([]);
   await expect.poll(async () => (await Score.findByPk(id))!.title, { timeout: 2 * STORE_DEBOUNCE_MS }).toBe("Migrated");
+});
+
+/** The beats of the first bar of a guitar stored in schema 1: a quarter, a rest, a half, and a quarter too many, which schema 1 let stand. */
+const BEATS_V1: BeatV1[] = [
+  { id: "x1", value: 4, dots: 0, notes: { s1: { fret: 3 } } },
+  { id: "x2", value: 4, dots: 0, notes: {} },
+  { id: "x3", value: 2, dots: 0, notes: { s2: { fret: 5, letRing: true } } },
+  { id: "x4", value: 4, dots: 0, notes: { s1: { fret: 7 } } },
+];
+
+/** The same beats as they are read now: each by where it starts, nothing else of it changed. */
+const BEATS_NOW = [
+  { at: "0", value: 4, dots: 0, notes: { s1: { fret: 3 } } },
+  { at: "1/4", value: 4, dots: 0, notes: {} },
+  { at: "1/2", value: 2, dots: 0, notes: { s2: { fret: 5, letRing: true } } },
+  { at: "1", value: 4, dots: 0, notes: { s1: { fret: 7 } } },
+];
+
+test("a score stored by a server of schema 1 opens with every beat where it was played, is stored so at once, and is not migrated again", async () => {
+  const started = await startApp();
+  const id = await createScore(started.app, started.session);
+  await storeAs(id, docV1(guitarV1(BEATS_V1)), 1);
+
+  const { provider, doc, notices } = await open(started, id);
+  expect(metaOf(doc).get("schemaVersion")).toBe(SCHEMA_VERSION);
+  const { score, invalid } = readScore(doc);
+  expect(invalid).toEqual([]);
+  expect(score.parts[0]!.content).toEqual({ b1: { "0:0": BEATS_NOW }, b2: { "0:0": [] } });
+  expect(notices).toEqual([]);
+  expect((await Score.findByPk(id))!.schemaVersion).toBe(SCHEMA_VERSION);
+  expect(docToJson(await storedDoc(id))).toEqual(score);
+
+  // Migrated again, its beats would be other operations beside those a tab still holds.
+  await leave(started.app, { provider, doc });
+  const stores = countStores();
+  const again = await open(started, id);
+  expect(Y.encodeStateVector(again.doc)).toEqual(Y.encodeStateVector(doc));
+  await leave(started.app, again);
+  expect(stores()).toBe(0);
+});
+
+/** The document of a tab of a build of schema 1, open since before the server was updated: the score as it is stored. */
+async function oldTabOf(scoreId: string): Promise<Y.Doc> {
+  const tab = await storedDoc(scoreId);
+  // The one whose value stays when it and the server write a field at the same time: the worse case.
+  tab.clientID = 0xffffffff;
+  return tab;
+}
+
+/** A beat as schema 1 wrote it in a document. */
+function beatV1(fret: number): Y.Map<unknown> {
+  const notes = new Y.Map<unknown>([["s1", { fret }]]);
+  return new Y.Map<unknown>([["id", `x${fret}`], ["value", 4], ["dots", 0], ["notes", notes]]);
+}
+
+test("a tab of a build of schema 1 that comes back after the server was updated is given a newer schema, which locks it; what it typed meanwhile breaks nothing", async () => {
+  const started = await startApp();
+  const id = await createScore(started.app, started.session);
+  await storeAs(id, docV1(guitarV1(BEATS_V1)), 1);
+  const tab = await oldTabOf(id);
+  // Typed while the server was away: a title, a beat in a list the migration replaces, and a bar
+  // of its own, whose voices are lists.
+  tab.transact(() => {
+    tab.getMap("meta").set("title", "Typed in the old tab");
+    const content = (tab.getMap("parts").get("p1") as Y.Map<unknown>).get("content") as Y.Map<Y.Map<Y.Array<unknown>>>;
+    content.get("b2")!.get("0:0")!.push([beatV1(9)]);
+    tab.getMap("bars").set("b3", new Y.Map<unknown>([["order", "a2"], ["timeSig", { numerator: 4, denominator: 4 }]]));
+    const [first, second]: [Y.Array<unknown>, Y.Array<unknown>] = [new Y.Array(), new Y.Array()];
+    first.push([beatV1(1), beatV1(2)]);
+    content.set("b3", new Y.Map<Y.Array<unknown>>([["0:0", first], ["0:1", second]]));
+  });
+
+  const old = await open(started, id, tab);
+  // Newer than the 1 its build knows: it turns read-only and asks to be loaded again (docs/spec/schema.md, section 9).
+  expect(metaOf(old.doc).get("schemaVersion")).toBe(SCHEMA_VERSION);
+  expect(SCHEMA_VERSION).toBeGreaterThan(1);
+
+  // A tab of today: the bar added is there, its beats by where they start; the beat typed in the
+  // list that is no more is not.
+  const now = await open(started, id);
+  await expect.poll(() => readScore(now.doc).invalid, { timeout: 3 * FILL_DEBOUNCE_MS }).toEqual([]);
+  const score = docToJson(now.doc);
+  expect(score.title).toBe("Typed in the old tab");
+  expect(score.parts[0]!.content).toEqual({
+    b1: { "0:0": BEATS_NOW },
+    b2: { "0:0": [] },
+    b3: {
+      "0:0": [
+        { at: "0", value: 4, dots: 0, notes: { s1: { fret: 1 } } },
+        { at: "1/4", value: 4, dots: 0, notes: { s1: { fret: 2 } } },
+      ],
+    },
+  });
+  expect(docToJson(old.doc)).toEqual(score);
+});
+
+test("a tab of a build of schema 1 cannot put the score back to schema 1: the next load would migrate it a second time, and drop its music", async () => {
+  const started = await startApp();
+  const id = await createScore(started.app, started.session);
+  await storeAs(id, docV1(guitarV1(BEATS_V1)), 1);
+  const tab = await oldTabOf(id);
+  // What undoing a restore does while the server is away.
+  tab.getMap("meta").set("schemaVersion", 1);
+
+  const old = await open(started, id, tab);
+  await expect.poll(() => metaOf(old.doc).get("schemaVersion")).toBe(SCHEMA_VERSION);
+  await leave(started.app, old);
+  await expect.poll(async () => (await Score.findByPk(id))!.schemaVersion).toBe(SCHEMA_VERSION);
+  const again = await open(started, id);
+  expect(docToJson(again.doc).parts[0]!.content.b1).toEqual({ "0:0": BEATS_NOW });
 });
 
 /** A new score stored with the content of its second bar gone, and the second voice of its third. */
@@ -217,7 +329,7 @@ test("a score whose content cannot be filled in as it is loaded opens all the sa
 
 test.each([
   { reason: "missingMigration", version: 0, migrations: undefined, stored: () => docV0() },
-  { reason: "migrationFailed", version: 0, migrations: [failing], stored: () => docV0() },
+  { reason: "migrationFailed", version: 0, migrations: [failing, ...MIGRATIONS], stored: () => docV0() },
   {
     reason: "newerSchema",
     version: SCHEMA_VERSION + 1,

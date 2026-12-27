@@ -5,12 +5,12 @@ import { createRequire } from "node:module";
 
 import type { HocuspocusProvider } from "@hocuspocus/provider";
 import type { PresenceState } from "@studio/contracts";
-import { addPart, barsOf, contentOf, createScore, type Cursor, cursorAt, insertBars, partsOf, type Selection, setFret } from "@studio/score-model";
+import { addPart, barsOf, createScore, type Cursor, cursorAt, insertBars, partsOf, type Selection, writeBeat } from "@studio/score-model";
 import type { Rect } from "@studio/score-render";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
-import { overlaps } from "../src/overlay";
+import { barsOfPart, overlaps } from "../src/overlay";
 import { joinPresence, localStateOf, membersOf, type Peer, peerCursorOf, peerMarksOf, peersOf, TAG, tagRect, tagWidth } from "../src/presence";
 
 type Awareness = NonNullable<HocuspocusProvider["awareness"]>;
@@ -99,29 +99,27 @@ function tabs(...owners: (typeof ANNA)[]) {
   return all.map(({ awareness }) => awareness);
 }
 
-/** A score of three bars and a guitar, and the anchors of its first beats. */
+/** A score of three bars and a guitar, a quarter note at each of the first places of its first bar. */
 function score() {
   const doc = new Y.Doc();
   createScore(doc, "Demo");
   const barIds = insertBars(doc, { after: null, count: 3 });
   const partId = addPart(doc, { name: "Guitar", kind: "fretted" });
-  let typed = cursorAt(doc, partId, barIds[0]!, 1);
-  const beatIds: string[] = [];
-  for (const fret of [1, 2, 3]) {
-    typed = setFret(doc, { ...typed, at: "after" }, fret);
-    beatIds.push(typed.beatId!);
-  }
-  const on = (beatId: string): Cursor => ({ ...typed, beatId, at: "on" });
-  return { doc, barIds, partId, beatIds, on };
+  const places = ["0", "1/4", "1/2"];
+  const on = (at: string): Cursor => ({ ...cursorAt(doc, partId, barIds[0]!, 1), at });
+  places.forEach((at, index) => writeBeat(doc, on(at), { value: 4 }, { s1: { fret: index + 1 } }));
+  return { doc, barIds, partId, places, on };
 }
 
 const peer = (clientId: number, owner: typeof ANNA, fields: Partial<PresenceState> = {}): Peer => ({ ...owner, mode: "edit", cursor: null, selection: null, ...fields, clientId });
 
 test("a tab tells its cursor and selection in the edit views, nothing but its mode in the Read view", () => {
-  const cursor: Cursor = { partId: "p", barId: "b", voice: "0:0", beatId: null, at: "after", line: 1 };
-  const selection: Selection = { kind: "bars", partId: "p", anchorBarId: "b", focusBarId: "c" };
+  const cursor: Cursor = { partId: "p", barId: "b", voice: "0:0", at: "0", line: 1 };
+  const selection = barsOfPart({ id: "p", staves: [{ clef: "tab" }] }, "b", "c");
   expect(localStateOf("editable", { cursor, selection })).toEqual({ mode: "edit", cursor, selection });
   expect(localStateOf("readOnlyEdit", { cursor, selection })).toEqual({ mode: "read", cursor, selection });
+  // The parts hidden here are this member's own affair.
+  expect(localStateOf("editable", { cursor, selection: { ...selection, hidden: ["q"] } })).toEqual({ mode: "edit", cursor, selection });
   expect(localStateOf("read", { cursor, selection })).toEqual({ mode: "read", cursor: null, selection: null });
 });
 
@@ -130,7 +128,7 @@ test("two tabs wired together: each sees the other with its identity, moves foll
   const seenByBen: Peer[][] = [];
   const anna = joinPresence(annaTab!, () => undefined);
   const ben = joinPresence(benTab!, (peers) => seenByBen.push(peers));
-  const cursor: Cursor = { partId: "p", barId: "b1", voice: "0:0", beatId: null, at: "after", line: 1 };
+  const cursor: Cursor = { partId: "p", barId: "b1", voice: "0:0", at: "0", line: 1 };
   anna.tell({ mode: "edit", cursor, selection: null });
   expect(ben.peers()).toEqual([{ ...ANNA, mode: "edit", cursor, selection: null, clientId: annaTab!.clientID }]);
   anna.tell({ mode: "edit", cursor: { ...cursor, barId: "b2" }, selection: null });
@@ -151,7 +149,7 @@ test("two tabs wired together: each sees the other with its identity, moves foll
 test("a member with two tabs is listed once and has two cursors; one's own account is not listed", () => {
   const [first, second, benTab] = tabs(ANNA, ANNA, BEN);
   const ben = joinPresence(benTab!, () => undefined);
-  const cursor = (barId: string): Cursor => ({ partId: "p", barId, voice: "0:0", beatId: null, at: "after", line: 1 });
+  const cursor = (barId: string): Cursor => ({ partId: "p", barId, voice: "0:0", at: "0", line: 1 });
   joinPresence(first!, () => undefined).tell({ mode: "read", cursor: cursor("b1"), selection: null });
   joinPresence(second!, () => undefined).tell({ mode: "edit", cursor: cursor("b2"), selection: null });
   expect(ben.peers().map((each) => each.cursor?.barId)).toEqual(expect.arrayContaining(["b1", "b2"]));
@@ -171,37 +169,38 @@ test("states not of a presence's shape, and this tab's own, are not peers", () =
   expect(peersOf(states, 9).map((each) => each.clientId)).toEqual([1, 3]);
 });
 
-test("another tab's cursor whose beat is gone lands on the last beat of its voice; none once its bar or part is gone", () => {
-  const { doc, barIds, partId, beatIds, on } = score();
-  expect(peerCursorOf(doc, on(beatIds[1]!))).toEqual(on(beatIds[1]!));
-  contentOf(partsOf(doc).get(partId)!).get(barIds[0]!)!.get("0:0")!.delete(1, 1);
-  expect(peerCursorOf(doc, on(beatIds[1]!))).toEqual(on(beatIds[2]!));
+test("another tab's cursor whose place is gone lands on the one that holds its time; none once its bar or part is gone", () => {
+  const { doc, barIds, partId, places, on } = score();
+  expect(peerCursorOf(doc, on(places[1]!))).toEqual(on(places[1]!));
+  // Written over by a half note from the beat before.
+  writeBeat(doc, on(places[0]!), { value: 2 }, { s1: { fret: 5 } });
+  expect(peerCursorOf(doc, on(places[1]!))).toEqual(on(places[0]!));
   // A line past the part's strings is kept on them.
-  expect(peerCursorOf(doc, { ...on(beatIds[0]!), line: 40 })?.line).toBe(6);
-  expect(peerCursorOf(doc, { ...on(beatIds[0]!), barId: "gone" })).toBeNull();
-  expect(peerCursorOf(doc, { ...on(beatIds[0]!), partId: "gone" })).toBeNull();
+  expect(peerCursorOf(doc, { ...on(places[0]!), line: 40 })?.line).toBe(6);
+  expect(peerCursorOf(doc, { ...on(places[0]!), barId: "gone" })).toBeNull();
+  expect(peerCursorOf(doc, { ...on(places[0]!), partId: "gone" })).toBeNull();
   // No bars, then no parts: nothing to place it in, and nothing thrown.
   for (const barId of barIds) barsOf(doc).delete(barId);
-  expect(peerCursorOf(doc, on(beatIds[0]!))).toBeNull();
+  expect(peerCursorOf(doc, on(places[0]!))).toBeNull();
   partsOf(doc).delete(partId);
-  expect(peerCursorOf(doc, on(beatIds[0]!))).toBeNull();
+  expect(peerCursorOf(doc, on(places[0]!))).toBeNull();
 });
 
 test("another tab's cursor in a part whose content cannot be read is not placed, and nothing is thrown", () => {
-  const { doc, partId, beatIds, on } = score();
+  const { doc, partId, places, on } = score();
   // Written by a client that does not keep to the schema: settling the cursor there throws.
   partsOf(doc).get(partId)!.set("content", 5);
-  expect(() => peerCursorOf(doc, on(beatIds[0]!))).not.toThrow();
-  expect(peerCursorOf(doc, on(beatIds[0]!))).toBeNull();
+  expect(() => peerCursorOf(doc, on(places[0]!))).not.toThrow();
+  expect(peerCursorOf(doc, on(places[0]!))).toBeNull();
   const renderer = { boundsOf: () => ({ x: 0, y: 0, width: 10, height: 10 }), boundsOfSelection: () => [] };
-  expect(peerMarksOf(renderer, doc, [peer(1, ANNA, { cursor: on(beatIds[0]!) })], [])).toMatchObject([{ cursor: null, tag: null }]);
+  expect(peerMarksOf(renderer, doc, [peer(1, ANNA, { cursor: on(places[0]!) })], [])).toMatchObject([{ cursor: null, tag: null }]);
 });
 
 test("a tab whose connection closed and came back sees the others, and is seen, at once again", () => {
   const { tabs: [annaTab, benTab], disconnect, connect } = served(ANNA, BEN);
   const anna = joinPresence(annaTab!, () => undefined);
   const ben = joinPresence(benTab!, () => undefined);
-  const cursor: Cursor = { partId: "p", barId: "b1", voice: "0:0", beatId: null, at: "after", line: 1 };
+  const cursor: Cursor = { partId: "p", barId: "b1", voice: "0:0", at: "0", line: 1 };
   anna.tell({ mode: "edit", cursor, selection: null });
   ben.tell({ mode: "edit", cursor, selection: null });
   expect(anna.peers().map((each) => each.accountId)).toEqual(["ben"]);
@@ -227,7 +226,7 @@ test("a change of this tab's own state alone reads nobody again", () => {
   const ben = joinPresence(benTab!, () => undefined);
   ben.tell({ mode: "read", cursor: null, selection: null });
   const before = heard.length;
-  const cursor: Cursor = { partId: "p", barId: "b1", voice: "0:0", beatId: null, at: "after", line: 1 };
+  const cursor: Cursor = { partId: "p", barId: "b1", voice: "0:0", at: "0", line: 1 };
   for (const barId of ["b1", "b2", "b3"]) anna.tell({ mode: "edit", cursor: { ...cursor, barId }, selection: null });
   expect(heard).toHaveLength(before);
   // Ben's move is heard, and his peer is the one read last.
@@ -253,19 +252,19 @@ test("a name tag goes above its cursor, and below it when above is reserved or o
 });
 
 test("the others are drawn where their anchors are now, out of the reserved areas; what is gone is not drawn", () => {
-  const { doc, barIds, partId, beatIds, on } = score();
+  const { doc, barIds, partId, places, on } = score();
   // A renderer that draws each beat of the first bar 30 px apart, under the reserved area, and bars as one box each.
   const renderer = {
     boundsOf: (cursor: Cursor) => {
-      const index = cursor.beatId === null ? -1 : beatIds.indexOf(cursor.beatId);
+      const index = places.indexOf(cursor.at);
       return cursor.barId === barIds[0] && index >= 0 ? { x: 400 + 30 * index, y: 35, width: 10, height: 12 } : null;
     },
     boundsOfSelection: (selection: Selection) => (selection.kind === "bars" && selection.anchorBarId === barIds[0] ? [{ x: 300, y: 35, width: 300, height: 40 }] : []),
   };
-  const bars: Selection = { kind: "bars", partId, anchorBarId: barIds[0]!, focusBarId: barIds[0]! };
-  const peers = [peer(1, ANNA, { cursor: on(beatIds[1]!), selection: bars }), peer(2, BEN, { mode: "read", cursor: { ...on(beatIds[0]!), barId: "gone" } }), peer(3, BEN)];
+  const bars = barsOfPart({ id: partId, staves: [{ clef: "tab" }] }, barIds[0]!, barIds[0]!);
+  const peers = [peer(1, ANNA, { cursor: on(places[1]!), selection: bars }), peer(2, BEN, { mode: "read", cursor: { ...on(places[0]!), barId: "gone" } }), peer(3, BEN)];
   const [anna, gone, reading] = peerMarksOf(renderer, doc, peers, [AREA]);
-  expect(anna).toMatchObject({ clientId: 1, name: "安娜", color: ANNA.color, mode: "edit", at: on(beatIds[1]!) });
+  expect(anna).toMatchObject({ clientId: 1, name: "安娜", color: ANNA.color, mode: "edit", at: on(places[1]!) });
   // Cut at the area's bottom edge; its tag below it.
   expect(anna!.cursor).toEqual({ x: 430, y: 40, width: 10, height: 7 });
   expect(overlaps(anna!.tag!, AREA)).toBe(false);
@@ -278,7 +277,7 @@ test("the others are drawn where their anchors are now, out of the reserved area
   expect(gone).toMatchObject({ at: null, cursor: null, tag: null, selection: [] });
   expect(reading).toMatchObject({ cursor: null, tag: null, selection: [] });
 
-  // Anna's beat removed by someone: her cursor is drawn on the last beat until she says where she went.
-  contentOf(partsOf(doc).get(partId)!).get(barIds[0]!)!.get("0:0")!.delete(1, 1);
-  expect(peerMarksOf(renderer, doc, peers, [AREA])[0]).toMatchObject({ at: on(beatIds[2]!), cursor: { x: 460 } });
+  // Anna's beat written over by someone: her cursor is drawn on the one there now until she says where she went.
+  writeBeat(doc, on(places[0]!), { value: 2 }, { s1: { fret: 5 } });
+  expect(peerMarksOf(renderer, doc, peers, [AREA])[0]).toMatchObject({ at: on(places[0]!), cursor: { x: 400 } });
 });

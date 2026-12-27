@@ -1,72 +1,74 @@
-// The read-only edit view (docs/spec/views.md, section 4): the cursor moves, the score does not change.
-import { cursorAt, docToJson, type NoteJSON, type PartKind, setNote } from "@studio/score-model";
-import { expect, test } from "vitest";
+// The read-only edit view (docs/spec/views.md, section 4; docs/spec/commands.md, section 1): the cursor moves and selects, there is no input mode, and nothing changes the score.
+import { docToJson, writeBeat } from "@studio/score-model";
+import { describe, expect, test } from "vitest";
 
-import { createEditorSession } from "../src/index";
-import { keyOf, type Modifiers, sessionOn } from "./support";
+import { type EditorAction, KEY_BINDINGS, type SessionBinding } from "../src/index";
+import { another, changesOf, INSTRUMENTS, kindOf, member } from "./support";
 
-type Press = [key: string, modifiers?: Modifiers];
+const GIVEN = { pitched: "C5/4 E5/8 C5+E5/8", grand: "C5/4 E5/8 C5+E5/8", fretted: "s1=5/4 s2=7/8 s1=5+s2=6/8", percussion: "kick/4 snare/8 kick+snare/8" };
 
-/** The keys that change a part of any kind, with their modifiers. */
-const CHANGING_KEYS: Press[] = [
-  ["Insert"],
-  ["Delete"],
-  ["Backspace"],
-  ["+"],
-  ["-"],
-  ["z", { ctrlKey: true }],
-  ["y", { ctrlKey: true }],
-  ["z", { ctrlKey: true, shiftKey: true }],
-];
+/** What moves the cursor or selects, and changes nothing. */
+const MOVES = new Set<EditorAction["effect"]>([
+  ...(["nextBeat", "previousBeat", "nextBar", "previousBar", "barStart", "barEnd", "scoreStart", "scoreEnd", "noteAbove", "noteBelow", "nextMark", "previousMark", "voice", "escape"] as const),
+  ...(["selectNextBeat", "selectPreviousBeat", "selectNextBar", "selectPreviousBar", "selectStaffAbove", "selectStaffBelow", "selectBarStart", "selectBarEnd", "selectScoreStart", "selectScoreEnd", "selectAll"] as const),
+]);
 
-/** The keys that change a fretted part only. */
-const FRETTED_KEYS: Press[] = [..."0123456789"].map((digit): Press => [digit]);
+describe.each(INSTRUMENTS)("on a part of kind %s", (instrument) => {
+  const open = () => member({ parts: [instrument], given: GIVEN[instrument], readOnly: true });
+  const actions = KEY_BINDINGS.filter((binding): binding is SessionBinding => binding.action !== undefined && (binding.context === "score" || binding.context === kindOf(instrument))).map(({ action }) => action);
+  /** On drums ↑ and ↓ move the cursor's line. */
+  const moves = ({ effect }: EditorAction) => MOVES.has(effect) || (instrument === "percussion" && (effect === "up" || effect === "down"));
 
-/** A note of each kind, by its key. */
-const NOTES: Record<PartKind, [key: string, note: NoteJSON]> = { fretted: ["s6", { fret: 9 }], percussion: ["p38", {}], pitched: ["n60", {}] };
+  test("no action changes the score or goes into input mode, with or without a selection; the refusal is told only the first time", () => {
+    for (const before of ["→", "Shift+→"]) {
+      const { doc, session, type, refused, hints } = open();
+      type(before);
+      const json = docToJson(doc);
+      const changes = changesOf(doc);
+      const place = [session.cursor, session.selection];
+      for (const action of actions.filter((each) => !moves(each))) {
+        expect(session.run(action), JSON.stringify(action)).toBe(false);
+        expect(session.input.mode).toBe("normal");
+      }
+      expect(changes.count).toBe(0);
+      expect(docToJson(doc)).toEqual(json);
+      expect([session.cursor, session.selection]).toEqual(place);
+      expect(refused.count).toBe(1);
+      expect(hints).toEqual([]);
+    }
+  });
 
-/** Two beats entered by a member who could (the second before the first), then a read-only session on the same score. */
-function readOnlyScore(kind: PartKind = "fretted") {
-  const { doc, press, beats, partId, barIds, session: writer } = sessionOn(kind);
-  press("Insert");
-  press("Insert");
-  if (kind === "fretted") press("7");
-  writer.destroy();
-  const session = createEditorSession(doc, { platform: "other", cursor: cursorAt(doc, partId, barIds[0]!, 6), readOnly: true });
-  return { doc, session, beats, barIds };
-}
-
-test.each(["fretted", "percussion", "pitched"] as const)("while read-only, no key changes a %s part, and the refusal is told only the first time", (kind) => {
-  const { doc, session, beats } = readOnlyScore(kind);
-  // Something this page did that undo could take back, if it were allowed to.
-  setNote(doc, session.cursor!, ...NOTES[kind]);
-  expect(Object.keys(beats()[0]!.notes)).toContain(NOTES[kind][0]);
-  const before = docToJson(doc);
-  let transactions = 0;
-  doc.on("afterTransaction", () => (transactions += 1));
-  let refusals = 0;
-  session.onRefused(() => (refusals += 1));
-
-  const keys = kind === "fretted" ? [...CHANGING_KEYS, ...FRETTED_KEYS] : CHANGING_KEYS;
-  for (const [key, modifiers] of keys) expect(session.press(keyOf(key, modifiers))).toBe(true);
-  for (const [key, modifiers] of keys) session.press(keyOf(key, modifiers));
-
-  expect(transactions).toBe(0);
-  expect(docToJson(doc)).toEqual(before);
-  expect(refusals).toBe(1);
+  test("the cursor moves and selects as usual, and nothing is refused", () => {
+    const { type, place, selected, refused } = open();
+    type("→");
+    expect(place()).toMatch(/^0:1\/4 /);
+    type("Shift+→");
+    expect(selected()).toBe("0:1/4 – 0:3/8");
+    type("Esc Ctrl+→ Alt+↓ Home Ctrl+End");
+    expect(selected()).toBeNull();
+    expect(refused.count).toBe(0);
+  });
 });
 
-test("while read-only, the cursor moves as usual", () => {
-  const { session, beats, barIds } = readOnlyScore();
-  const beatIds = beats().map((beat) => beat.id);
-  let refusals = 0;
-  session.onRefused(() => (refusals += 1));
-  expect(session.press(keyOf("ArrowRight"))).toBe(true);
-  expect(session.press(keyOf("ArrowUp"))).toBe(true);
-  expect(session.cursor).toMatchObject({ beatId: beatIds[1], line: 5 });
-  session.press(keyOf("ArrowRight"));
-  expect(session.cursor).toMatchObject({ barId: barIds[0], beatId: beatIds[1], at: "after" });
-  session.press(keyOf("ArrowRight"));
-  expect(session.cursor).toMatchObject({ barId: barIds[1], beatId: null, at: "after" });
-  expect(refusals).toBe(0);
+test("the mouse puts no note, and nothing is there to undo, not even what the page itself changed", () => {
+  const { session, at, doc, press, shown, refused } = member({ parts: ["pitched"], readOnly: true });
+  expect(session.placeNote(at("0"))).toBe(false);
+  expect(refused.count).toBe(1);
+  let told = 0;
+  session.onHistory(() => (told += 1));
+  // With the origin of this page's own changes.
+  writeBeat(doc, at("0"), { value: 4 }, { n72: { spell: "C" } });
+  expect([session.canUndo, session.canRedo, told]).toEqual([false, false, 0]);
+  expect(press("Ctrl+Z")).toBe(true);
+  expect(shown()).toBe("C5/4 _/4 _/2 | ");
+});
+
+test("others' changes are seen, the cursor settling as for a member who may change the score", () => {
+  const mine = member({ given: "s1=1/4 s1=2/4", readOnly: true });
+  mine.type("→");
+  const theirs = another(mine, { readOnly: false });
+  writeBeat(theirs.doc, theirs.at("0"), { value: 2 }, { s1: { fret: 9 } });
+  theirs.send();
+  expect(mine.shown()).toBe("s1=9/2 _/2 | ");
+  expect(mine.place()).toBe("0:0 @1");
 });

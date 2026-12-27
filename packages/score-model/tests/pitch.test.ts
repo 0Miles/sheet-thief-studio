@@ -3,7 +3,21 @@
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 
-import { defaultSpelling, drawnAccidentalOf, enteredPitch, type KeySignature, lineOfPitch, naturalAt, NOTE_LETTERS, PITCHED_CLEFS, type PitchedClef, semitoneSpelling } from "../src/index";
+import {
+  defaultSpelling,
+  drawnAccidentalOf,
+  enteredPitch,
+  type KeySignature,
+  lineOfPitch,
+  naturalAt,
+  NOTE_LETTERS,
+  pitchAbove,
+  PITCHED_CLEFS,
+  type PitchedClef,
+  respelled,
+  semitoneSpelling,
+  withAccidental,
+} from "../src/index";
 
 const C_MAJOR: KeySignature = { fifths: 0, mode: "major" };
 const PITCH_CLASSES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 } as const;
@@ -129,4 +143,73 @@ test("a note is drawn on the position of its spelled letter, B♯ and C♭ in th
   // The clef moves the position, not the pitch.
   expect(lineOfPitch("bass", 60, "C", C_MAJOR)).toBe(-2);
   expect(lineOfPitch("treble-8vb", 60, "C", C_MAJOR)).toBe(3);
+});
+
+test("the accidental chosen takes the place of the key's, on the same position: F in D major is F♯, natural F, flat F♭", () => {
+  const D_MAJOR: KeySignature = { fifths: 2, mode: "major" };
+  const f = midiOf("F4");
+  expect(enteredPitch("treble", 4, "F", D_MAJOR, { accidental: null })).toEqual({ pitch: f + 1, spell: "F#", line: 7 });
+  expect(enteredPitch("treble", 4, "F", D_MAJOR, { accidental: "natural" })).toEqual({ pitch: f, spell: "F", line: 7 });
+  expect(enteredPitch("treble", 4, "F", D_MAJOR, { accidental: "flat" })).toEqual({ pitch: f - 1, spell: "Fb", line: 7 });
+  expect(enteredPitch("treble", 4, "G", D_MAJOR, { accidental: "sharp" })).toEqual({ pitch: midiOf("G4") + 1, spell: "G#", line: 6 });
+  // Past the last pitch there is none.
+  expect(enteredPitch("treble", 3 - 5 * 7, "C", C_MAJOR, { accidental: "flat" })).toBeUndefined();
+});
+
+/** A key with this many sharps, or flats below 0. */
+const key = (fifths: number): KeySignature => ({ fifths, mode: "major" });
+
+test("steps above a note are those of the scale of the key, counted from where the note is drawn, whatever its accidental", () => {
+  // A third over C4 is E4 in C major, E♭4 with three flats; over C♯4 too, which is on C's position.
+  expect(pitchAbove(60, "C", key(0), 2)).toEqual({ pitch: 64, spell: "E" });
+  expect(pitchAbove(60, "C", key(-3), 2)).toEqual({ pitch: 63, spell: "Eb" });
+  expect(pitchAbove(61, "C#", key(0), 2)).toEqual({ pitch: 64, spell: "E" });
+  expect(pitchAbove(61, "Db", key(0), 2)).toEqual({ pitch: 65, spell: "F" });
+  // Over the octave break, and below.
+  expect(pitchAbove(71, "B", key(0), 1)).toEqual({ pitch: 72, spell: "C" });
+  expect(pitchAbove(60, "C", key(0), -1)).toEqual({ pitch: 59, spell: "B" });
+  expect(pitchAbove(60, "B#", key(0), 1)).toEqual({ pitch: 60, spell: "C" });
+  expect(pitchAbove(60, "C", key(7), 7)).toEqual({ pitch: 73, spell: "C#" });
+  expect([pitchAbove(127, "G", key(0), 1), pitchAbove(0, "C", key(0), -1)]).toEqual([undefined, undefined]);
+});
+
+test("an accidental put on a note keeps the position it is drawn on", () => {
+  expect(withAccidental(64, "E", key(0), "flat")).toEqual({ pitch: 63, spell: "Eb" });
+  expect(withAccidental(63, "Eb", key(0), "sharp")).toEqual({ pitch: 65, spell: "E#" });
+  expect(withAccidental(61, "Db", key(0), "natural")).toEqual({ pitch: 62, spell: "D" });
+  // Without a spelling of its own it is on the position the key gives it: B♭ in F major.
+  expect(withAccidental(70, undefined, key(-1), "natural")).toEqual({ pitch: 71, spell: "B" });
+  expect(withAccidental(70, undefined, key(0), "natural")).toEqual({ pitch: 69, spell: "A" });
+  expect(withAccidental(0, "C", key(0), "flat")).toBeUndefined();
+});
+
+test("a pitch is written the next way it can be, round to the first: with doubles only where no two others are", () => {
+  const round = (pitch: number, spell: string) => {
+    const seen = [spell];
+    for (let next = respelled(pitch, spell, key(0)); next !== spell; next = respelled(pitch, next, key(0))) seen.push(next);
+    return seen.sort();
+  };
+  expect(round(61, "C#")).toEqual(["C#", "Db"]);
+  expect(round(65, "F")).toEqual(["E#", "F"]);
+  expect(round(60, "C")).toEqual(["B#", "C"]);
+  expect(round(62, "D")).toEqual(["C##", "D", "Ebb"]);
+  expect(round(68, "G#")).toEqual(["Ab", "G#"]);
+});
+
+test("whatever a note is, its spelling changed names the same pitch, and an accidental or a step goes to the position it should", () => {
+  const clef = fc.constantFrom(...PITCHED_CLEFS);
+  const spelled = fc.option(fc.constantFrom("C", "C#", "Db", "D##", "Ebb", "E#", "Fb", "B#", "Cb"), { nil: undefined });
+  fc.assert(
+    fc.property(clef, fc.integer({ min: 0, max: 127 }), spelled, fc.integer({ min: -7, max: 7 }).map(key), fc.integer({ min: -9, max: 9 }), (on, pitch, spell, keySig, steps) => {
+      const line = lineOfPitch(on, pitch, spell, keySig);
+      expect(drawnAccidentalOf(pitch, respelled(pitch, spell, keySig))).toBeDefined();
+      expect(respelled(pitch, spell, keySig)).not.toBe(spell);
+      const above = pitchAbove(pitch, spell, keySig, steps);
+      if (above) expect(lineOfPitch(on, above.pitch, above.spell, keySig)).toBe(line - steps);
+      for (const accidental of ["sharp", "flat", "natural"] as const) {
+        const put = withAccidental(pitch, spell, keySig, accidental);
+        if (put) expect([lineOfPitch(on, put.pitch, put.spell, keySig), drawnAccidentalOf(put.pitch, put.spell)]).toEqual([line, { sharp: 1, flat: -1, natural: 0 }[accidental]]);
+      }
+    }),
+  );
 });

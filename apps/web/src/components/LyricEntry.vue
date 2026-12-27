@@ -12,13 +12,13 @@ const props = defineProps<{
   rect: Rect;
   /** The syllable the box holds when it opens on a beat; a new beat's when it goes on. */
   initial: string;
-  /** Which beat the box is on: when it changes, the box holds that beat's syllable. */
-  beatKey: string;
+  /** Counts the times the box is given a syllable: when it changes, the box holds `initial`, on the same beat too. */
+  turn: number;
   maxLength: number;
   label: string;
 }>();
-/** `key`: a key pressed, with what is typed; the page calls `preventDefault` on the keys it takes. `close`: the box was left. */
-const emit = defineEmits<{ key: [typed: string, event: KeyboardEvent]; close: [] }>();
+/** `key`: a key pressed, with what is typed; the page calls `preventDefault` on the keys it takes. `close`: the box was left, `left` when for another field or button, which has the keyboard now. */
+const emit = defineEmits<{ key: [typed: string, event: KeyboardEvent]; close: [left: boolean] }>();
 
 const input = ref<HTMLInputElement>();
 const value = ref(props.initial);
@@ -36,7 +36,7 @@ function selectAll(): void {
 }
 
 watch(
-  () => props.beatKey,
+  () => props.turn,
   async () => {
     value.value = props.initial;
     await nextTick();
@@ -59,7 +59,7 @@ onMounted(selectAll);
     :style="{ left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` }"
     @keydown="onKey"
     @pointerdown.stop
-    @blur="emit('close')"
+    @blur="emit('close', $event.relatedTarget !== null)"
   />
 </template>
 
@@ -77,5 +77,7 @@ onMounted(selectAll);
   color: var(--text);
   font: inherit;
   font-size: 0.875rem;
+  /* Unlike the score under it. */
+  user-select: text;
 }
 </style>

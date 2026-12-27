@@ -1,0 +1,252 @@
+// The palette and the properties panel (docs/spec/views.md, 3.2; docs/spec/commands.md, 5.4 and
+// section 6): each mark put on what is selected with a press, and the keyboard still on the score.
+// Keys and mouse are real ones; the page is read through `window.__studioTest` and the DOM only.
+import type { BeatJSON } from "@studio/score-model";
+
+import { ADMIN } from "./environment";
+import { allFull, beatsIn, cursorOf, drawn, loggedIn, openScore, pageErrors, press, scoreOf, seedScore, synced, written } from "./pages";
+import { expect, type Page, test } from "./test";
+
+const palette = (page: Page) => page.locator("[data-palette]");
+const tile = (page: Page, id: string) => palette(page).locator(`[data-tile="${id}"]`);
+const properties = (page: Page) => page.locator("[data-properties]");
+const row = (page: Page, id: string) => properties(page).locator(`[data-properties-row="${id}"]`);
+const scroller = (page: Page) => page.locator("[data-scroller]");
+
+/** Open a section of the palette that is folded away at first. */
+const unfold = (page: Page, section: string) => palette(page).locator(`[data-palette-section="${section}"] summary`).click();
+
+/** The marks of each beat of the melody's first bar, but its rhythm and notes. */
+async function marks(page: Page): Promise<Partial<BeatJSON>[]> {
+  const rhythm = new Set(["at", "value", "dots", "notes"]);
+  return beatsIn(await scoreOf(page), 1, 0).map((beat) => Object.fromEntries(Object.entries(beat).filter(([field]) => !rhythm.has(field))));
+}
+
+/** A page on a new score, a melody of four quarters in its second part, the cursor on the first. */
+async function onMelody(page: Page, title: string): Promise<void> {
+  const id = seedScore({ title, owner: ADMIN.username, bars: 6, parts: [{ name: "人聲 1", kind: "pitched" }] });
+  await openScore(page, id);
+  await press(page, "Alt+ArrowDown", "n", "5", "c", "d", "e", "f", "Escape", "Home");
+  expect(await cursorOf(page)).toMatchObject({ at: "0" });
+}
+
+test("dynamics, articulations, a fermata and a grace note from the palette go on the note selected, and a second press takes them off", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  await onMelody(page, "記號面板");
+  await page.locator("[data-toggle-palette]").click();
+  // Opened by its button it has the keyboard; back on the score, a press on a tile leaves it there.
+  await expect(palette(page).locator("input")).toBeFocused();
+  await scroller(page).focus();
+
+  await tile(page, "dynamic-f").click();
+  await expect(scroller(page)).toBeFocused();
+  await expect(tile(page, "dynamic-f")).toHaveAttribute("aria-pressed", "true");
+  await tile(page, "fermata").click();
+  await tile(page, "acciaccatura").click();
+  expect((await marks(page))[0]).toEqual({ dynamic: "f", fermata: true, grace: { type: "acciaccatura", notes: { n72: { spell: "C" } } } });
+  // One dynamic for another; the other kind of grace note for this one.
+  await tile(page, "dynamic-pp").click();
+  await tile(page, "appoggiatura").click();
+  expect((await marks(page))[0]).toMatchObject({ dynamic: "pp", grace: { type: "appoggiatura" } });
+  for (const id of ["dynamic-pp", "fermata", "appoggiatura"]) await tile(page, id).click();
+  expect(await marks(page)).toEqual([{}, {}, {}, {}]);
+
+  // Of the notes: accent, tenuto and marcato take each other's place, staccato stays beside them.
+  const note = async () => beatsIn(await scoreOf(page), 1, 0)[0]!.notes.n72;
+  for (const id of ["staccato", "accent", "tenuto"]) await tile(page, id).click();
+  expect(await note()).toEqual({ spell: "C", staccato: true, tenuto: true });
+  await tile(page, "marcato").click();
+  expect(await note()).toEqual({ spell: "C", staccato: true, marcato: true });
+  // The keyboard goes on where it was: the note is still the one selected.
+  await press(page, "Shift+S", "ArrowRight", "Control+d");
+  expect(await note()).toEqual({ spell: "C", marcato: true });
+  expect((await marks(page))[1]).toEqual({ dynamic: "pp" });
+  await allFull(page);
+  await synced(page);
+  await page.reload();
+  await drawn(page);
+  expect((await marks(page))[1]).toEqual({ dynamic: "pp" });
+  expect(errors).toEqual([]);
+});
+
+test("a dynamic over the beats selected goes on the first of them only, and a second press takes it off", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  await onMelody(page, "選取的力度");
+  await page.locator("[data-toggle-palette]").click();
+  await scroller(page).focus();
+  await press(page, "Shift+ArrowRight", "Shift+ArrowRight");
+  await tile(page, "dynamic-f").click();
+  await expect(tile(page, "dynamic-f")).toHaveAttribute("aria-pressed", "true");
+  expect(await marks(page)).toEqual([{ dynamic: "f" }, {}, {}, {}]);
+  await tile(page, "dynamic-f").click();
+  await expect(tile(page, "dynamic-f")).toHaveAttribute("aria-pressed", "false");
+  expect(await marks(page)).toEqual([{}, {}, {}, {}]);
+});
+
+test("a slur and a hairpin from the palette go over the beats selected, each one step of undo", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  await onMelody(page, "圓滑線與漸強");
+  await press(page, "F9");
+  await scroller(page).focus();
+  await press(page, "Shift+ArrowRight", "Shift+ArrowRight");
+  await tile(page, "slur").click();
+  // From each note to the next: the last of them starts none.
+  expect(await marks(page)).toEqual([{ slur: true }, { slur: true }, {}, {}]);
+  await tile(page, "crescendo").click();
+  expect(await marks(page)).toEqual([{ slur: true, hairpin: "crescendo" }, { slur: true, hairpin: "crescendo" }, { hairpin: "crescendo" }, {}]);
+  await expect(page.locator("[data-selection]")).toHaveCount(1);
+  await tile(page, "decrescendo").click();
+  expect((await marks(page)).map(({ hairpin }) => hairpin)).toEqual(["decrescendo", "decrescendo", "decrescendo", undefined]);
+  await press(page, "Control+z", "Control+z");
+  expect(await marks(page)).toEqual([{ slur: true }, { slur: true }, {}, {}]);
+  expect(errors).toEqual([]);
+});
+
+test("time and key signature, repeat, volta and clef from the palette go on the bars and the staff of the cursor", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  await onMelody(page, "小節的記號");
+  await press(page, "F9");
+  await scroller(page).focus();
+  for (const section of ["timeSigs", "keySigs", "repeats", "clefs"]) await unfold(page, section);
+  const bars = async () => (await scoreOf(page)).bars;
+
+  // From the third bar on, 3/4, and D major.
+  await scroller(page).focus();
+  await press(page, "Control+ArrowRight", "Control+ArrowRight");
+  await tile(page, "time-3-4").click();
+  expect((await bars()).map(({ timeSig }) => `${timeSig.numerator}/${timeSig.denominator}`)).toEqual(["4/4", "4/4", "3/4", "3/4", "3/4", "3/4"]);
+  await tile(page, "key-2").click();
+  expect((await bars()).map(({ keySig }) => keySig)).toEqual([undefined, undefined, { fifths: 2, mode: "major" }, undefined, undefined, undefined]);
+  await expect(scroller(page)).toBeFocused();
+  // In that key F is F♯, and three quarters fill the bar.
+  await press(page, "5", "f", "c", "e", "d");
+  expect(beatsIn(await scoreOf(page), 1, 2).map((beat) => Object.values(beat.notes)[0]!.spell)).toEqual(["F#", "C#", "E"]);
+  expect(written(await scoreOf(page), 1, 3)).toHaveLength(1);
+  await allFull(page);
+
+  // Bars three and four repeated, the fourth on the first pass and the fifth on the second.
+  await press(page, "Escape", "Control+Home", "Control+ArrowRight", "Control+ArrowRight", "Control+Shift+ArrowRight");
+  await tile(page, "repeat-2").click();
+  expect((await bars()).map(({ repeatStart, repeatEnd }) => [repeatStart, repeatEnd])).toEqual([[undefined, undefined], [undefined, undefined], [true, undefined], [undefined, 2], [undefined, undefined], [undefined, undefined]]);
+  await press(page, "Escape");
+  await tile(page, "volta-1").click();
+  await press(page, "Control+ArrowRight");
+  await tile(page, "volta-2").click();
+  expect((await bars()).map(({ voltas }) => voltas)).toEqual([undefined, undefined, undefined, [1], [2], undefined]);
+
+  // The clef of the staff: its notes keep their pitches.
+  const before = written(await scoreOf(page), 1, 0);
+  await tile(page, "clef-bass").click();
+  expect((await scoreOf(page)).parts[1]!.staves).toEqual([{ clef: "bass" }]);
+  expect(written(await scoreOf(page), 1, 0)).toEqual(before);
+  await synced(page);
+  await page.reload();
+  await drawn(page);
+  expect((await bars())[3]).toMatchObject({ voltas: [1], repeatEnd: 2 });
+  expect(errors).toEqual([]);
+});
+
+test("the palette is searched by name; Esc empties the search, then closes the palette", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  await onMelody(page, "搜尋記號");
+  await press(page, "F9");
+  const search = palette(page).locator("input");
+  await expect(search).toBeFocused();
+  // Letters and digits are the search's here, not notes: `f` finds forte, not the note F.
+  const before = await scoreOf(page);
+  await page.keyboard.type("ff");
+  await expect(tile(page, "dynamic-ff")).toBeVisible();
+  await expect(tile(page, "dynamic-pp")).toHaveCount(0);
+  expect(await scoreOf(page)).toEqual(before);
+  // On to the tile with the keyboard, and on with Enter.
+  await tile(page, "dynamic-ff").focus();
+  await page.keyboard.press("Enter");
+  expect((await marks(page))[0]).toEqual({ dynamic: "ff" });
+  await expect(tile(page, "dynamic-ff")).toBeFocused();
+  await search.focus();
+  await press(page, "Escape");
+  await expect(search).toHaveValue("");
+  await expect(tile(page, "dynamic-pp")).toBeVisible();
+  await press(page, "Escape");
+  await expect(palette(page)).toHaveCount(0);
+  await expect(scroller(page)).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test("the properties of a note of a TAB: its fret typed, a technique, a bend and how far it goes, a harmonic", async ({ browser }) => {
+  const id = seedScore({ title: "屬性面板 TAB", owner: ADMIN.username, bars: 4 });
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  await openScore(page, id);
+  await press(page, "5", "ArrowRight", "7", "Escape", "Home");
+  const note = async () => beatsIn(await scoreOf(page), 0, 0)[0]!.notes.s1;
+  const fret = properties(page).locator('input[name="fret"]');
+  await expect(fret).toHaveValue("5");
+  await fret.fill("9");
+  await fret.press("Enter");
+  expect(await note()).toEqual({ fret: 9 });
+  // One no guitar has is not set.
+  await fret.fill("99");
+  await fret.press("Enter");
+  await expect(fret).toHaveValue("9");
+  expect(await note()).toEqual({ fret: 9 });
+
+  await row(page, "techniques").locator('[data-tile="vibrato"]').click();
+  await row(page, "bends").locator('[data-tile="bend-bend"]').click();
+  await properties(page).locator('select[name="bend"]').selectOption("4");
+  expect(await note()).toEqual({ fret: 9, vibrato: true, bend: { type: "bend", semitones: 4 } });
+  await row(page, "bends").locator('[data-tile="bend-preBend"]').click();
+  expect(await note()).toEqual({ fret: 9, vibrato: true, bend: { type: "preBend", semitones: 4 } });
+  await row(page, "bends").locator('[data-tile="bend-preBend"]').click();
+  await row(page, "harmonics").locator('[data-tile="harmonic-pinch"]').click();
+  expect(await note()).toEqual({ fret: 9, vibrato: true, harmonic: "pinch" });
+
+  // The panel follows the cursor, and tells where two notes selected differ.
+  await scroller(page).focus();
+  await press(page, "ArrowRight");
+  await expect(fret).toHaveValue("7");
+  await press(page, "Shift+ArrowLeft");
+  await expect(fret).toHaveCount(0);
+  await expect(row(page, "techniques").locator('[data-tile="vibrato"]')).toHaveAttribute("aria-pressed", "mixed");
+  await expect(row(page, "harmonics").locator("[data-mixed]")).toBeVisible();
+  await row(page, "strokes").locator('[data-tile="stroke-down"]').click();
+  expect(beatsIn(await scoreOf(page), 0, 0).map((beat) => beat.stroke)).toEqual(["down", "down"]);
+  expect(errors).toEqual([]);
+});
+
+test("the properties of a beat of a staff: its length and dots, text and lyric, each a change of the beat selected; of a bar, its tempo", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  await onMelody(page, "屬性面板拍點");
+  await expect(properties(page).locator("[data-properties-note]")).toHaveText("C5");
+  // An eighth: a rest is left after it.
+  await row(page, "values").locator('[data-tile="note-8"]').click();
+  expect(written(await scoreOf(page), 1, 0).slice(0, 1)).toEqual(["0 8 n72"]);
+  await allFull(page);
+  await row(page, "values").locator('[data-tile="note-4"]').click();
+  // Dotted, over the start of the note after it.
+  await row(page, "dots").locator('[data-tile="dot"]').click();
+  expect(written(await scoreOf(page), 1, 0).slice(0, 2)).toEqual(["0 4. n72", "3/8 8 n74"]);
+  await allFull(page);
+
+  const text = properties(page).locator('input[name="beatText"]');
+  await text.fill("Am7");
+  await text.press("Enter");
+  const lyric = properties(page).locator('input[name="beatLyric"]');
+  await lyric.fill("啦");
+  // Left without Enter, by a click on the score, it is applied where the cursor was.
+  const box = (await page.locator("[data-append-bar]").boundingBox())!;
+  await page.mouse.click(box.x + box.width * 2, box.y + 60);
+  expect((await marks(page))[0]).toEqual({ text: "Am7", lyric: "啦" });
+
+  const tempo = properties(page).locator('[data-panel-tempo] input[name="tempo"]');
+  await tempo.fill("96");
+  await tempo.press("Enter");
+  expect((await scoreOf(page)).bars[0]!.tempo).toBe(96);
+  await synced(page);
+  expect(errors).toEqual([]);
+});

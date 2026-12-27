@@ -40,8 +40,8 @@ interface Heard {
   text: string | null;
 }
 
-const COPIED = 'sheet-thief-studio/fragment@1\n{"check":"#52 copy"}';
-const CUT = 'sheet-thief-studio/fragment@1\n{"check":"#52 cut"}';
+const COPIED = 'sheet-thief-studio/fragment@2\n{"check":"#52 copy"}';
+const CUT = 'sheet-thief-studio/fragment@2\n{"check":"#52 cut"}';
 
 /** Whether `paste` reads what `copy` and `cut` wrote here: not in Playwright's WebKit for Windows (see above). */
 function roundTrips(browserName: string): boolean {
@@ -160,13 +160,13 @@ test("bars 1–2 copied in one score and pasted at bar 5 of another are the same
   expect(errors).toEqual([]);
 });
 
-test("three beats cut are cleared, and pasted elsewhere are inserted; each is one undo step", async ({ browser, browserName }) => {
+test("three beats cut are cleared, and pasted elsewhere are written over what is there; each is one undo step", async ({ browser, browserName }) => {
   const id = seedScore({ title: runName("剪下拍點"), owner: ADMIN.username, bars: 4 });
   const page = await loggedIn(browser, ADMIN);
   const errors = pageErrors(page);
   await openScore(page, id);
-  await typeBars(page, [[1, 2, 3]]);
-  await page.keyboard.press("Home");
+  await typeBars(page, [[1, 2, 3], [9, 9]]);
+  await page.keyboard.press("Control+ArrowLeft");
   await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("Control+KeyX");
@@ -178,11 +178,11 @@ test("three beats cut are cleared, and pasted elsewhere are inserted; each is on
   if (roundTrips(browserName)) {
     await expect.poll(() => fretsIn(page, 1)).toEqual([1, 2, 3]);
     await page.keyboard.press("Control+KeyZ");
-    await expect.poll(() => fretsIn(page, 1)).toEqual([]);
+    await expect.poll(() => fretsIn(page, 1)).toEqual([9, 9]);
     expect(await fretsIn(page, 0)).toEqual([undefined, undefined, undefined]);
   } else {
     await expect(page.getByText(strings.score.clipboard.refused.nothing)).toBeVisible();
-    expect(await fretsIn(page, 1)).toEqual([]);
+    expect(await fretsIn(page, 1)).toEqual([9, 9]);
   }
   await page.keyboard.press("Control+KeyZ");
   await expect.poll(() => fretsIn(page, 0)).toEqual([1, 2, 3]);

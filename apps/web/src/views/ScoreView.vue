@@ -14,7 +14,7 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { AppButton, AppConfirmDialog } from "@karyl-chan/ui";
 import { type ClosedNotice, type CollabTicket, type PhraseSummary, type Role, scoreDetails } from "@studio/contracts";
-import { createEditorSession, decideView, type EditorSession, keyNameOf, type LocalPresence, pageEffectOf, type TextRequest, type View } from "@studio/score-editor";
+import { createEditorSession, decideView, type EditorSession, type SessionHint, textEntryEffectOf, type View } from "@studio/score-editor";
 import {
   barsWithContent,
   canAddPart,
@@ -27,7 +27,6 @@ import {
   type Flag,
   flagsOf,
   type FlagStop,
-  type KeySignature,
   MAX_BEAT_TEXT,
   MAX_LYRIC,
   metaOf,
@@ -37,14 +36,13 @@ import {
   type PartPresetId,
   type PitchedClef,
   readScore,
-  type RepeatChange,
   type ScoreChange,
   type ScoreJSON,
+  selectedBarIds,
   stillAt,
-  type TimeSignature,
 } from "@studio/score-model";
 import { createAlphaTabEngine, type PartMix, type Rect, type ScoreEngine, sharesChannels } from "@studio/score-render";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { RouterLink } from "vue-router";
 import * as Y from "yjs";
 
@@ -53,30 +51,36 @@ import { ApiError, collabUrl, get, guestTicketFor, newCollabTicket, refusal } fr
 import { barPanelOf } from "../barPanel";
 import { listenToClipboard } from "../clipboard";
 import AppHeader from "../components/AppHeader.vue";
-import BarPanel from "../components/BarPanel.vue";
 import DisplayControls from "../components/DisplayControls.vue";
 import ExportMenu from "../components/ExportMenu.vue";
 import DrawFailed from "../components/DrawFailed.vue";
+import DrumPads from "../components/DrumPads.vue";
 import FlagControls from "../components/FlagControls.vue";
 import InlineTextEntry from "../components/InlineTextEntry.vue";
 import LyricEntry from "../components/LyricEntry.vue";
 import MixerControls from "../components/MixerControls.vue";
+import NoteToolbar from "../components/NoteToolbar.vue";
+import PalettePanel from "../components/PalettePanel.vue";
 import PartPanel from "../components/PartPanel.vue";
 import PhraseSidebar from "../components/PhraseSidebar.vue";
 import PlayerControls from "../components/PlayerControls.vue";
+import PropertiesPanel from "../components/PropertiesPanel.vue";
 import SavePhraseDialog from "../components/SavePhraseDialog.vue";
+import ScoreCursor from "../components/ScoreCursor.vue";
 import TitleEditor from "../components/TitleEditor.vue";
 import { canType, isNarrow, keyPlatform } from "../device";
 import { drawFailure } from "../drawFailure";
 import { drawnScore } from "../drawnScore";
 import { type DisplayOptions, loadDisplay, loadNarrowPart, saveDisplay, saveNarrowPart, shownParts } from "../display";
+import { useEditorOverlay } from "../editorOverlay";
+import { useEditorPanels } from "../editorPanels";
+import { pageKeys, useEditorState, useToolFocus } from "../editorState";
 import { type ExportFormat, exportedFile, saveFile } from "../exportFile";
-import { useLyricEntry } from "../lyricEntry";
 import { measureEditView } from "../measureHook";
 import { lockWhenReadOnly, stopWhenClosed } from "../notices";
 import { partMix, type PlaybackOptions, saveMix, savePlayback, type ScoreMix, startPlayback } from "../mixer";
 import { type DropSpot, dropSpotOf, phraseContents } from "../phraseSidebar";
-import { clearOf, entryRect, FLAG_STROKE, flagMarksOf, type FlagMark, STRUCTURE_STROKE, structuralEnds, structureBoxesOf } from "../overlay";
+import { barsOfPart, FLAG_STROKE, flagMarksOf, type FlagMark, STRUCTURE_STROKE } from "../overlay";
 import { hasOwnKeys } from "../ownKeys";
 import { joinPresence, localStateOf, membersOf, type Peer, type PeerMark, peerMarksOf, type PresenceLink, selectionBoxes, TAG } from "../presence";
 import { barsToSave, type BarsToSave } from "../savePhrase";
@@ -87,6 +91,7 @@ import { useSessionStore } from "../stores/session";
 import type { RestoreTarget } from "../restore";
 import { followTheme, scoreFontOf } from "../scoreColors";
 import { useScorePlayback } from "../scorePlayback";
+import { useScorePointer } from "../scorePointer";
 import { exposeForTests } from "../testHook";
 import NotFoundView from "./NotFoundView.vue";
 import { fontDirectory, soundFontUrl } from "../served";
@@ -227,62 +232,56 @@ function focusScore(): void {
 const score = shallowRef<ScoreJSON | null>(null);
 /** The parts of the score, to choose from. */
 const parts = computed(() => score.value?.parts ?? []);
-/** Where the cursor is drawn, out of the reserved areas; null when its place is not drawn. */
-const cursorRect = shallowRef<Rect | null>(null);
-/** Where the selection is drawn, out of the reserved areas: a box for each system it is on. */
-const selectionRects = shallowRef<Rect[]>([]);
 /** What is wrong in the score, recomputed from the whole score at every change, never stored (docs/spec/flags.md, section 3). */
 const flags = shallowRef<Flag[]>([]);
 /** Where the flags of the parts shown are drawn, out of the reserved areas: a box on a bar, a mark on a note. */
 const flagMarks = shallowRef<FlagMark[]>([]);
-/** Where F8 or the toolbar's button last took the cursor, while it is still there. */
+/** Where the next flag's key or button last took the cursor, while it is still there. */
 const flagStop = shallowRef<FlagStop | null>(null);
-/** The key of the toolbar's next-flag button, as this platform names it. */
-const nextFlagKey = keyNameOf("nextFlag", keyPlatform());
-/** The keys of the toolbar's buttons of bars, as this platform names them (docs/spec/keymap.md, section 7). */
-const barKeys = {
-  insert: keyNameOf("insertBarBefore", keyPlatform()),
-  remove: keyNameOf("deleteBars", keyPlatform()),
-  panel: keyNameOf("barPanel", keyPlatform()),
-  phrases: keyNameOf("phraseSidebar", keyPlatform()),
-};
-/** Where the bars a structural command works on are drawn, dashed over every part, out of the reserved areas. */
-const structureRects = shallowRef<Rect[]>([]);
+/** What the session tells, and what the toolbar, the panels and the keys do with it. */
+const { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents } = useEditorState({
+  session: () => session,
+  score,
+  platform: keyPlatform(),
+});
+/** A press in the note toolbar, on the drum pads or on a button of the palette or the properties. */
+const { runTool, onToolClick, onPanelClick } = useToolFocus(run, focusScore);
 /**
- * The one panel at the side of the score, null while none is: the panel of the cursor's bar
- * (docs/spec/commands.md, section 6), the panel of the parts (7.1 and 7.2) and the phrase sidebar
- * (docs/spec/phrases.md, section 6) in the editable view only; the mixer in any view but the narrow
- * Read view, whose drawer has it.
+ * The panels: the palette, the properties and the drum pads in the editable view only, and at the
+ * right in place of the properties the panel of the parts (docs/spec/commands.md, 7.1 and 7.2) and
+ * the phrase sidebar (docs/spec/phrases.md, section 6), in the editable view too, or the mixer, in
+ * any view but the narrow Read view, whose drawer has it.
  */
-type SidePanel = "bar" | "parts" | "mixer" | "phrases";
-const side = ref<SidePanel | null>(null);
-const panelOpen = computed(() => side.value === "bar");
+const { side, propertiesOpen, paletteOpen, drumPadsOpen, onDrums, toggleProperties, closeProperties, togglePalette, closePalette, toggleDrumPads, closeDrumPads, toggleSide, closeSide } = useEditorPanels({
+  editable: () => view.value === "editable",
+  kind: () => cursorKind.value,
+  inputting: () => inputting.value,
+  properties: useTemplateRef<InstanceType<typeof PropertiesPanel>>("propertiesPanel"),
+  palette: useTemplateRef<InstanceType<typeof PalettePanel>>("palettePanel"),
+  focusScore,
+});
 const partsOpen = computed(() => side.value === "parts");
 const mixerOpen = computed(() => side.value === "mixer");
 const sidebarOpen = computed(() => side.value === "phrases");
+const mixerPanel = useTemplateRef<HTMLElement>("mixerPanel");
 
-/** Open a panel at the side of the score, closing the one open there: the structural boxes follow the bar's panel. */
-function openSide(panel: SidePanel): void {
-  side.value = panel;
-  placeCursor();
+/** A panel only the editable view has, by its button or its key. */
+function toggleEditSide(panel: "parts" | "phrases"): void {
+  if (view.value === "editable") toggleSide(panel);
 }
 
-/** Close the panel at the side, the keyboard back on the score. */
-function closeSide(): void {
-  side.value = null;
-  focusScore();
+/** The mixer by its button or its key: opened, it has the keyboard. The narrow Read view has it in its drawer. */
+function toggleMixer(): void {
+  if (view.value === null || narrow.value) return;
+  toggleSide("mixer");
+  if (mixerOpen.value) void nextTick(() => mixerPanel.value?.focus());
 }
 
-/**
- * A toolbar's button, or F2 for the bar's panel and F4 for the phrase sidebar: a panel only the
- * editable view has opens, the keyboard going to it (the sidebar's search box), or closes, the
- * keyboard back on the score.
- */
-function toggleEditSide(panel: Exclude<SidePanel, "mixer">): void {
-  if (view.value !== "editable") return;
-  if (side.value !== panel) openSide(panel);
-  else if (panel === "bar") closePanel();
-  else closeSide();
+/** Esc in the mixer closes it, as it does every panel. */
+function onMixerKey(event: KeyboardEvent): void {
+  if (textEntryEffectOf(event, keyPlatform()) !== "cancelEntry") return;
+  event.preventDefault();
+  closeSide();
 }
 
 /** The other tabs on the score (docs/spec/views.md, section 8); never any for a guest, who takes no part in the presence. */
@@ -291,21 +290,24 @@ const peers = shallowRef<Peer[]>([]);
 const peerMarks = shallowRef<PeerMark[]>([]);
 /** The members present, each once however many tabs they have open; not oneself. */
 const members = computed(() => membersOf(peers.value, account.me?.accountId ?? null));
-/** The cursor and the selection as of the session's last word, for what is shown of them outside the overlay. */
-const presence = shallowRef<LocalPresence>({ cursor: null, selection: null });
 /** The areas no overlay may cover, as of the last drawing; each gets an invisible marker, for the e2e tests. */
 const reserved = shallowRef<Rect[]>([]);
-/** The box the text of a beat is typed in, while Enter has it open: what it asked for and where it is. */
-const textEntry = shallowRef<{ request: TextRequest; rect: Rect } | null>(null);
-/** Lyrics mode, while Shift+Enter has it open (docs/spec/keymap.md, 6.2): its box below the beat sung. */
-const lyrics = useLyricEntry({
-  session: () => session,
-  boundsOf: (cursor) => engine?.renderer.boundsOf(cursor) ?? null,
+/** The session of the edit views, which have a cursor; not that of the Read view, which only undoes. */
+const editSession = (): EditorSession | undefined => (editing.value ? session : undefined);
+/** One's own cursor and selection over the score, and the boxes typed in over it. */
+const overlay = useEditorOverlay({ session: editSession, renderer: () => engine?.renderer, reserved: () => reserved.value, scroller, tell: say, focusScore });
+const { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, onPropertiesFocus, closeText, lyrics } = overlay;
+const { request: lyricRequest, turn: lyricTurn, rect: lyricRect } = lyrics;
+/** The mouse on the score: a click selects, or in input mode writes the note shown under the pointer. */
+const { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePreview } = useScorePointer({
+  session: editSession,
+  renderer: () => engine?.renderer,
+  score,
+  scroller,
+  host,
   reserved: () => reserved.value,
-  tell: say,
-  done: focusScore,
+  focusScore,
 });
-const { request: lyricRequest, rect: lyricRect } = lyrics;
 const {
   playerState,
   stopped,
@@ -378,21 +380,27 @@ const measurement = measureEditView({
 
 /** Draw the cursor and the selection again, where they are now: when they moved, or after a drawing. */
 function placeCursor(): void {
-  if (engine === undefined || !editing.value) return;
-  const at = session?.cursor ?? null;
-  const rect = at && engine.renderer.boundsOf(at);
-  cursorRect.value = rect && clearOf(rect, reserved.value);
-  const selection = session?.selection ?? null;
-  // Cut only where it is under a reserved area: the boxes of the other bars of a system keep their height.
-  selectionRects.value = selection === null ? [] : selectionBoxes(engine.renderer, selection, reserved.value);
-  structureRects.value = structureBoxesOf(engine.renderer, structuralEnds(selection, at, panelOpen.value), reserved.value);
-  lyrics.place();
+  overlay.place();
   updateLoop();
 }
 
+// Closed with the keyboard in it, the panel leaves no bars outlined.
+watch(propertiesOpen, (open) => {
+  if (!open) onPropertiesFocus();
+});
+
+// The pads take their room from the score, which then keeps the cursor in sight.
+watch(
+  drumPadsOpen,
+  (open) => {
+    if (open && !isFollowing()) reveal(overlay.shownRect());
+  },
+  { flush: "post" },
+);
+
 /**
- * Draw the other tabs again: when their presence changed, or after a drawing, their anchors
- * placed in the score as it is now (a beat another member removed, a bar deleted).
+ * Draw the other tabs again: when their presence changed, or after a drawing, their places
+ * settled in the score as it is now (a beat written over, a bar deleted).
  */
 function placePeers(): void {
   peerMarks.value = engine === undefined ? [] : peerMarksOf(engine.renderer, doc, peers.value, reserved.value);
@@ -421,10 +429,10 @@ const loopText = computed(() => {
   if (!editing.value || json === null) return null;
   const selection = presence.value.selection;
   if (selection === null) return text.mixer.loopNone;
-  const numberOf = (barId: string) => json.bars.findIndex((bar) => bar.id === barId) + 1;
-  if (selection.kind === "beats") return text.mixer.loopBeats(numberOf(selection.barId));
-  const [first, last] = [numberOf(selection.anchorBarId), numberOf(selection.focusBarId)].sort((a, b) => a - b);
-  return text.mixer.loopBars(first!, last!);
+  const barIds = selectedBarIds(json, selection);
+  const first = json.bars.findIndex((bar) => bar.id === barIds[0]) + 1;
+  const range = [first, first + barIds.length - 1] as const;
+  return selection.kind === "beats" ? text.mixer.loopBeats(...range) : text.mixer.loopBars(...range);
 });
 
 /** The parts as the mixer lists them, and whether each shares its channels with another (playback.md, section 5). */
@@ -432,12 +440,6 @@ const mixerParts = computed(() => {
   const shared = sharesChannels(parts.value.map((part) => part.kind));
   return parts.value.map((part, index) => ({ id: part.id, name: part.name, shared: shared[index] === true }));
 });
-
-/** The toolbar's button: the mixer opens at the side of the score, alone there, or closes. */
-function toggleMixer(): void {
-  if (mixerOpen.value) closeSide();
-  else openSide("mixer");
-}
 
 function onPartMix(partId: string, change: Partial<PartMix>): void {
   const next = { ...partMix(mix.value, partId), ...change };
@@ -464,9 +466,8 @@ function onPlayback(change: Partial<PlaybackOptions>): void {
   if (change.whilePlaying !== undefined) sound?.setMode(change.whilePlaying);
 }
 
-
-/** What the panel shows: the cursor's bar, the bars a selection names, its time signature and tempo; null while it is closed. */
-const panel = computed(() => (panelOpen.value && score.value !== null ? barPanelOf(score.value, presence.value) : null));
+/** What the properties panel shows of the cursor's bar, or of the bars selected; null while it is closed. */
+const bar = computed(() => (propertiesOpen.value && score.value !== null ? barPanelOf(score.value, presence.value) : null));
 
 /** The part the member asked to delete, while the page asks them first; null otherwise. */
 const deleting = ref<string | null>(null);
@@ -556,7 +557,7 @@ function spotAt(event: DragEvent): DropSpot | null {
   const phrase = dragged.value;
   if (phrase === null || engine === undefined || host.value === undefined || score.value === null) return null;
   const box = host.value.getBoundingClientRect();
-  return dropSpotOf(score.value, engine.renderer.hitTest(event.clientX - box.left, event.clientY - box.top), phrase);
+  return dropSpotOf(score.value, engine.renderer.hitTest(event.clientX - box.left, event.clientY - box.top)?.cursor ?? null, phrase);
 }
 
 /**
@@ -573,10 +574,8 @@ function onDragOver(event: DragEvent): void {
   const before = dropSpot.value;
   if (spot !== null && before !== null && spot.partId === before.partId && spot.barId === before.barId) return;
   dropSpot.value = spot;
-  dropRects.value =
-    spot === null || engine === undefined
-      ? []
-      : selectionBoxes(engine.renderer, { kind: "bars", partId: spot.partId, anchorBarId: spot.barId, focusBarId: spot.last }, reserved.value);
+  const part = parts.value.find(({ id }) => id === spot?.partId);
+  dropRects.value = spot === null || part === undefined || engine === undefined ? [] : selectionBoxes(engine.renderer, barsOfPart(part, spot.barId, spot.last), reserved.value);
 }
 
 /** Out of the score, not into something on it. */
@@ -683,47 +682,13 @@ function onPhraseSaved(name: string): void {
   closeSavePhrase();
 }
 
-/** The bar's panel closed: the structural boxes follow it. */
-function closePanel(): void {
-  side.value = null;
-  placeCursor();
-  focusScore();
-}
-
-function onTimeSig(timeSig: TimeSignature): void {
-  session?.setTimeSig(timeSig);
-}
-
-function onTempo(tempo: number | null): void {
-  session?.setTempo(tempo);
-}
-
-function onKeySig(keySig: KeySignature | null): void {
-  session?.setKeySig(keySig);
-}
-
-function onSection(section: string | null): void {
-  session?.setSection(section);
-}
-
-function onRepeat(change: RepeatChange): void {
-  session?.setRepeat(change);
-}
-
-function onVoltas(passes: number[]): void {
-  session?.setVoltas(passes);
-}
-
-function onAnacrusis(): void {
-  session?.toggleAnacrusis();
-}
-
 /** Draw the overlay again after a drawing: the reserved areas, and where the flags are, change only then. */
 function updateOverlay(): void {
   if (engine === undefined) return;
   reserved.value = engine.renderer.reservedRects();
-  flagMarks.value = flagMarksOf(engine.renderer, flags.value, shown.value, reserved.value);
+  flagMarks.value = flagMarksOf(engine.renderer, flags.value, parts.value.filter(({ id }) => shown.value.includes(id)), reserved.value);
   placeCursor();
+  updatePreview();
   placePeers();
   showPlayback(engine.player.position.tick);
 }
@@ -764,7 +729,7 @@ function draw(change: ScoreChange): void {
     shown.value = partsToShow(json);
     engine.renderer.setScore(json, shown.value);
     sound?.remade();
-    keepCursorShown();
+    session?.hide(partsHidden());
     return;
   }
   engine.renderer.patchBars(json, [...change.barIds]);
@@ -799,14 +764,12 @@ function showChosenParts(): void {
   if (next.join() === shown.value.join()) return;
   shown.value = next;
   engine.renderer.showParts(next);
-  keepCursorShown();
+  session?.hide(partsHidden());
 }
 
-/** A cursor in a part no longer shown goes to the same bar of the first part shown: it is typed on where it is seen. */
-function keepCursorShown(): void {
-  const at = session?.cursor;
-  if (session === undefined || at == null || shown.value.includes(at.partId) || score.value === null) return;
-  session.moveTo(firstCursor(score.value, shown.value[0], at.barId));
+/** The parts not shown: the session moves to none of them and changes none, for the member would not see it (docs/spec/views.md, section 6). */
+function partsHidden(): string[] {
+  return parts.value.map((part) => part.id).filter((id) => !shown.value.includes(id));
 }
 
 function saveOptions(): void {
@@ -838,60 +801,52 @@ function onNarrowPart(event: Event): void {
   showChosenParts();
 }
 
-/** The cursor moved off the flag F8 stopped at, or the flag was fixed: its words go. */
+/** The cursor moved off the flag it was taken to, or the flag was fixed: its words go. */
 function forgetStaleStop(): void {
   if (!stillAt(flagStop.value, session?.cursor ?? null, flags.value)) flagStop.value = null;
 }
 
 /**
- * F8, or the toolbar's button: the cursor goes to the next flag of the parts shown (docs/spec/
+ * Shift+F8, or the toolbar's button: the cursor goes to the next flag of the parts shown (docs/spec/
  * flags.md, section 4), and the page with it, as after any key.
  */
 function goToNextFlag(): void {
   stopFollowing();
-  if (session === undefined || score.value === null) return;
+  if (!editing.value || session === undefined || score.value === null) return;
+  // Before the cursor moves: a field of the properties is applied to the beat it was typed for.
+  focusScore();
   const stop = nextFlag(score.value, flags.value, session.cursor, { stopped: flagStop.value, partIds: shown.value });
   if (stop === null) return;
   flagStop.value = stop;
   session.moveTo(stop.cursor);
 }
 
-/** Enter on a beat: a box for its text opens below the cursor, out of the reserved areas (docs/spec/views.md, section 9). */
-function openText(request: TextRequest): void {
-  const at = cursorRect.value;
-  if (at !== null) textEntry.value = { request, rect: entryRect(at, reserved.value) };
-}
-
-/** The box of a beat's text is closed, its text saved or not: the score has the keyboard again. */
-function closeText(text: string | null): void {
-  const entry = textEntry.value;
-  textEntry.value = null;
-  if (entry !== null && text !== null) session?.setText(entry.request.cursor, text);
-  focusScore();
+/** Tell the member why a command did nothing, or not all of it. */
+function tellHint(hint: SessionHint): void {
+  notice.value = text.hints[hint];
 }
 
 function startEditing(json: ScoreJSON): void {
-  session = createEditorSession(doc, { platform: keyPlatform(), cursor: firstCursor(json, shown.value[0]), readOnly: view.value === "readOnlyEdit" });
-  presence.value = session.presence();
-  session.onPresence((now) => {
-    presence.value = now;
+  session = createEditorSession(doc, { platform: keyPlatform(), cursor: firstCursor(json, shown.value[0]), hidden: partsHidden(), readOnly: view.value === "readOnlyEdit" });
+  follow(session);
+  session.onPresence(() => {
     tellPresence();
-    // A cursor that fell back to the start of the score may land in a part the member hid.
-    keepCursorShown();
     forgetStaleStop();
     placeCursor();
     cursorMoved();
     // While playback is followed, the page stays with it (a click moves the cursor where the member looks).
-    if (!isFollowing()) reveal(cursorRect.value);
+    if (!isFollowing()) reveal(overlay.shownRect());
+  });
+  session.onInput(() => {
+    overlay.place();
+    updatePreview();
   });
   session.onRefused(() => {
     const why = whyRefused(readOnlyBecause, mayChange());
     notice.value = why === "viewer" ? text.viewerCannotEdit : text.readOnly[why];
   });
-  session.onHint((hint) => {
-    notice.value = text.hints[hint];
-  });
-  session.onEditText(openText);
+  session.onHint(tellHint);
+  session.onEditText(overlay.openText);
   session.onEditLyric(lyrics.open);
   tellPresence();
   // The first drawing may be laid out already: the cursor it starts with is drawn now.
@@ -910,53 +865,44 @@ function start(): void {
   }
   // The Read view of an Owner or an Editor (a device that cannot be typed on): a session with no
   // cursor, for a version restored here to be undone and done again by key (docs/spec/collab.md, 8.5).
-  if (mayChange() && readOnlyBecause === null) session = createEditorSession(doc, { platform: keyPlatform(), cursorless: true });
+  if (mayChange() && readOnlyBecause === null) {
+    session = createEditorSession(doc, { platform: keyPlatform(), cursorless: true });
+    session.onHint(tellHint);
+  }
   // Space plays and pauses in the Read view too.
   focusScore();
 }
 
+/** The keys that are the page's own, wherever in it they are pressed. */
+const onPageKey = pageKeys(keyPlatform(), () => cursorKind.value, {
+  playPause: togglePlay,
+  nextFlag: goToNextFlag,
+  properties: toggleProperties,
+  palette: togglePalette,
+  drumPads: toggleDrumPads,
+  mixer: toggleMixer,
+  partsPanel: () => toggleEditSide("parts"),
+  phraseSidebar: () => toggleEditSide("phrases"),
+});
+
 function onKey(event: KeyboardEvent): void {
   // A button on the page (+bar, the retry) has its own keys.
-  if (hasOwnKeys(event)) return;
-  const pageEffect = pageEffectOf(event, keyPlatform());
-  if (pageEffect === "playPause") {
-    event.preventDefault();
-    if (!event.repeat) togglePlay();
-    return;
-  }
-  if (pageEffect === "nextFlag") {
-    event.preventDefault();
-    goToNextFlag();
-    return;
-  }
-  if (pageEffect === "barPanel") {
-    event.preventDefault();
-    toggleEditSide("bar");
-    return;
-  }
-  if (pageEffect === "phraseSidebar") {
-    event.preventDefault();
-    toggleEditSide("phrases");
-    return;
-  }
+  if (hasOwnKeys(event) || onPageKey(event, true)) return;
   stopFollowing();
   const measured = measurement.key(event);
-  const handled = session?.press(event) ?? false;
-  if (handled) event.preventDefault();
+  const handled = press(event);
+  if (handled) {
+    event.preventDefault();
+    // Another fret or piece may be what a click writes now, though nothing was drawn anew.
+    updatePreview();
+  }
   measured(handled);
 }
 
-/** A click on the score only moves the cursor (docs/spec/views.md, section 2); playback goes on where it is. */
-function onPointer(event: PointerEvent): void {
-  // The main button only: not a right click for the context menu. Not on the scroller itself
-  // either: that is its scroll bar, or the room around the page.
-  if (event.button !== 0 || event.target === scroller.value) return;
-  // A button on the page (+bar) is not the score.
-  if (event.target instanceof Element && event.target.closest("button") !== null) return;
-  if (!editing.value || session === undefined || engine === undefined || host.value === undefined) return;
-  const box = host.value.getBoundingClientRect();
-  const hit = engine.renderer.hitTest(event.clientX - box.left, event.clientY - box.top);
-  if (hit) session.moveTo(hit);
+/** The drawing moves under the pointer, which is then on another place. */
+function onScoreScroll(): void {
+  hidePreview();
+  onScroll();
 }
 
 function dismissNotice(): void {
@@ -1000,7 +946,6 @@ function lockReadOnly(reason: ReadOnlyReason): void {
   if (view.value !== null) view.value = openedView(view.value, reason);
 }
 
-/** Closed once: the provider goes at once, so that nothing more of this document reaches the server; ScorePage does the rest. */
 /** The provider goes, destroyed once the current call is over: not from within its own call (the ticket is asked for by it). */
 function dropProvider(): void {
   const dropped = provider;
@@ -1009,6 +954,7 @@ function dropProvider(): void {
 }
 
 let closed = false;
+/** Closed once: the provider goes at once, so that nothing more of this document reaches the server; ScorePage does the rest. */
 function close(closing: Closing): void {
   if (closed) return;
   closed = true;
@@ -1199,8 +1145,8 @@ defineExpose({
     aside = true;
     stop();
     deleting.value = null;
-    textEntry.value = null;
-    lyrics.drop();
+    overlay.dropEntries();
+    hidePreview();
     tellPresence();
   },
   /** Back from the versions page: in the presence as before, and the score has the keyboard again. */
@@ -1234,7 +1180,7 @@ onBeforeUnmount(() => {
   <NotFoundView v-if="notFound" />
   <template v-else>
     <AppHeader />
-    <main class="score" :data-view="view" :data-layout="view && (narrow ? 'narrow' : 'wide')">
+    <main class="score" :data-view="view" :data-layout="view && (narrow ? 'narrow' : 'wide')" :data-input-mode="editing ? input.mode : undefined" @keydown="onPageKey($event, false)">
       <header class="score__toolbar">
         <!-- Which score, and who is on it: the score's own line. -->
         <div class="score__identity">
@@ -1267,7 +1213,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="score__group" role="group" :aria-label="text.toolbar.view">
               <DisplayControls :parts="parts" :hidden="display.hidden" :scale="display.scale" @hide="onHide" @scale="onScale" />
-              <AppButton variant="ghost" size="sm" data-toggle-mixer :aria-pressed="mixerOpen" :title="text.mixer.openTitle" @click="toggleMixer">
+              <AppButton variant="ghost" size="sm" data-toggle-mixer :aria-pressed="mixerOpen" :title="text.mixer.openKey(keyOf('mixer'))" @click="toggleMixer">
                 {{ text.mixer.open }}
               </AppButton>
               <ExportMenu v-if="!isGuest && score" @export="onToolbar(() => exportAs($event))" />
@@ -1275,19 +1221,25 @@ onBeforeUnmount(() => {
           </template>
           <div v-if="view === 'editable' || editing" class="score__group" role="group" :aria-label="text.toolbar.edit">
             <div v-if="view === 'editable'" class="score__bars">
-              <AppButton variant="ghost" size="sm" data-insert-bar :title="text.bars.insertKey(barKeys.insert)" @click="onToolbar(() => session?.insertBar('before'))">
+              <AppButton variant="ghost" size="sm" data-insert-bar :title="text.bars.insertKey(keyOf({ effect: 'insertBarBefore' }))" @click="onToolbar(() => session?.insertBar('before'))">
                 {{ text.bars.insert }}
               </AppButton>
-              <AppButton variant="ghost" size="sm" data-delete-bars :title="text.bars.removeKey(barKeys.remove)" @click="onToolbar(() => session?.deleteBars())">
+              <AppButton variant="ghost" size="sm" data-delete-bars :title="text.bars.removeKey(keyOf({ effect: 'deleteBars' }))" @click="onToolbar(() => session?.deleteBars())">
                 {{ text.bars.remove }}
               </AppButton>
-              <AppButton variant="ghost" size="sm" data-toggle-panel :aria-pressed="panelOpen" :title="text.bars.panelKey(barKeys.panel)" @click="toggleEditSide('bar')">
-                {{ text.bars.panel }}
+              <AppButton variant="ghost" size="sm" data-toggle-palette :aria-pressed="paletteOpen" :title="strings.palette.openKey(keyOf('palette'))" @click="togglePalette">
+                {{ strings.palette.open }}
               </AppButton>
-              <AppButton variant="ghost" size="sm" data-toggle-parts :aria-pressed="partsOpen" :title="text.parts.panelTitle" @click="toggleEditSide('parts')">
+              <AppButton variant="ghost" size="sm" data-toggle-panel :aria-pressed="propertiesOpen" :title="strings.properties.openKey(keyOf('properties'))" @click="toggleProperties">
+                {{ strings.properties.open }}
+              </AppButton>
+              <AppButton v-if="onDrums" variant="ghost" size="sm" data-toggle-drum-pads :aria-pressed="drumPadsOpen" :title="strings.drumPads.openKey(keyOf('drumPads'))" @click="toggleDrumPads">
+                {{ strings.drumPads.open }}
+              </AppButton>
+              <AppButton variant="ghost" size="sm" data-toggle-parts :aria-pressed="partsOpen" :title="text.parts.panelKey(keyOf('partsPanel'))" @click="toggleEditSide('parts')">
                 {{ text.parts.panel }}
               </AppButton>
-              <AppButton variant="ghost" size="sm" data-toggle-phrases :aria-pressed="sidebarOpen" :title="text.phraseSidebar.openKey(barKeys.phrases)" @click="toggleEditSide('phrases')">
+              <AppButton variant="ghost" size="sm" data-toggle-phrases :aria-pressed="sidebarOpen" :title="text.phraseSidebar.openKey(keyOf('phraseSidebar'))" @click="toggleEditSide('phrases')">
                 {{ text.phraseSidebar.open }}
               </AppButton>
             </div>
@@ -1316,7 +1268,7 @@ onBeforeUnmount(() => {
               v-if="view"
               :count="flags.length"
               :can-go="editing"
-              :shortcut="nextFlagKey"
+              :shortcut="keyOf('nextFlag')"
               :stopped-at="flagStop?.flag.kind ?? null"
               @next="onToolbar(goToNextFlag)"
             />
@@ -1328,6 +1280,21 @@ onBeforeUnmount(() => {
             </select>
           </label>
         </div>
+        <NoteToolbar
+          v-if="view === 'editable'"
+          class="score__notes"
+          :input="input"
+          :kind="selected.kind"
+          editable
+          :can-undo="canUndo"
+          :can-redo="canRedo"
+          :voice="voice"
+          :key-of="keyOf"
+          :selected="selected"
+          @run="runTool"
+          @leave="focusScore"
+          @click="onToolClick"
+        />
         <!--
           The live region is always in the page, only what is in it changes: one inserted with its
           words is not read out everywhere. The notice itself (`.score__notice`) is in it only while
@@ -1352,6 +1319,18 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="behind" class="score__banner score__banner--note" role="status" data-behind>{{ text.mixer.behind }}</p>
       <div class="score__body">
+      <PalettePanel
+        v-if="paletteOpen"
+        ref="palettePanel"
+        :platform="keyPlatform()"
+        :kind="selected.kind"
+        editable
+        :selected="selected"
+        :key-of="keyOf"
+        v-on="paletteEvents"
+        @click="onPanelClick"
+        @close="closePalette"
+      />
       <div
         ref="scroller"
         class="score__scroller"
@@ -1359,8 +1338,11 @@ onBeforeUnmount(() => {
         :tabindex="view ? 0 : undefined"
         :aria-label="text.label"
         @keydown="onKey"
-        @pointerdown="onPointer"
-        @scroll.passive="onScroll"
+        @pointerdown="onPointerdown"
+        @dblclick="onDblclick"
+        @pointermove="onPointermove"
+        @pointerleave="hidePreview"
+        @scroll.passive="onScoreScroll"
         @dragover="onDragOver"
         @dragleave="onDragLeave"
         @drop="onDrop"
@@ -1429,7 +1411,7 @@ onBeforeUnmount(() => {
                 :data-account="mark.accountId"
                 :data-mode="mark.mode"
                 :data-bar="mark.at?.barId"
-                :data-beat="mark.at?.beatId ?? ''"
+                :data-beat="mark.at?.at ?? ''"
                 :class="['score__peer-cursor', `score__peer-cursor--${mark.mode}`]"
                 :fill="mark.color"
                 :x="mark.cursor.x"
@@ -1451,7 +1433,7 @@ onBeforeUnmount(() => {
               :width="box.width"
               :height="box.height"
             />
-            <rect v-if="cursorRect" data-cursor :class="['score__cursor', { 'score__cursor--read': view === 'readOnlyEdit' }]" :x="cursorRect.x" :y="cursorRect.y" :width="cursorRect.width" :height="cursorRect.height" rx="2" />
+            <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :marks="markRects" :kind="mark?.kind" :read-only="view === 'readOnlyEdit'" :preview="preview" />
           </svg>
           <!-- The names are what members typed: text only, never markup. -->
           <template v-for="mark in peerMarks" :key="`tag-${mark.clientId}`">
@@ -1493,7 +1475,7 @@ onBeforeUnmount(() => {
             v-if="lyricRequest && lyricRect"
             :rect="lyricRect"
             :initial="lyricRequest.lyric"
-            :beat-key="`${lyricRequest.cursor.barId}/${lyricRequest.cursor.beatId}`"
+            :turn="lyricTurn"
             :max-length="MAX_LYRIC"
             :label="text.lyrics"
             @key="lyrics.onKey"
@@ -1501,18 +1483,21 @@ onBeforeUnmount(() => {
           />
         </div>
       </div>
-      <BarPanel
-        v-if="panel"
+      <PropertiesPanel
+        v-if="propertiesOpen"
+        ref="propertiesPanel"
         :platform="keyPlatform()"
-        v-bind="panel"
-        @time-sig="onTimeSig"
-        @tempo="onTempo"
-        @key-sig="onKeySig"
-        @section="onSection"
-        @repeat="onRepeat"
-        @voltas="onVoltas"
-        @anacrusis="onAnacrusis"
-        @close="closePanel"
+        :selected="selected"
+        :cursor="target"
+        :mark="mark"
+        :bar="bar"
+        editable
+        :key-of="keyOf"
+        v-on="propertiesEvents"
+        @click="onPanelClick"
+        @close="closeProperties"
+        @focusin="onPropertiesFocus"
+        @focusout="onPropertiesFocus"
       />
       <PartPanel
         v-if="partsOpen && view === 'editable' && score"
@@ -1541,7 +1526,7 @@ onBeforeUnmount(() => {
         @drop="dropAtCursor"
         @drag="onDrag"
       />
-      <aside v-if="mixerOpen && view && !narrow" class="score__side" data-mixer-panel :aria-label="text.mixer.title">
+      <aside v-if="mixerOpen && view && !narrow" ref="mixerPanel" class="score__side" data-mixer-panel tabindex="-1" :aria-label="text.mixer.title" @keydown="onMixerKey">
         <header class="score__side-header">
           <h2 class="score__side-title">{{ text.mixer.title }}</h2>
           <AppButton variant="ghost" size="sm" @click="closeSide">{{ text.mixer.close }}</AppButton>
@@ -1549,6 +1534,7 @@ onBeforeUnmount(() => {
         <MixerControls :parts="mixerParts" :mix="mix" :playback="playback" :loop="loopText" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
       </aside>
       </div>
+      <DrumPads v-if="drumPadsOpen" editable :key-of="keyOf" @run="runTool" @click="onToolClick" @close="closeDrumPads" />
       <AppConfirmDialog
         :visible="deletion !== null"
         :title="text.parts.confirmDelete.title"
@@ -1620,10 +1606,16 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-4);
+  /* Narrow enough for one line at 1280 px on drums too, whose button would else push the score down. */
+  gap: var(--space-2) var(--space-3);
   padding: var(--space-2) var(--space-5);
   border-top: 1px solid var(--border);
   background: var(--bg-page);
+}
+/* The note toolbar's own line: its hairline is above it, the toolbar's own below. */
+.score__toolbar .score__notes {
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
 }
 .score__group {
   display: flex;
@@ -1632,7 +1624,7 @@ onBeforeUnmount(() => {
   gap: var(--space-1) var(--space-2);
 }
 .score__group + .score__group {
-  padding-left: var(--space-4);
+  padding-left: var(--space-3);
   border-left: 1px solid var(--border);
 }
 .score[data-layout="narrow"] .score__identity,
@@ -1677,6 +1669,10 @@ onBeforeUnmount(() => {
   border-left: 1px solid var(--border);
   background: var(--bg-surface);
   overflow-y: auto;
+}
+/* It has the focus only as it opens, for the keys to go on from there: no part of it to press. */
+.score__side:focus {
+  outline: none;
 }
 .score__side-header {
   display: flex;
@@ -1732,11 +1728,29 @@ onBeforeUnmount(() => {
 .score__banner--note {
   color: var(--text-muted);
 }
-/* The score, and the panel of the cursor's bar at its side. */
+/* The palette, the score, and the panel at its side. */
 .score__body {
   display: flex;
   flex: 1;
   min-height: 0;
+}
+/* An edit view with large text or in a small window: the bars above and the panels at the sides
+   leave the score enough room to be typed in, and what does not fit is scrolled to. */
+.score[data-input-mode] {
+  overflow-y: auto;
+}
+.score[data-input-mode] .score__body {
+  min-height: 15rem;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+.score[data-input-mode] .score__scroller {
+  min-width: 20rem;
+}
+/* What is selected in an edit view are notes: a click with Shift, or a drag, takes none of the text of the drawing. */
+.score[data-input-mode] .score__page {
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* A button that does nothing yet (aria-disabled): looks it, still reachable by the keys. */
 .score__unavailable {
@@ -1815,14 +1829,6 @@ onBeforeUnmount(() => {
   fill: none;
   stroke: rgba(37, 99, 235, 0.8);
   stroke-dasharray: 6 4;
-}
-/* Filled only: a stroke would reach past the rectangle, into a reserved area. */
-.score__cursor {
-  fill: rgba(234, 88, 12, 0.4);
-}
-/* The read-only edit view's cursor: pale, nothing is typed there (docs/spec/views.md, section 4). */
-.score__cursor--read {
-  fill: rgba(234, 88, 12, 0.18);
 }
 /* Where a phrase dragged would go: filled only, as the selection is. */
 .score__drop {

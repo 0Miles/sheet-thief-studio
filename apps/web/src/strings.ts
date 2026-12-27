@@ -14,11 +14,18 @@ import {
   versionLimits,
   type VersionReason,
 } from "@studio/contracts";
-import type { SessionHint } from "@studio/score-editor";
+import type { PlainEffect, SessionHint } from "@studio/score-editor";
 import {
+  type Accidental,
+  type Articulation,
+  type BendType,
   type DropHint,
   type DropRefusal,
+  type DrumPieceName,
   type Flag,
+  type GraceType,
+  type Hairpin,
+  type Harmonic,
   type KeySignature,
   MAX_BARS,
   MAX_BEAT_TEXT,
@@ -33,10 +40,16 @@ import {
   MAX_SECTION_NAME,
   MAX_STAVES,
   MAX_TITLE,
+  type NoteValue,
+  type OnOffTechnique,
   type PartKind,
   type PartPresetId,
+  type PasteHint,
   type PasteRefusal,
   type PitchedClef,
+  type RangeHint,
+  type SlideIn,
+  type SlideOut,
   STRING_COUNTS,
   TEMPO_RANGE,
   type TimeSignature,
@@ -66,8 +79,22 @@ const DROP_HINTS = {
   tuningDiffers: "調弦不同，格號照原樣放入",
   barsAppended: "小節不夠，已在譜尾附加小節",
 } satisfies Record<DropHint, string>;
+/** What a range pasted, or repeated with R, tells (docs/spec/commands.md, 5.1 and 5.6). */
+const RANGE_HINTS = {
+  tuningDiffers: DROP_HINTS.tuningDiffers,
+  cutAtEnd: "譜不夠長，後面的內容沒有放入",
+} satisfies Record<RangeHint, string>;
+// Why a range is not pasted, or not repeated, there.
+const PLACE_GONE = "游標所在的小節已經不在了";
+const OTHER_KIND = "只能放進同一種聲部";
+const STRINGS_NOT_HERE = "內容用到這個聲部沒有的弦";
+const NOT_ENOUGH_STAVES = "從這裡往下的譜表不夠多";
+const INSIDE_TUPLET = "這裡已經在連音裡面";
+const TUPLET_CROSSES_BAR = "放在這裡會有連音跨過小節線";
 const VERSIONS = "版本記錄";
 const BEFORE_RESTORE = "還原前";
+/** A name, or what a button does, and its key where it has one, such as 「附點（.）」. */
+const withKey = (said: string, key: string | null) => (key === null ? said : `${said}（${key}）`);
 const barLabel = (bar: number) => `第 ${bar} 小節`;
 const barRangeLabel = (first: number, last: number) => `第 ${first}–${last} 小節`;
 /** Bars from one to another, one bar by its number alone. */
@@ -168,7 +195,7 @@ export const strings = {
       tempoOutOfRange: `速度超出 ${TEMPO_RANGE.min}–${TEMPO_RANGE.max}，已改成範圍內最接近的值`,
       timeSignature: "不支援的拍號，已改成 4/4",
       swing: "Swing 等搖擺節奏，已省略",
-      fermata: "延長記號，已省略",
+      fermata: "沒有音符或休止符從那裡開始的延長記號，已省略",
       repeatCount: `反覆超過 ${MAX_REPEAT} 次，已改成 ${MAX_REPEAT} 次`,
       strings: `弦數不在 ${STRING_COUNTS.min}–${STRING_COUNTS.max} 的弦樂器，已改成五線譜聲部`,
       tablatureHidden: "只顯示五線譜的吉他或貝斯，已改成五線譜聲部，不保留調弦與格號",
@@ -180,9 +207,10 @@ export const strings = {
       duration: "短於六十四分音符或長於全音符的拍點，已省略",
       dots: "超過 2 個附點，已改成 2 個",
       tuplet: "不支援的連音，已改成一般拍點",
-      grace: "裝飾音，已省略",
+      grace: "一拍有兩組以上、後面沒有拍點、或這種聲部沒有的裝飾音，已省略",
+      cue: "提示音符（小音符），已省略",
       dynamic: "pppp、ffff、sf、fz 等力度，已改成最接近的力度或省略",
-      crescendo: "漸強、漸弱，已省略",
+      crescendo: "寫在空白處的漸強、漸弱，已省略",
       lyricLines: "第二行以後的歌詞，已省略",
       lyricOnUnpitched: "TAB 或鼓聲部上的歌詞，已省略",
       chord: "和弦名稱與和弦指法圖，已省略",
@@ -201,7 +229,7 @@ export const strings = {
       trill: "Trill，已省略",
       fingering: "指法，已省略",
       ornament: "裝飾記號，已省略",
-      slur: "圓滑線，已省略",
+      slur: "跨到別的聲線，或和另一條相接、重疊的圓滑線，已省略或接成一條",
       technique: "這種聲部沒有、或不支援的技巧，已省略",
     } satisfies Record<ImportLoss, string>,
   },
@@ -255,25 +283,45 @@ export const strings = {
     // What a key that did nothing tells the member (`SessionHint`).
     hints: {
       oneVoice: "弦樂聲部只有一條聲線",
+      endOfScore: "已經到譜尾，要繼續輸入請先加小節",
       tooManyBars: TOO_MANY_BARS,
       lastBar: "至少要留下一個小節",
       tooManyParts: TOO_MANY_PARTS,
       lastPart: "至少要留下一個聲部",
+      othersWrote: "這個聲部或小節裡有別人寫的內容，所以留著",
+      notATuplet: "這個時值不能分成這種連音",
+      insideTuplet: INSIDE_TUPLET,
+      pastBar: "連音超出小節，請換短一點的時值",
+      noString: "旁邊的弦彈不出這個音，或已經有音",
+      gone: PLACE_GONE,
+      notEnoughStaves: NOT_ENOUGH_STAVES,
+      invalid: "這段內容無法重複",
+      otherKind: OTHER_KIND,
+      tooManyStrings: STRINGS_NOT_HERE,
+      tupletCrossesBar: TUPLET_CROSSES_BAR,
+      timeSigStays: "每個小節都要有拍號：可以換，不能刪除",
+      clefStays: "每行譜表都要有譜號：可以換，不能刪除",
+      tempoStays: "這是沒有寫速度時的預設值，不能刪除：可以在小節屬性裡改",
+      fermataHidden: "這個延長記號寫在沒有顯示的聲部裡，所以留著",
+      ...RANGE_HINTS,
     } satisfies Record<SessionHint, string>,
     // What a paste tells the member (docs/spec/phrases.md, section 2; docs/spec/commands.md, 5.6
     // and 5.7): why nothing was pasted, or what was done besides (several are said together).
     clipboard: {
       refused: {
         nothing: NOTHING_TO_PASTE,
-        gone: "游標所在的小節已經不在了",
+        gone: PLACE_GONE,
         // Not a fragment once the session checks it again: as good as none.
         invalid: NOTHING_TO_PASTE,
-        otherKind: "只能貼進同一種聲部",
-        tooManyStrings: "貼上的內容用到這個聲部沒有的弦",
+        otherKind: OTHER_KIND,
+        tooManyStrings: STRINGS_NOT_HERE,
         otherStaves: "貼上的內容用到這個聲部沒有的譜表",
         tooManyBars: TOO_MANY_BARS,
+        notEnoughStaves: NOT_ENOUGH_STAVES,
+        insideTuplet: INSIDE_TUPLET,
+        tupletCrossesBar: TUPLET_CROSSES_BAR,
       } satisfies Record<PasteRefusal, string>,
-      hints: DROP_HINTS,
+      hints: { ...DROP_HINTS, ...RANGE_HINTS } satisfies Record<PasteHint, string>,
       joiner: "；",
     },
     // A title read as empty (co-editing can empty it; docs/spec/schema.md, section 2).
@@ -291,7 +339,7 @@ export const strings = {
     // The panel of the parts (docs/spec/commands.md, 7.1 and 7.2): the editable view only.
     parts: {
       panel: "聲部",
-      panelTitle: "新增、刪除、排序聲部，修改聲部屬性",
+      panelKey: (key: string | null) => withKey("新增、刪除、排序聲部，修改聲部屬性", key),
       close: "關閉",
       list: "聲部（拖動可以排序）",
       kinds: { fretted: "弦樂", percussion: "鼓", pitched: "五線譜" } satisfies Record<PartKind, string>,
@@ -331,13 +379,11 @@ export const strings = {
     // the toolbar's buttons say the key of this platform, the panel works on every part.
     bars: {
       insert: "插入小節",
-      insertKey: (key: string) => `在游標所在的小節之前插入小節（${key}）`,
+      insertKey: (key: string | null) => withKey("在游標所在的小節之前插入小節", key),
       remove: "刪除小節",
-      removeKey: (key: string) => `刪除游標所在的小節，或選取的小節（${key}）`,
+      removeKey: (key: string | null) => withKey("刪除游標所在的小節，或選取的小節", key),
       append: "＋小節",
       appendTitle: "在譜尾加一個小節",
-      panel: "小節屬性",
-      panelKey: (key: string) => `開關小節屬性面板（${key}）`,
       bar: barLabel,
       range: barRangeLabel,
       allParts: "會改動所有聲部",
@@ -382,9 +428,8 @@ export const strings = {
         `${times === 1 ? "這裡沒有反覆" : `對應的反覆總共只演奏 ${times} 次`}，第 ${passes.join("、")} 遍不會演奏`,
       clearVoltas: "清除跳房子",
       anacrusis: "弱起小節",
-      anacrusisHelp: "只有第一小節可以是弱起小節。它的長度是裡面最長的聲線，不標時值不足。",
+      anacrusisHelp: "只有第一小節可以是弱起小節。它的長度是裡面最長的聲線，後面沒有的時間不標出來。",
       apply: "套用",
-      close: "關閉",
     },
     dismiss: "關閉",
     settings: "設定",
@@ -407,12 +452,11 @@ export const strings = {
     // Each member's own playback settings (docs/spec/playback.md, sections 1 and 3).
     mixer: {
       open: "混音",
-      openTitle: "各聲部的靜音、獨奏、音量，播放速度、節拍器與預備拍",
+      openKey: (key: string | null) => withKey("各聲部的靜音、獨奏、音量，播放速度、節拍器與預備拍", key),
       title: "混音",
       close: "關閉",
       mute: "靜音",
       solo: "獨奏",
-      volume: "音量",
       muteOf: (part: string) => `${part}：靜音`,
       soloOf: (part: string) => `${part}：獨奏`,
       volumeOf: (part: string) => `${part}：音量`,
@@ -422,7 +466,7 @@ export const strings = {
       loop: "循環",
       loopNone: "沒有選取範圍（選取小節或拍點就會循環播放）",
       loopBars: barsLabel,
-      loopBeats: (bar: number) => `第 ${bar} 小節裡選取的拍點`,
+      loopBeats: (first: number, last: number) => `${barsLabel(first, last)}裡選取的拍點`,
       metronome: "節拍器",
       countIn: "預備拍（一小節）",
       whilePlaying: "播放中修改",
@@ -437,10 +481,9 @@ export const strings = {
     flags: {
       count: (count: number) => `標記 ${count}`,
       next: "下一個標記",
-      nextKey: (key: string) => `跳到下一個標記（${key}）`,
+      nextKey: (key: string | null) => withKey("跳到下一個標記", key),
       kinds: {
-        underfull: "這條聲線的時值少於拍號",
-        overfull: "這條聲線的時值超出拍號",
+        overfull: "這條聲線的拍點重疊，或超出小節",
         danglingTie: "連結線前面沒有同一個音可以連接",
         danglingLink: "搥弦、勾弦或連到下一個音的滑音後面沒有音",
         invalidContent: "這裡有讀不懂的內容，已經略過",
@@ -450,7 +493,7 @@ export const strings = {
     // that fit the cursor's part unless all are asked for, a preview, and a drop on a bar.
     phraseSidebar: {
       open: "樂句側欄",
-      openKey: (key: string) => `開關樂句側欄（${key}）`,
+      openKey: (key: string | null) => withKey("開關樂句側欄", key),
       title: "樂句",
       close: "關閉",
       search: "搜尋樂句",
@@ -522,7 +565,6 @@ export const strings = {
     /** Recognizing images of a TAB (docs/spec/phrases.md, sections 4 and 7): on every device. */
     recognize: "從圖片辨識",
     recognizeHelp: `${IMAGE_TYPES}，${MOST_IMAGES}，依頁序選取。`,
-    uploading: "上傳中…",
     tooManyImages: `${MOST_IMAGES}圖片。`,
     /** Refused for an upload with no image in it (400 on `images`). */
     noImages: "請至少選擇一張圖片。",
@@ -569,7 +611,7 @@ export const strings = {
     skipped: (item: RecognitionSkipped): string => {
       switch (item.code) {
         case "grace_notes":
-          return `裝飾音 ${item.count} 個（樂句不帶裝飾音）`;
+          return `裝飾音 ${item.count} 個，請自行補上`;
         case "capo":
           return `移調夾第 ${item.fret} 格（樂句不帶移調夾）`;
         case "tuning_unrecognized":
@@ -660,6 +702,7 @@ export const strings = {
     library: PHRASE_LIBRARY,
     rename: "改名",
     parts: "調弦與譜號",
+    partsKey: (key: string | null) => withKey("修改樂句的調弦或譜號", key),
     save: { saved: "已儲存", waiting: "尚未儲存", saving: "儲存中…", conflict: NOT_SAVED, unchecked: NOT_SAVED, tooLarge: NOT_SAVED, failed: NOT_SAVED } satisfies Record<SaveState, string>,
     reload: "重新載入",
     saveAsNew: SAVE_AS_NEW_PHRASE,
@@ -685,8 +728,8 @@ export const strings = {
     /** The toolbar's button, and the title of its dialog. */
     open: SAVE_PHRASE,
     openTitle: `把選取的小節存進${PHRASE_LIBRARY}`,
-    /** Why the button does nothing: no range of bars selected (a range of beats, or nothing). */
-    barsOnly: "請選取小節範圍",
+    /** Why the button does nothing: no range of bars selected (a range of beats, bars of several parts, or nothing). */
+    barsOnly: "請在一個聲部裡選取小節範圍",
     name: "名稱",
     /** The name offered: the score's title and the bars, one bar by its number alone. */
     defaultName: (title: string, first: number, last: number) => `${title} ${barsLabel(first, last)}`,
@@ -750,8 +793,8 @@ export const strings = {
     restore: {
       action: "還原",
       title: "還原這個版本",
-      message: (when: string, undoKey: string) =>
-        `這會以 ${when} 的版本取代你這個分頁目前看到的內容；伺服器上目前的內容會先存成一個版本（「${BEFORE_RESTORE}」）。其他人在同一時間所做的修改會被取代，需要時可以從那個版本找回；他們剛新增、還沒同步到這裡的小節與聲部則會保留下來。還原之後，可以在團譜頁按 ${undoKey} 復原這次還原。`,
+      message: (when: string, undoKey: string | null) =>
+        `這會以 ${when} 的版本取代你這個分頁目前看到的內容；伺服器上目前的內容會先存成一個版本（「${BEFORE_RESTORE}」）。其他人在同一時間所做的修改會被取代，需要時可以從那個版本找回；他們剛新增、還沒同步到這裡的小節與聲部則會保留下來。還原之後，可以在團譜頁${undoKey === null ? "" : `按 ${undoKey} `}復原這次還原。`,
       confirm: "還原",
       notOpen: "團譜還在載入，或你目前不能修改它，請稍候再試。",
       notWritten: "這個版本沒辦法還原到目前的團譜。目前的內容已經存成一個版本。",
@@ -937,6 +980,247 @@ export const strings = {
       invalid: "登入連結無效、已過期或已經用過。請在 Discord 重新輸入 /studio。",
       rateLimited: RATE_LIMITED,
     },
+  },
+  // The palette at the left of the score (docs/spec/views.md, 3.2). The marks are
+  // named by `actions`; the search finds the names of the score model too, such as pp or crescendo.
+  palette: {
+    open: "記號",
+    openKey: (key: string | null) => withKey("開關記號面板", key),
+    title: "記號面板",
+    close: "關閉",
+    readOnly: "這份譜現在不能修改",
+    search: "搜尋記號",
+    noneFound: (query: string) => `找不到「${query}」`,
+    sections: {
+      dynamics: "力度",
+      articulations: "演奏記號",
+      lines: "線條",
+      graces: "裝飾音",
+      techniques: "弦樂技巧",
+      repeats: "反覆與跳房子",
+      timeSigs: "拍號",
+      keySigs: "調號",
+      clefs: "譜號",
+    },
+    repeat: (times: number) => `反覆，總共演奏 ${times} 次`,
+    repeatTimes: (times: number) => `×${times}`,
+    volta: (passes: readonly number[]) => `跳房子，第 ${passes.join("、")} 遍`,
+    timeSig: ({ numerator, denominator }: TimeSignature) => `拍號 ${numerator}/${denominator}`,
+    /** The tonic of a key, and what the key writes: 「B♭」 and 「2♭」. */
+    keyTonic: ({ fifths, mode }: KeySignature) => KEY_TONICS[mode][fifths + 7] ?? "",
+    keyMarks: ({ fifths }: KeySignature) => (fifths === 0 ? "♮" : `${Math.abs(fifths)}${fifths > 0 ? "♯" : "♭"}`),
+    keyMode: "大小調",
+    /** The palette puts these on; other values, and none, are the panel's. */
+    more: "其他的值與清除在屬性面板",
+  },
+  // The properties panel at the right of the score (docs/spec/views.md, 3.2): what
+  // is selected, its values set at once.
+  properties: {
+    open: "屬性",
+    openKey: (key: string | null) => withKey("開關屬性面板", key),
+    title: "屬性",
+    close: "關閉",
+    readOnly: "這份譜現在不能修改",
+    nothing: "沒有選取任何東西。點一個音、休止或小節。",
+    sections: { note: "音符", beat: "拍點", bar: "小節" },
+    /** What the fields of a section are of, when more than one thing is selected. */
+    notes: (count: number) => `選取了 ${count} 個音`,
+    beats: (count: number) => `選取了 ${count} 個拍點`,
+    noNote: "這裡沒有音",
+    string: (string: number) => `第 ${string} 弦`,
+    otherDrum: (id: number) => `鼓件 ${id}`,
+    /** Beside the name of a row whose value differs between the things selected. */
+    mixed: "不一",
+    fret: "格號",
+    pitch: "音高",
+    stringMove: "換弦",
+    accidentals: "升降",
+    ties: "連結線",
+    articulations: "演奏",
+    techniques: "技巧",
+    slideOuts: "滑出",
+    slideIns: "滑入",
+    bends: "推弦",
+    bendAmount: "推弦幅度",
+    semitones: (semitones: number) => `${semitones} 個半音`,
+    harmonics: "泛音",
+    rest: "休止",
+    values: "時值",
+    dots: "附點",
+    tuplet: "連音",
+    tupletOf: (actual: number, normal: number) => `${actual}：${normal}`,
+    dynamics: "力度",
+    lines: "線條",
+    fermata: "延長",
+    graces: "裝飾音",
+    strokes: "右手",
+    text: "拍點文字",
+    lyric: "歌詞",
+    /** A beat whose lyric is empty holds the syllable before it on. */
+    melisma: "延續前一個音節",
+    clear: "清除",
+    // On the small buttons, whose names say it in words.
+    faces: { up: "♪↑", down: "♪↓", octaveUp: "8↑", octaveDown: "8↓", respell: "♯⇄♭", stringUp: "弦↑", stringDown: "弦↓" },
+  },
+  // What each thing a member can do while editing is called (`actionName` in actionLabels.ts): on
+  // the note toolbar, the palette, the properties panel and the drum pads, the key after it.
+  actions: {
+    withKey,
+    plain: {
+      nextBeat: "下一個位置",
+      previousBeat: "前一個位置",
+      nextBar: "下一個小節",
+      nextMark: "選取下一個記號",
+      previousMark: "選取前一個記號",
+      previousBar: "前一個小節",
+      barStart: "小節開頭",
+      barEnd: "小節結尾",
+      scoreStart: "譜的開頭",
+      scoreEnd: "譜的結尾",
+      noteAbove: "上面的音或譜表",
+      noteBelow: "下面的音或譜表",
+      selectNextBeat: "選取延伸到下一個位置",
+      selectPreviousBeat: "選取延伸到前一個位置",
+      selectNextBar: "選取延伸到下一個小節",
+      selectPreviousBar: "選取延伸到前一個小節",
+      selectStaffAbove: "選取延伸到上面的譜表",
+      selectStaffBelow: "選取延伸到下面的譜表",
+      selectBarStart: "選取延伸到小節開頭",
+      selectBarEnd: "選取延伸到小節結尾",
+      selectScoreStart: "選取延伸到譜的開頭",
+      selectScoreEnd: "選取延伸到譜的結尾",
+      selectAll: "全選",
+      input: "輸入音符",
+      escape: "離開輸入模式，或取消選取",
+      rest: "休止",
+      shorter: "時值減半",
+      longer: "時值加倍",
+      shorterDotted: "時值縮短一級，含附點",
+      longerDotted: "時值加長一級，含附點",
+      removeTuplet: "取消連音",
+      tie: "連結線",
+      repeat: "重複選取的內容",
+      delete: "刪除，留下休止",
+      up: "往上移",
+      down: "往下移",
+      octaveUp: "升八度",
+      octaveDown: "降八度",
+      stepUp: "依調號升一級",
+      stepDown: "依調號降一級",
+      stringUp: "移到上面的弦，音高不變",
+      stringDown: "移到下面的弦，音高不變",
+      respell: "換同音異名的寫法",
+      slideOut: "滑出",
+      slideIn: "滑入",
+      bend: "推弦",
+      harmonic: "泛音",
+      stroke: "刷弦",
+      slapPop: "Slap、Pop",
+      nextDynamic: "力度",
+      fermata: "延長記號",
+      slur: "圓滑線",
+      text: "拍點文字",
+      lyrics: "歌詞",
+      insertBarBefore: "在前面插入小節",
+      insertBarAfter: "在後面插入小節",
+      appendBar: "在譜尾加小節",
+      deleteBars: "刪除小節",
+      undo: "復原",
+      redo: "重做",
+      dead: "悶音",
+      ghost: "Ghost note",
+      accent: "重音",
+      staccato: "斷奏",
+      vibrato: "揉弦",
+      palmMute: "手掌悶音",
+      letRing: "Let ring",
+      tap: "點弦",
+      legato: "搥弦、勾弦",
+    } satisfies Record<PlainEffect | OnOffTechnique, string>,
+    values: {
+      1: "全音符",
+      2: "二分音符",
+      4: "四分音符",
+      8: "八分音符",
+      16: "十六分音符",
+      32: "三十二分音符",
+      64: "六十四分音符",
+    } satisfies Record<NoteValue, string>,
+    dots: { 1: "附點", 2: "雙附點" },
+    /** By how many notes it has, 2 to 9; any other number is told in digits. */
+    tuplet: (actual: number) => `${"二三四五六七八九"[actual - 2] ?? ` ${actual} `}連音`.trimStart(),
+    voice: (voice: number) => `第 ${voice} 聲線`,
+    fretDigit: (digit: number) => `格號 ${digit}`,
+    fret: (fret: number) => (fret === 0 ? "空弦" : `第 ${fret} 格`),
+    pitch: (letter: string) => `輸入 ${letter}`,
+    pitchToChord: (letter: string) => `把 ${letter} 加進和弦`,
+    drumToBeat: (piece: string) => `同一拍加上${piece}`,
+    drums: {
+      kick: "大鼓",
+      snare: "小鼓",
+      sideStick: "鼓邊",
+      rimShot: "框擊",
+      hiHatClosed: "閉合腳踏鈸",
+      hiHatHalf: "半開腳踏鈸",
+      hiHatOpen: "開放腳踏鈸",
+      hiHatPedal: "腳踏鈸踏板",
+      tomHigh: "高音中鼓",
+      tomMid: "中音中鼓",
+      tomLow: "低音中鼓",
+      tomFloor: "落地鼓",
+      crash: "碎音鈸",
+      ride: "疊音鈸",
+      rideBell: "疊音鈸鈸心",
+      china: "中國鈸",
+      splash: "水鈸",
+      cowbell: "牛鈴",
+    } satisfies Record<DrumPieceName, string>,
+    /** By how many steps it spans, both ends counted: 2 to 8. */
+    interval: (interval: number) => `往上加${"二三四五六七八"[interval - 2] ?? ` ${interval} `}度音`,
+    accidentals: { sharp: "升記號", flat: "降記號", natural: "還原記號" } satisfies Record<Accidental, string>,
+    articulations: { staccato: "斷奏", tenuto: "保持音", accent: "重音", marcato: "加強重音" } satisfies Record<Articulation, string>,
+    dynamic: (dynamic: string) => `力度 ${dynamic}`,
+    hairpins: { crescendo: "漸強", decrescendo: "漸弱" } satisfies Record<Hairpin, string>,
+    graces: { acciaccatura: "短倚音", appoggiatura: "長倚音" } satisfies Record<GraceType, string>,
+    slideOuts: { legato: "滑到下一個音，不再撥弦", shift: "滑到下一個音，再撥弦", outUp: "向上滑出", outDown: "向下滑出" } satisfies Record<SlideOut, string>,
+    slideIns: { inBelow: "從下方滑入", inAbove: "從上方滑入" } satisfies Record<SlideIn, string>,
+    bends: { bend: "推弦", bendRelease: "推弦後放回", preBend: "預先推弦", preBendRelease: "預先推弦後放回" } satisfies Record<BendType, string>,
+    harmonics: { natural: "自然泛音", pinch: "Pinch 泛音", artificial: "人工泛音" } satisfies Record<Harmonic, string>,
+    strokes: { down: "向下刷弦", up: "向上刷弦" },
+    slapPops: { slap: "Slap", pop: "Pop" },
+    // Taking a mark away.
+    clear: {
+      dynamic: "清除力度",
+      setSlideOut: "清除滑出",
+      setSlideIn: "清除滑入",
+      setHarmonic: "清除泛音",
+      setBend: "清除推弦",
+      setStroke: "清除刷弦",
+      setSlapPop: "清除 Slap、Pop",
+    },
+  },
+  // The note toolbar over the score (docs/spec/views.md, 3.2).
+  noteToolbar: {
+    label: "音符工具列",
+    groups: { mode: "輸入模式", durations: "時值", rhythm: "附點、休止與連結線", accidentals: "升降記號", tuplet: "連音", voices: "聲線", history: "復原與重做" },
+    tuplets: "連音",
+    /** A button that cannot be used now, and why. */
+    unavailable: (title: string, why: string) => `${title}：${why}`,
+    why: {
+      readOnly: "目前不能修改",
+      pitchedOnly: "只有五線譜聲部能用",
+      oneVoice: "弦樂聲部只有一條聲線",
+      noTuplet: "選取的地方沒有連音",
+    },
+  },
+  // The drum pads under the score of a percussion part.
+  drumPads: {
+    open: "鼓墊",
+    openKey: (key: string | null) => withKey("開關鼓墊", key),
+    title: "鼓墊",
+    close: "關閉",
+    toBeat: "加進同一拍",
+    toBeatHelp: "開著時，按下的鼓件加進剛輸入的那一拍。也可以按住 Shift 再按鼓件。",
   },
   notFound: {
     title: "找不到這個頁面",

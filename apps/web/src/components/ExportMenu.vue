@@ -13,6 +13,15 @@ defineProps<{ inline?: boolean }>();
 const emit = defineEmits<{ export: [format: ExportFormat] }>();
 const text = strings.score.export;
 const menu = ref<HTMLDetailsElement>();
+const list = ref<HTMLElement>();
+/** How far the menu is moved left of its name, to stay in the window: large text makes it wide. */
+const shift = ref(0);
+
+function onToggle(): void {
+  const box = list.value?.getBoundingClientRect();
+  if (box === undefined || menu.value?.open !== true) return;
+  shift.value = Math.max(0, box.right + shift.value - document.documentElement.clientWidth);
+}
 
 function choose(format: ExportFormat): void {
   if (menu.value) menu.value.open = false;
@@ -27,9 +36,9 @@ function choose(format: ExportFormat): void {
       {{ text.formats[format] }}
     </AppButton>
   </div>
-  <details v-else ref="menu" class="export" data-export-menu>
+  <details v-else ref="menu" class="export" data-export-menu @toggle="onToggle">
     <summary>{{ text.open }}</summary>
-    <div class="export__menu" role="group" :aria-label="text.open">
+    <div ref="list" class="export__menu" :style="{ left: `${-shift}px` }" role="group" :aria-label="text.open">
       <AppButton v-for="format in EXPORT_FORMATS" :key="format" variant="ghost" size="sm" :data-export="format" @click="choose(format)">
         {{ text.formats[format] }}
       </AppButton>

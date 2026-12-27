@@ -8,8 +8,8 @@ import * as Y from "yjs";
 
 /**
  * The deepest a JSON value of the document nests: each list or object is one level, a number, a
- * string or bytes none (`{"a":[1]}` is two). The deepest legal value is two (a note with a bend);
- * the rest is room for the fields of later versions.
+ * string or bytes none (`{"a":[1]}` is two). The deepest legal value is four (a grace chord with a
+ * note with a bend); the rest is room for the fields of later versions.
  */
 export const MAX_VALUE_DEPTH = 64;
 
@@ -172,7 +172,7 @@ function indexIn(list: SharedType, item: Y.Item, offset: number): number {
   return index + offset;
 }
 
-/** Where a value of the document is, from its top-level type down: `parts/gtr/content/b1/0:0/3/notes/s6`. */
+/** Where a value of the document is, from its top-level type down: `parts/gtr/content/b1/0:0/1/4/notes/s6` (the beat at 1/4). */
 function pathOf(item: Y.Item, offset: number): string {
   const segments: string[] = [];
   let at = item;

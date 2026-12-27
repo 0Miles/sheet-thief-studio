@@ -4,9 +4,10 @@ import fc from "fast-check";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
-import { addPart, barsOf, createScore, docToJson, insertBars, LOCAL, metaOf, ordered, partsOf, replaceScore, SCHEMA_VERSION, type ScoreJSON, setTitle } from "../src/index";
+import { addPart, barsOf, createScore, docToJson, insertBars, LOCAL, metaOf, MIGRATIONS, ordered, partsOf, replaceScore, SCHEMA_VERSION, type ScoreJSON, setTitle } from "../src/index";
 import { score } from "./arbitraries";
 import { SCORE_V0, zeroToOne } from "./fixtures/scoreV0";
+import { guitarV1 } from "./fixtures/scoreV1";
 
 /** A score someone has been typing in, and an undo manager of this member's changes, as the editor keeps one. */
 function typedScore() {
@@ -47,9 +48,13 @@ test("a restore is one transaction of this member's: the others get it as one up
 
 test("a version of an older schema is migrated first; one that cannot be read changes nothing", () => {
   const { doc } = typedScore();
-  replaceScore(doc, SCORE_V0, [zeroToOne]);
+  replaceScore(doc, SCORE_V0, [...MIGRATIONS, zeroToOne]);
   expect(docToJson(doc).title).toBe(SCORE_V0.title);
   expect(docToJson(doc).schemaVersion).toBe(SCHEMA_VERSION);
+  // A version of schema 1, which was published, with the migrations there are.
+  const quarter = { value: 4, dots: 0, notes: { s1: { fret: 3 } } };
+  replaceScore(doc, guitarV1([{ id: "a", ...quarter }, { id: "b", ...quarter }]));
+  expect(docToJson(doc).parts[0]!.content.b1!["0:0"]).toEqual([{ at: "0", ...quarter }, { at: "1/4", ...quarter }]);
 
   setTitle(doc, "Kept");
   const kept = docToJson(doc);
@@ -71,7 +76,7 @@ function versionOf(tag: string, bars: number, parts: number): ScoreJSON {
 
 /** The ids, in score order, that start with `tag`, and whether they stand in one stretch. */
 function stretchOf(ids: string[], tag: string) {
-  const at = ids.flatMap((id, index) => (id.startsWith(tag) ? [index] : []));
+  const at = ids.flatMap((id, index) => (id.startsWith(`${tag}-`) ? [index] : []));
   return { ids: at.map((index) => ids[index]), together: at.every((index, i) => i === 0 || index === at[i - 1]! + 1) };
 }
 

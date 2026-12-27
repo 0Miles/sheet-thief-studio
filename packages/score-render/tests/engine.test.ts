@@ -5,7 +5,7 @@
 // position change only with them, as alphaTab's do. Everything else is alphaTab's own: the
 // settings, the model, the projection, and the tick lookup made with the sound.
 import * as alphaTab from "@coderline/alphatab";
-import { addPart, createScore, type Cursor, docToJson, insertBars, type PartKind, type ScoreJSON } from "@studio/score-model";
+import { addPart, createScore, type Cursor, docToJson, extendSelection, insertBars, type PartKind, type ScoreJSON, selectBars, UNITS } from "@studio/score-model";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 
@@ -331,10 +331,15 @@ function scoreOf(bars: number, kind: PartKind = "fretted"): ScoreJSON {
   return docToJson(doc);
 }
 
+/** The cursor on the first part of a score, in its first voice. */
+function place(json: ScoreJSON, barId: string, at = "0"): Cursor {
+  return { partId: json.parts[0]!.id, barId, voice: "0:0", at, line: 1 };
+}
+
 /** The score with a quarter note on the top string of the guitar in a bar, by index. */
 function withFret(json: ScoreJSON, bar: number, fret: number): ScoreJSON {
   const barId = json.bars[bar]!.id;
-  const parts = json.parts.map((part) => ({ ...part, content: { ...part.content, [barId]: { "0:0": [{ id: `fret-${bar}`, value: 4, dots: 0, notes: { s1: { fret } } }] } } }));
+  const parts = json.parts.map((part) => ({ ...part, content: { ...part.content, [barId]: { "0:0": [{ at: "0", value: 4, dots: 0, notes: { s1: { fret } } }] } } }));
   return { ...json, parts } as ScoreJSON;
 }
 
@@ -1053,18 +1058,44 @@ test("the metronome and the count-in are on at full volume, off at none", () => 
 });
 
 test("a selection of bars loops from the start of its first bar to the end of its last, whichever end it was made from", () => {
-  const [, second, third] = score.bars;
-  expect(engine.player.loopOf({ kind: "bars", partId: score.parts[0]!.id, anchorBarId: third!.id, focusBarId: second!.id })).toEqual({ startTick: BAR, endTick: 3 * BAR });
-  expect(engine.player.loopOf({ kind: "bars", partId: score.parts[0]!.id, anchorBarId: "gone", focusBarId: second!.id })).toBeNull();
+  const [, second, third] = score.bars.map((bar) => place(score, bar.id));
+  const selection = extendSelection(selectBars(third!), third!, second!, "bar");
+  expect(engine.player.loopOf(selection)).toEqual({ startTick: BAR, endTick: 3 * BAR });
+  expect(engine.player.loopOf({ ...selection, anchorBarId: "gone" })).toBeNull();
 });
 
 test("a selection of beats loops from the start of its first beat to the end of its last", () => {
   const barId = score.bars[1]!.id;
-  const quarter = (id: string) => ({ id, value: 4, dots: 0, notes: { s1: { fret: 0 } } });
-  const json = { ...score, parts: score.parts.map((part) => ({ ...part, content: { [barId]: { "0:0": [quarter("q1"), quarter("q2"), quarter("q3")] } } })) } as ScoreJSON;
+  const quarter = (at: string) => ({ at, value: 4, dots: 0, notes: { s1: { fret: 0 } } });
+  const json = { ...score, parts: score.parts.map((part) => ({ ...part, content: { [barId]: { "0:0": [quarter("0"), quarter("1/4"), quarter("1/2")] } } })) } as ScoreJSON;
   newModel(json);
-  const selection = { kind: "beats", partId: json.parts[0]!.id, barId, voice: "0:0", anchorBeatId: "q3", focusBeatId: "q2" } as const;
-  expect(engine.player.loopOf(selection)).toEqual({ startTick: BAR + 960, endTick: BAR + 3 * 960 });
+  const loop = (from: string, to: string, toBar = barId) => engine.player.loopOf(extendSelection(null, place(json, barId, from), place(json, toBar, to), "beat"));
+  expect(loop("1/2", "1/4")).toEqual({ startTick: BAR + 960, endTick: BAR + 3 * 960 });
+  // Over a barline, onto the rest nobody wrote at the end of the bar and the whole empty bar after it.
+  expect(loop("3/4", "0", score.bars[2]!.id)).toEqual({ startTick: BAR + 3 * 960, endTick: 3 * BAR });
+});
+
+test("a selection over several parts loops from the first beat selected in any of them to the end of the last", () => {
+  const json = partsScore(["fretted", "pitched"], 2);
+  const barId = json.bars[0]!.id;
+  json.parts[0]!.content[barId] = { "0:0": [{ at: "1/4", value: 4, dots: 0, notes: { s1: { fret: 0 } } }] };
+  json.parts[1]!.content[barId] = { "0:0": [{ at: "1/4", value: 2, dots: 0, notes: { n60: {} } }] };
+  newModel(json);
+  const [guitar, keys] = json.parts.map((part) => ({ ...place(json, barId, "1/4"), partId: part.id }));
+  expect(engine.player.loopOf(extendSelection(null, guitar!, keys!, "beat"))).toEqual({ startTick: 960, endTick: 3 * 960 });
+});
+
+test("in a pickup bar a loop goes no further than the bar is played, and the bars after it start where it ends", () => {
+  const json = scoreOf(2);
+  const [pickup, next] = json.bars;
+  pickup!.anacrusis = true;
+  json.parts[0]!.content[pickup!.id] = { "0:0": [{ at: "0", value: 4, dots: 0, notes: { s1: { fret: 0 } } }] };
+  newModel(json);
+  const loop = (barId: string) => engine.player.loopOf(selectBars(place(json, barId)));
+  expect(loop(pickup!.id)).toEqual({ startTick: 0, endTick: 960 });
+  expect(loop(next!.id)).toEqual({ startTick: 960, endTick: 960 + BAR });
+  // The place after its last beat, where nothing is played yet.
+  expect(engine.player.loopOf(extendSelection(null, place(json, pickup!.id, "1/4"), place(json, pickup!.id, "1/4"), "beat"))).toBeNull();
 });
 
 test("a loop keeps playback where it is inside it, else sends it to the nearer end; alphaTab is given it again with every new sound", () => {
@@ -1799,9 +1830,20 @@ test("the face of the engine still failed, told failed again while it is on the 
  */
 function drawnLookup(): alphaTab.rendering.BoundsLookup {
   const box = { x: 0, y: 0, w: 800, h: 100 };
-  const masterBar = { realBounds: box, bars: [{ bar: { staff: { index: 0, track: { index: 0 } } }, visualBounds: box, beats: [] }] };
+  const staff = { index: 0, track: { index: 0 } };
+  const beat = { beat: { index: 0, isRest: true, playbackStart: 0, voice: { index: 0, bar: { index: 0, staff } } }, visualBounds: box, realBounds: box, onNotesX: 400 };
+  const masterBar = { realBounds: box, bars: [{ bar: { index: 0, staff, voices: [{ index: 0 }] }, visualBounds: box, beats: [beat] }] };
   return { staffSystems: [{ realBounds: box, bars: [masterBar] }], findMasterBarByIndex: () => masterBar } as unknown as alphaTab.rendering.BoundsLookup;
 }
+
+test("a point of the page is told as the place there, as the options ask for it, and as none while nothing is drawn", () => {
+  const cursor = { ...place(score, score.bars[0]!.id), line: 6 };
+  expect(engine.renderer.hitTest(690, 90)).toBeNull();
+  api.boundsLookup = drawnLookup();
+  expect(engine.renderer.hitTest(690, 90)).toEqual({ cursor, onNote: false, empty: false });
+  // The rest of the bar divided into quarters, from its glyph at 400 to the end of the bar at 800.
+  expect(engine.renderer.hitTest(690, 90, { voice: 0, grid: UNITS / 4 })).toEqual({ cursor: { ...cursor, at: "3/4" }, onNote: false, empty: false });
+});
 
 test("only the player's worker failed: retried, the page is told once that the score starts over, the old drawing still there but placed nowhere, before the new one is told drawn", () => {
   browserWith();
@@ -1813,7 +1855,7 @@ test("only the player's worker failed: retried, the page is told once that the s
   api.postRenderFinished.emit();
   // The ticks of its sound, which alphaTab makes with the model: where playback is can be placed.
   api.loadMidiForScore();
-  const cursor: Cursor = { partId: score.parts[0]!.id, barId: score.bars[0]!.id, voice: "0:0", beatId: null, at: "on", line: 1 };
+  const cursor = place(score, score.bars[0]!.id);
   expect(engine.renderer.boundsOf(cursor)).not.toBeNull();
   expect(engine.renderer.boundsAtTick(0)).toEqual({ x: 0, y: 0, width: 800, height: 100 });
   expect(engine.renderer.reservedRects()).toHaveLength(1);

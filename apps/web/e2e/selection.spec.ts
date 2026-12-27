@@ -3,6 +3,7 @@
 // read through `window.__studioTest` and the DOM only.
 import { expect, type Page, test } from "./test";
 import type { BeatJSON } from "@studio/score-model";
+import type { Rect } from "@studio/score-render";
 
 import { overlaps } from "../src/overlay";
 import { ADMIN, EDITOR } from "./environment";
@@ -10,7 +11,7 @@ import { beatsIn, cursorOf, loggedIn, openScore, pageErrors, scoreOf, seedScore,
 
 const frets = (beats: BeatJSON[]) => beats.map((beat) => beat.notes.s1?.fret ?? null);
 
-/** Type one quarter beat per fret from the cursor, in the append slot after each: the bar of 4/4 is then full. */
+/** Type one quarter per fret from the cursor on, in an empty bar. */
 async function typeQuarters(page: Page, values: number[]): Promise<void> {
   for (const [index, fret] of values.entries()) {
     if (index > 0) await page.keyboard.press("ArrowRight");
@@ -27,7 +28,7 @@ test("three beats selected with Shift+→ become rests with Delete, and Ctrl+Z b
   for (let step = 0; step < 3; step++) await page.keyboard.press("ArrowLeft");
   const typed = beatsIn(await scoreOf(page), 0, 0);
   expect(frets(typed)).toEqual([1, 2, 3, 4]);
-  expect(await cursorOf(page)).toMatchObject({ beatId: typed[0]!.id, at: "on" });
+  expect(await cursorOf(page)).toMatchObject({ at: "0" });
 
   const selection = page.locator("[data-selection]");
   await expect(selection).toHaveCount(0);
@@ -36,7 +37,7 @@ test("three beats selected with Shift+→ become rests with Delete, and Ctrl+Z b
   await expect(selection).toHaveCount(1);
   await page.keyboard.press("Delete");
   const cleared = beatsIn(await scoreOf(page), 0, 0);
-  expect(cleared.map((beat) => [beat.id, beat.value])).toEqual(typed.map((beat) => [beat.id, beat.value]));
+  expect(cleared.map((beat) => [beat.at, beat.value])).toEqual(typed.map((beat) => [beat.at, beat.value]));
   expect(frets(cleared)).toEqual([null, null, null, 4]);
   expect(cleared.slice(0, 3).map((beat) => beat.notes)).toEqual([{}, {}, {}]);
   await synced(page);
@@ -84,7 +85,8 @@ test("at the top of a score of more than 10 bars, a selection never covers an ar
   const beside = (box: { x: number; width: number }, area: { x: number; width: number }) => box.x + box.width <= area.x || area.x + area.width <= box.x;
   expect(boxes.some((box) => areas.every((area) => beside(box, area)) && areas.some((area) => box.y < area.y + area.height))).toBe(true);
 
-  // Back to the first bar; the bars of the first system share the top of their cursor.
+  // Back to the first bar; the bars of the first system share the top of their cursor, but the
+  // last, where the mark cuts it. The one before it, full, leaves that one no room: it is then the last.
   await page.keyboard.press("Escape");
   await expect(selection).toHaveCount(0);
   const tops: number[] = [];
@@ -93,20 +95,22 @@ test("at the top of a score of more than 10 bars, a selection never covers an ar
     if (bar > 0) await page.keyboard.press("ArrowLeft");
   }
   expect(await cursorOf(page)).toMatchObject({ barId: barIds[0] });
-  const lastOfFirstSystem = tops.lastIndexOf(tops[0]!);
-  expect(lastOfFirstSystem).toBeLessThan(barIds.length - 1);
-  for (let bar = 0; bar < lastOfFirstSystem; bar++) await page.keyboard.press("ArrowRight");
+  const underMark = tops.lastIndexOf(tops[0]!);
+  expect(underMark).toBeLessThan(barIds.length - 1);
+  for (let bar = 0; bar < underMark; bar++) await page.keyboard.press("ArrowRight");
 
   // Beats in that bar, selected: a beat range under the mark.
-  await typeQuarters(page, [1, 2, 3]);
-  await page.keyboard.press("Shift+ArrowLeft");
-  await page.keyboard.press("Shift+ArrowLeft");
-  await expect(selection).toHaveCount(1);
-  expect(beatsIn(await scoreOf(page), 0, lastOfFirstSystem)).toHaveLength(3);
+  await typeQuarters(page, [1, 2, 3, 4]);
+  for (let beat = 4; beat > 1; beat--) await page.keyboard.press("Shift+ArrowLeft");
+  await expect(selection).toHaveCount(2);
+  expect(beatsIn(await scoreOf(page), 0, underMark)).toHaveLength(4);
   await clear("a beat range under the mark");
-  // It reached into the area, by a pixel or so: it was cut at the area's bottom edge, not drawn clear of it anyway.
-  const cut = (await selection.boundingBox())!;
-  const under = areas.filter((area) => !beside(cut, area));
-  expect(under.some((area) => Math.abs(cut.y - (area.y + area.height)) < 0.5)).toBe(true);
+  // It reached into the area, by a pixel or so: there it was cut at the area's bottom edge, and
+  // beside the area, where the first beats are, it keeps its top.
+  const [whole, cut] = (await Promise.all((await selection.all()).map(async (box) => (await box.boundingBox())!))).sort((a, b) => a.y - b.y) as [Rect, Rect];
+  const area = areas.find((each) => !beside(cut, each))!;
+  expect(Math.abs(cut.y - (area.y + area.height))).toBeLessThan(0.5);
+  expect(beside(whole, area)).toBe(true);
+  expect(whole.y).toBeLessThan(cut.y);
   expect(errors).toEqual([]);
 });

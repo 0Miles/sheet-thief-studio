@@ -1,7 +1,8 @@
-// Legal scores as plain data, written from docs/spec/schema.md rather than from the zod schema,
-// so that the schema is checked against the spec and not against itself. Every score is in the
+// Legal scores as plain data, written from docs/spec/schema.md and docs/adr/0007 rather than from
+// the zod schema, so that the schema is checked against the spec and not against itself. Every score is in the
 // form docToJson gives: every bar in the content of every part, the first voice of each staff
-// always there, a second voice only when it holds beats.
+// always there, a second voice only when it holds beats. Beats overlap, or stand past the end of
+// their bar, as members writing at once can leave them.
 import fc from "fast-check";
 
 import { type BarJSON, type BeatJSON, type NoteJSON, type PartJSON, SCHEMA_VERSION, type ScoreJSON } from "../src/index";
@@ -21,6 +22,27 @@ const text = (min: number, max: number) =>
 
 const timeSig = fc.record({ numerator: fc.integer({ min: 1, max: 32 }), denominator: fc.constantFrom(1, 2, 4, 8, 16, 32) });
 
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
+/** A fraction of a whole note in lowest terms, as a position is written: "0", "1", "1/4". */
+export function fraction(numerator: number, denominator: number): string {
+  const common = gcd(numerator, denominator);
+  return denominator === common ? String(numerator / common) : `${numerator / common}/${denominator / common}`;
+}
+
+/** Where beats start, in order, no two at once: on the grid of plain beats, dotted ones too, or off it, inside tuplets. */
+const positions = (minLength: number, maxLength: number): fc.Arbitrary<string[]> =>
+  fc
+    .uniqueArray(
+      fc
+        .tuple(fc.constantFrom(4, 8, 64, 256), fc.constantFrom(1, 1, 3, 5, 7, 9, 11, 12), fc.nat())
+        .map(([plain, tuplet, n]) => ({ denominator: plain * tuplet, numerator: n % (plain * tuplet * 2) })),
+      { minLength, maxLength, selector: ({ numerator, denominator }) => fraction(numerator, denominator) },
+    )
+    .map((items) => items.sort((a, b) => a.numerator / a.denominator - b.numerator / b.denominator).map(({ numerator, denominator }) => fraction(numerator, denominator)));
+
 function bar(first: boolean): fc.Arbitrary<Omit<BarJSON, "id">> {
   return fc.record(
     {
@@ -38,6 +60,9 @@ function bar(first: boolean): fc.Arbitrary<Omit<BarJSON, "id">> {
   );
 }
 
+/** Of accent, marcato and tenuto a note has one at most. */
+const oneArticulation = (...names: ("accent" | "marcato" | "tenuto")[]): fc.Arbitrary<Partial<NoteJSON>> => fc.constantFrom({}, ...names.map((name) => ({ [name]: true as const })));
+
 const frettedNote: fc.Arbitrary<NoteJSON> = fc
   .record(
     {
@@ -45,7 +70,6 @@ const frettedNote: fc.Arbitrary<NoteJSON> = fc
       dead: yes,
       tie: yes,
       ghost: yes,
-      accent: yes,
       staccato: yes,
       legato: yes,
       slideOut: fc.constantFrom("legato" as const, "shift" as const, "outUp" as const, "outDown" as const),
@@ -60,39 +84,51 @@ const frettedNote: fc.Arbitrary<NoteJSON> = fc
     { requiredKeys: [] },
   )
   // A fretted note has a fret unless it is dead.
-  .filter((note) => note.fret !== undefined || note.dead === true);
+  .filter((note) => note.fret !== undefined || note.dead === true)
+  .chain((note) => oneArticulation("accent", "marcato", "tenuto").map((articulation) => ({ ...note, ...articulation })));
 
-const percussionNote: fc.Arbitrary<NoteJSON> = fc.record({ ghost: yes, accent: yes }, { requiredKeys: [] });
+const percussionNote: fc.Arbitrary<NoteJSON> = fc
+  .record({ tie: yes, ghost: yes }, { requiredKeys: [] })
+  .chain((note) => oneArticulation("accent", "marcato").map((articulation) => ({ ...note, ...articulation })));
 
 const spell = fc.tuple(fc.constantFrom("A", "B", "C", "D", "E", "F", "G"), fc.constantFrom("", "#", "b", "##", "x", "bb")).map(([name, accidental]) => name + accidental);
-const pitchedNote: fc.Arbitrary<NoteJSON> = fc.record({ tie: yes, accent: yes, staccato: yes, spell }, { requiredKeys: [] });
+const pitchedNote: fc.Arbitrary<NoteJSON> = fc
+  .record({ tie: yes, staccato: yes, spell }, { requiredKeys: [] })
+  .chain((note) => oneArticulation("accent", "marcato", "tenuto").map((articulation) => ({ ...note, ...articulation })));
 
-/** Notes keyed by position: strings 1 to `strings`, drum pieces and pitches 0 to 127. */
-function notes(kind: PartJSON["kind"], strings: number): fc.Arbitrary<Record<string, NoteJSON>> {
+/** Notes keyed by where they are played: strings 1 to `strings`, drum pieces and pitches 0 to 127. */
+function notes(kind: PartJSON["kind"], strings: number, minKeys = 0): fc.Arbitrary<Record<string, NoteJSON>> {
   const [key, note] =
     kind === "fretted"
       ? [fc.integer({ min: 1, max: strings }).map((n) => `s${n}`), frettedNote]
       : kind === "percussion"
         ? [midi.map((n) => `p${n}`), percussionNote]
         : [midi.map((n) => `n${n}`), pitchedNote];
-  return fc.dictionary(key, note, { maxKeys: 3 });
+  return fc.dictionary(key, note, { minKeys, maxKeys: 3 });
 }
 
+/** Of any time, whether or not the beat that holds it is in it, as a client of another make could leave it. */
 const tuplet = fc
-  .record({ actual: fc.integer({ min: 2, max: 12 }), normal: fc.integer({ min: 1, max: 12 }) })
-  .filter((item) => item.actual !== item.normal);
+  .record({ actual: fc.integer({ min: 2, max: 12 }), normal: fc.integer({ min: 1, max: 12 }), time: positions(2, 2) })
+  .filter((item) => item.actual !== item.normal)
+  .map(({ time, ...ratio }) => ({ ...ratio, start: time[0]!, end: time[1]! }));
 
-function beat(kind: PartJSON["kind"], strings: number): fc.Arbitrary<BeatJSON> {
+/** A beat, but where it starts. */
+function beat(kind: PartJSON["kind"], strings: number): fc.Arbitrary<Omit<BeatJSON, "at">> {
   const common = {
-    id,
     value: fc.constantFrom(1 as const, 2 as const, 4 as const, 8 as const, 16 as const, 32 as const, 64 as const),
     dots: fc.constantFrom(0 as const, 1 as const, 2 as const),
     tuplet,
     notes: notes(kind, strings),
     dynamic: fc.constantFrom("pp" as const, "p" as const, "mp" as const, "mf" as const, "f" as const, "ff" as const),
     text: text(1, 64),
+    fermata: yes,
+    hairpin: fc.constantFrom("crescendo" as const, "decrescendo" as const),
+    slur: yes,
+    // A grace chord has a note at least.
+    grace: fc.record({ type: fc.constantFrom("acciaccatura" as const, "appoggiatura" as const), notes: notes(kind, strings, 1) }),
   };
-  const requiredKeys: ("id" | "value" | "dots" | "notes")[] = ["id", "value", "dots", "notes"];
+  const requiredKeys: ("value" | "dots" | "notes")[] = ["value", "dots", "notes"];
   if (kind === "fretted") {
     // Slap and pop never on the same beat.
     const hand = fc.constantFrom({}, { slap: true as const }, { pop: true as const });
@@ -133,7 +169,8 @@ const pitched: fc.Arbitrary<PartFields> = fc.record({
 
 /** The content of one bar of a part: each staff's first voice, and its second one when it has beats. */
 function barContent(part: PartFields): fc.Arbitrary<Record<string, BeatJSON[]>> {
-  const voice = (minLength: number) => fc.array(beat(part.kind, part.tuning.length), { minLength, maxLength: 3 });
+  const voice = (minLength: number): fc.Arbitrary<BeatJSON[]> =>
+    positions(minLength, 3).chain((places) => fc.tuple(...places.map((at) => beat(part.kind, part.tuning.length).map((fields): BeatJSON => ({ at, ...fields })))));
   return fc
     .tuple(...part.staves.map(() => fc.tuple(voice(0), fc.option(voice(1), { nil: undefined }))))
     .map((staves) => Object.fromEntries(staves.flatMap(([first, second], staff) => [[`${staff}:0`, first], ...(second ? [[`${staff}:1`, second]] : [])])));

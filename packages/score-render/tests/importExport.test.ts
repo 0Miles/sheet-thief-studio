@@ -4,63 +4,15 @@
 import { writeFileSync } from "node:fs";
 
 import * as alphaTab from "@coderline/alphatab";
-import { type BeatJSON, defaultSpelling, keySigsOf, MAX_BARS, MAX_IMPORT_BYTES, MAX_NON_PERCUSSION_PARTS, MAX_PARTS, type PartJSON, type ScoreJSON } from "@studio/score-model";
+import { type BeatJSON, MAX_BARS, MAX_IMPORT_BYTES, MAX_NON_PERCUSSION_PARTS, MAX_PARTS, type PartJSON, SCHEMA_VERSION, type ScoreJSON } from "@studio/score-model";
 import { describe, expect, test, vi } from "vitest";
 
-import { exportGp7, exportMidi, type ImportReportItem, type ImportResult, importScore, MAX_IMPORT_FILE_BYTES } from "../src/index";
+import { exportGp7, exportMidi, importScore, MAX_IMPORT_FILE_BYTES } from "../src/index";
 import { projectScore } from "../src/projection";
 import { fixture } from "./fixtures";
 import { GP7_SAMPLE } from "./fixtures/samples";
-
-/** A score as the tests compare scores: ids are an import's own, so bars and parts are numbered and beats have none. */
-function withoutIds(score: ScoreJSON): unknown {
-  const barNames = new Map(score.bars.map((bar, index) => [bar.id, `bar ${index + 1}`]));
-  return {
-    ...score,
-    bars: score.bars.map(({ id, ...bar }) => ({ ...bar, id: barNames.get(id) })),
-    parts: score.parts.map((part, index) => ({
-      ...part,
-      id: `part ${index + 1}`,
-      content: Object.fromEntries(
-        Object.entries(part.content).map(([barId, voices]) => [
-          barNames.get(barId),
-          Object.fromEntries(Object.entries(voices).map(([voice, beats]) => [voice, beats.map((beat) => Object.fromEntries(Object.entries(beat).filter(([field]) => field !== "id")))])),
-        ]),
-      ),
-    })),
-  };
-}
-
-/**
- * A score with every pitched note spelled: a note with no spelling of its own as the key in force
- * spells it. Guitar Pro 7 writes the accidental of every note, so a note that had none comes back
- * with the one it was drawn with (docs/spec/import-export.md, section 4).
- */
-function spelled(score: ScoreJSON): ScoreJSON {
-  const keys = new Map(keySigsOf(score.bars).map((key, index) => [score.bars[index]!.id, key]));
-  const spell = (beat: BeatJSON, barId: string): BeatJSON => ({
-    ...beat,
-    notes: Object.fromEntries(Object.entries(beat.notes).map(([key, note]) => [key, { ...note, spell: note.spell ?? defaultSpelling(Number(key.slice(1)), keys.get(barId)!) }])),
-  });
-  return {
-    ...score,
-    parts: score.parts.map((part): PartJSON => {
-      if (part.kind !== "pitched") return part;
-      const content = Object.fromEntries(Object.entries(part.content).map(([barId, voices]) => [barId, Object.fromEntries(Object.entries(voices).map(([voice, beats]) => [voice, beats.map((beat) => spell(beat, barId))]))]));
-      return { ...part, content };
-    }),
-  };
-}
-
-function imported(result: ImportResult): { score: ScoreJSON; report: ImportReportItem[] } {
-  if (!result.ok) throw new Error(`the import failed: ${result.failure}`);
-  return result;
-}
-
-/** Export a score as Guitar Pro 7 and import it again. */
-function again(score: ScoreJSON): { score: ScoreJSON; report: ImportReportItem[] } {
-  return imported(importScore(exportGp7(score), "again.gp"));
-}
+import { ATTRIBUTES, musicXml, xmlOf } from "./musicXml";
+import { again, imported, spelled, withoutIds } from "./roundTrip";
 
 describe("the round trip of each sample: import, project, export as Guitar Pro 7, import again", () => {
   // round-trip.gp is exported from GP7_SAMPLE; to write it again after the sample changes:
@@ -101,7 +53,7 @@ describe("the round trip of each sample: import, project, export as Guitar Pro 7
 
   test("a pickup bar comes back a pickup bar, as long as its longest voice", () => {
     const score: ScoreJSON = {
-      schemaVersion: 1,
+      schemaVersion: SCHEMA_VERSION,
       title: "Pickup",
       bars: [
         { id: "a", timeSig: { numerator: 4, denominator: 4 }, tempo: 120, anacrusis: true },
@@ -117,8 +69,8 @@ describe("the round trip of each sample: import, project, export as Guitar Pro 7
           program: 0,
           staves: [{ clef: "treble" }],
           content: {
-            a: { "0:0": [{ id: "1", value: 4, dots: 0, notes: { n67: { spell: "G" } } }] },
-            b: { "0:0": [{ id: "2", value: 1, dots: 0, notes: { n72: { spell: "C" } } }] },
+            a: { "0:0": [{ at: "0", value: 4, dots: 0, notes: { n67: { spell: "G" } } }] },
+            b: { "0:0": [{ at: "0", value: 1, dots: 0, notes: { n72: { spell: "C" } } }] },
           },
         },
       ],
@@ -156,7 +108,7 @@ describe("the import report", () => {
     expect(importScore(musicXml({ title: "   " }), "   ")).toEqual({ ok: false, failure: "invalid" });
   });
 
-  test("a grace note, a third staff, a third voice and a fermata are left out and reported", () => {
+  test("a third staff and a third voice are left out and reported; a grace note and a fermata are kept, the fermata on each staff that has a note there", () => {
     const notes = `
       <note><grace/><pitch><step>D</step><octave>5</octave></pitch><voice>1</voice><type>eighth</type><staff>1</staff></note>
       <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type><staff>1</staff>
@@ -170,13 +122,18 @@ describe("the import report", () => {
       <backup><duration>16</duration></backup>
       <note><pitch><step>C</step><octave>2</octave></pitch><duration>16</duration><voice>9</voice><type>whole</type><staff>3</staff></note>`;
     const { score, report } = imported(importScore(musicXml({ staves: 3, notes }), "piano.musicxml"));
-    const losses = report.map((item) => item.loss);
-    expect(losses).toEqual(expect.arrayContaining(["grace", "staves", "voices", "fermata"]));
+    expect(report).toEqual([
+      { loss: "staves", count: 1, bars: [] },
+      { loss: "voices", count: 1, bars: [1] },
+    ]);
     const [piano] = score.parts;
     expect(piano?.staves).toEqual([{ clef: "treble" }, { clef: "bass" }]);
     const [bar] = Object.values(piano!.content);
-    expect(Object.keys(bar!).sort()).toEqual(["0:0", "0:1", "1:0"]);
-    expect(bar!["0:0"]!.map((beat) => Object.keys(beat.notes))).toEqual([["n72"]]);
+    expect(bar).toEqual({
+      "0:0": [{ at: "0", value: 1, dots: 0, fermata: true, grace: { type: "appoggiatura", notes: { n74: { spell: "D" } } }, notes: { n72: { spell: "C" } } }],
+      "0:1": [{ at: "0", value: 1, dots: 0, notes: { n64: { spell: "E" } } }],
+      "1:0": [{ at: "0", value: 1, dots: 0, fermata: true, notes: { n48: { spell: "C" } } }],
+    });
   });
 
   test("ppp and fff are read as pp and ff; a lyric on a part that is not pitched is reported, not kept", () => {
@@ -206,12 +163,12 @@ describe("what parts and bars are read as", () => {
     capo: 0,
     program,
     staves: [{ clef: "tab" }],
-    content: { b: { "0:0": [{ id: "1", value: 1, dots: 0, notes: { s1: { fret: 3 } } }] } },
+    content: { b: { "0:0": [{ at: "0", value: 1, dots: 0, notes: { s1: { fret: 3 } } }] } },
   });
   const drums: PartJSON = { id: "d", name: "Drums", kind: "percussion", tuning: [], capo: 0, program: 0, staves: [{ clef: "neutral" }], content: { b: { "0:0": [] } } };
 
   test("the key of a bar is that of the first staff that is not a drum staff, which has none", () => {
-    const score: ScoreJSON = { schemaVersion: 1, title: "Key", bars: [{ ...bar, keySig: { fifths: 3, mode: "minor" } }], parts: [drums, guitar([64, 59, 55, 50, 45, 40])] };
+    const score: ScoreJSON = { schemaVersion: SCHEMA_VERSION, title: "Key", bars: [{ ...bar, keySig: { fifths: 3, mode: "minor" } }], parts: [drums, guitar([64, 59, 55, 50, 45, 40])] };
     // A Guitar Pro 7 file has one key a bar: the export writes it on the drum staff too.
     expect(again(score).score.bars[0]?.keySig).toEqual({ fifths: 3, mode: "minor" });
     // MusicXML has a key a part: the drums' is not read.
@@ -226,7 +183,7 @@ describe("what parts and bars are read as", () => {
 
   test("a part with strings outside 4 to 7 is read as pitched, its notes at their pitch, and reported", () => {
     // The projection draws whatever tuning it is given; the score itself has 4 to 7 strings only.
-    const score: ScoreJSON = { schemaVersion: 1, title: "Strings", bars: [bar], parts: [guitar([50, 45, 40])] };
+    const score: ScoreJSON = { schemaVersion: SCHEMA_VERSION, title: "Strings", bars: [bar], parts: [guitar([50, 45, 40])] };
     const { score: read, report } = again(score);
     expect(read.parts[0]).toMatchObject({ kind: "pitched", tuning: [], staves: [{ clef: "treble" }] });
     expect(Object.keys(Object.values(read.parts[0]!.content)[0]!["0:0"]![0]!.notes)).toEqual(["n53"]);
@@ -236,7 +193,7 @@ describe("what parts and bars are read as", () => {
   test("a guitar or a bass shown as notes only is read as pitched and reported; a piano so shown is not", () => {
     const settings = new alphaTab.Settings();
     const bytesOf = (program: number) => {
-      const { score } = projectScore({ schemaVersion: 1, title: "Notes", bars: [bar], parts: [guitar([64, 59, 55, 50, 45, 40], program)] }, settings);
+      const { score } = projectScore({ schemaVersion: SCHEMA_VERSION, title: "Notes", bars: [bar], parts: [guitar([64, 59, 55, 50, 45, 40], program)] }, settings);
       const staff = score.tracks[0]!.staves[0]!;
       staff.showTablature = false;
       staff.showStandardNotation = true;
@@ -255,7 +212,7 @@ describe("limits: a file over one makes no score, and says which", () => {
     kind === "fretted"
       ? { id, name: id, kind, tuning: [64, 59, 55, 50, 45, 40], capo: 0, program: 25, staves: [{ clef: "tab" }], content: {} }
       : { id, name: id, kind, tuning: [], capo: 0, program: 0, staves: [{ clef: "neutral" }], content: {} };
-  const score = (bars: number, parts: PartJSON[]): ScoreJSON => ({ schemaVersion: 1, title: "Big", bars: Array.from({ length: bars }, (_, index) => bar(`b${index}`)), parts });
+  const score = (bars: number, parts: PartJSON[]): ScoreJSON => ({ schemaVersion: SCHEMA_VERSION, title: "Big", bars: Array.from({ length: bars }, (_, index) => bar(`b${index}`)), parts });
 
   test(`more than ${MAX_PARTS} parts`, () => {
     const drums = Array.from({ length: MAX_PARTS + 1 }, (_, index) => part(`d${index}`, "percussion"));
@@ -369,43 +326,20 @@ describe("MIDI export", () => {
   });
 
   test("a score with no bars or no parts is a MIDI file with no notes", () => {
-    const empty: ScoreJSON = { schemaVersion: 1, title: "Empty", bars: [], parts: [] };
+    const empty: ScoreJSON = { schemaVersion: SCHEMA_VERSION, title: "Empty", bars: [], parts: [] };
     expect(notesOfMidiFile(exportMidi(empty))).toEqual([]);
     expect(notesOfMidiFile(exportMidi({ ...GP7_SAMPLE, parts: [] }))).toEqual([]);
   });
 });
 
-// Small MusicXML files for the report tests -------------------------------------------------------
-
-const ATTRIBUTES = (staves: number) =>
-  `<attributes><divisions>4</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time>` +
-  (staves > 1 ? `<staves>${staves}</staves>` : "") +
-  Array.from({ length: staves }, (_, index) => `<clef number="${index + 1}"><sign>${index === 1 ? "F" : "G"}</sign><line>${index === 1 ? 4 : 2}</line></clef>`).join("") +
-  `</attributes>`;
-
-function xmlOf(title: string | undefined, parts: string[]): Uint8Array {
-  const list = parts.map((_, index) => `<score-part id="P${index + 1}"><part-name>Part ${index + 1}</part-name></score-part>`).join("");
-  const body = parts.map((measures, index) => `<part id="P${index + 1}">${measures}</part>`).join("");
-  const work = title === undefined ? "" : `<work><work-title>${title}</work-title></work>`;
-  return new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">${work}<part-list>${list}</part-list>${body}</score-partwise>`);
-}
-
-/** One part of one bar of 4/4, its notes as given (a whole rest by default). */
-function musicXml({ title, staves = 1, notes = `<note><rest/><duration>16</duration><voice>1</voice></note>` }: { title?: string; staves?: number; notes?: string }): Uint8Array {
-  return xmlOf(title, [`<measure number="1">${ATTRIBUTES(staves)}${notes}</measure>`]);
-}
-
 // What the GP5 and MusicXML samples are read as -------------------------------------------------
 
 const C4 = { numerator: 4, denominator: 4 } as const;
 const C3 = { numerator: 3, denominator: 4 } as const;
-const t3 = { actual: 3, normal: 2 } as const;
-
-/** The beats of a voice as the tests compare them: no ids. */
-type Beats = Omit<BeatJSON, "id">[];
+const t3 = { actual: 3, normal: 2, start: "3/4", end: "1" } as const;
 
 const GP5_EXPECTED = {
-  schemaVersion: 1,
+  schemaVersion: SCHEMA_VERSION,
   title: "Round Trip GP5",
   artist: "Studio Band",
   bars: [
@@ -426,23 +360,27 @@ const GP5_EXPECTED = {
       content: {
         "bar 1": {
           "0:0": [
-            { value: 4, dots: 0, dynamic: "mp", text: "Am", notes: { s1: { fret: 5, legato: true } } },
-            { value: 4, dots: 0, stroke: "down", notes: { s1: { fret: 7, slideOut: "shift" } } },
-            { value: 8, dots: 1, notes: { s1: { fret: 9, bend: { type: "bendRelease", semitones: 2 }, vibrato: true } } },
-            { value: 16, dots: 0, notes: { s2: { fret: 12, harmonic: "natural" }, s3: { fret: 3, dead: true } } },
-            { value: 8, dots: 0, tuplet: t3, notes: { s6: { fret: 0, accent: true, palmMute: true } } },
-            { value: 8, dots: 0, tuplet: t3, notes: { s6: { fret: 0, ghost: true, staccato: true, letRing: true } } },
-            { value: 8, dots: 0, tuplet: t3, notes: { s5: { fret: 2, tap: true } } },
-          ] satisfies Beats,
+            { at: "0", value: 4, dots: 0, dynamic: "mp", text: "Am", notes: { s1: { fret: 5, legato: true } } },
+            { at: "1/4", value: 4, dots: 0, stroke: "down", notes: { s1: { fret: 7, slideOut: "shift" } } },
+            { at: "1/2", value: 8, dots: 1, notes: { s1: { fret: 9, bend: { type: "bendRelease", semitones: 2 }, vibrato: true } } },
+            { at: "11/16", value: 16, dots: 0, notes: { s2: { fret: 12, harmonic: "natural" }, s3: { fret: 3, dead: true } } },
+            { at: "3/4", value: 8, dots: 0, tuplet: t3, notes: { s6: { fret: 0, accent: true, palmMute: true } } },
+            { at: "5/6", value: 8, dots: 0, tuplet: t3, notes: { s6: { fret: 0, ghost: true, staccato: true, letRing: true } } },
+            { at: "11/12", value: 8, dots: 0, tuplet: t3, notes: { s5: { fret: 2, tap: true } } },
+          ] satisfies BeatJSON[],
         },
-        "bar 2": { "0:0": [{ value: 1, dots: 0, notes: { s5: { fret: 2, tie: true } } }] },
+        "bar 2": { "0:0": [{ at: "0", value: 1, dots: 0, notes: { s5: { fret: 2, tie: true } } }] },
         "bar 3": {
           "0:0": [
-            { value: 2, dots: 1, stroke: "up", dynamic: "f", notes: { s4: { fret: 3, slideOut: "outDown", harmonic: "artificial" } } },
-            { value: 4, dots: 0, notes: {} },
+            { at: "0", value: 2, dots: 1, stroke: "up", dynamic: "f", notes: { s4: { fret: 3, slideOut: "outDown", harmonic: "artificial" } } },
           ],
         },
-        "bar 4": { "0:0": [{ value: 2, dots: 1, notes: { s1: { fret: 0 } } }] },
+        "bar 4": {
+          "0:0": [
+            { at: "0", value: 4, dots: 0, dynamic: "mp", notes: { s1: { fret: 3, marcato: true } } },
+            { at: "1/2", value: 4, dots: 0, grace: { type: "acciaccatura", notes: { s1: { fret: 3, legato: true } } }, notes: { s1: { fret: 5 } } },
+          ],
+        },
       },
     },
     {
@@ -456,14 +394,14 @@ const GP5_EXPECTED = {
       content: {
         "bar 1": {
           "0:0": [
-            { value: 2, dots: 0, notes: { p42: {}, p38: { ghost: true } } },
-            { value: 2, dots: 0, notes: { p46: { accent: true } } },
+            { at: "0", value: 2, dots: 0, notes: { p42: {}, p38: { ghost: true } } },
+            { at: "1/2", value: 2, dots: 0, notes: { p46: { accent: true } } },
           ],
-          "0:1": [{ value: 1, dots: 0, notes: { p36: {} } }],
+          "0:1": [{ at: "0", value: 1, dots: 0, notes: { p36: {} } }],
         },
-        "bar 2": { "0:0": [{ value: 1, dots: 0, notes: { p38: {} } }] },
+        "bar 2": { "0:0": [{ at: "0", value: 1, dots: 0, notes: { p38: {} } }] },
         "bar 3": { "0:0": [] },
-        "bar 4": { "0:0": [{ value: 2, dots: 1, notes: { p36: {} } }] },
+        "bar 4": { "0:0": [{ at: "0", value: 2, dots: 1, notes: { p36: {} } }] },
       },
     },
     {
@@ -477,27 +415,27 @@ const GP5_EXPECTED = {
       content: {
         "bar 1": {
           "0:0": [
-            { value: 4, dots: 0, lyric: "Hel-", notes: { n72: {}, n67: {} } },
-            { value: 4, dots: 0, lyric: "lo", notes: { n69: {} } },
-            { value: 4, dots: 0, lyric: "world", notes: { n70: { staccato: true } } },
-            { value: 4, dots: 0, lyric: "oh", notes: { n66: { accent: true } } },
+            { at: "0", value: 4, dots: 0, lyric: "Hel-", notes: { n72: {}, n67: {} } },
+            { at: "1/4", value: 4, dots: 0, lyric: "lo", notes: { n69: {} } },
+            { at: "1/2", value: 4, dots: 0, lyric: "world", notes: { n70: { staccato: true } } },
+            { at: "3/4", value: 4, dots: 0, lyric: "oh", notes: { n66: { accent: true } } },
           ],
         },
         "bar 2": {
           "0:0": [
-            { value: 2, dots: 0, notes: { n64: {} } },
-            { value: 2, dots: 0, notes: { n64: { tie: true } } },
+            { at: "0", value: 2, dots: 0, notes: { n64: {} } },
+            { at: "1/2", value: 2, dots: 0, notes: { n64: { tie: true } } },
           ],
         },
-        "bar 3": { "0:0": [{ value: 1, dots: 0, notes: { n74: {} } }] },
-        "bar 4": { "0:0": [{ value: 2, dots: 1, notes: { n67: {} } }] },
+        "bar 3": { "0:0": [{ at: "0", value: 1, dots: 0, notes: { n74: {} } }] },
+        "bar 4": { "0:0": [{ at: "0", value: 2, dots: 1, notes: { n67: {} } }] },
       },
     },
   ],
 };
 
 const XML_EXPECTED = {
-  schemaVersion: 1,
+  schemaVersion: SCHEMA_VERSION,
   title: "Round Trip XML",
   artist: "Studio Band",
   bars: [
@@ -520,29 +458,28 @@ const XML_EXPECTED = {
         "bar 1": {
           "0:0": [
             // MusicXML says a syllable goes on (`begin`) apart from its text: alphaTab keeps the text only.
-            { value: 4, dots: 0, dynamic: "mp", lyric: "Hel", notes: { n67: { spell: "G" } } },
-            { value: 4, dots: 0, lyric: "lo", notes: { n69: { spell: "A" } } },
-            { value: 4, dots: 0, lyric: "world", notes: { n70: { staccato: true, spell: "Bb" } } },
-            { value: 4, dots: 0, notes: { n66: { accent: true, spell: "F#" } } },
+            { at: "0", value: 4, dots: 0, dynamic: "mp", lyric: "Hel", notes: { n67: { spell: "G" } } },
+            { at: "1/4", value: 4, dots: 0, lyric: "lo", notes: { n69: { spell: "A" } } },
+            { at: "1/2", value: 4, dots: 0, lyric: "world", notes: { n70: { staccato: true, spell: "Bb" } } },
+            { at: "3/4", value: 4, dots: 0, notes: { n66: { accent: true, spell: "F#" } } },
           ],
         },
         "bar 2": {
           "0:0": [
-            { value: 2, dots: 0, lyric: "oh", notes: { n64: { spell: "E" } } },
-            { value: 2, dots: 0, notes: { n64: { tie: true, spell: "E" } } },
+            { at: "0", value: 2, dots: 0, lyric: "oh", notes: { n64: { spell: "E" } } },
+            { at: "1/2", value: 2, dots: 0, notes: { n64: { tie: true, spell: "E" } } },
           ],
         },
         "bar 3": {
           "0:0": [
-            { value: 8, dots: 0, tuplet: t3, notes: { n74: { spell: "D" } } },
-            { value: 8, dots: 0, tuplet: t3, notes: { n72: { spell: "C" } } },
-            { value: 8, dots: 0, tuplet: t3, notes: { n71: { spell: "B" } } },
-            { value: 8, dots: 0, notes: {} },
-            { value: 4, dots: 1, notes: { n67: { spell: "G" } } },
-            { value: 4, dots: 0, notes: { n69: { spell: "A" } } },
+            { at: "0", value: 8, dots: 0, tuplet: { ...t3, start: "0", end: "1/4" }, notes: { n74: { spell: "D" } } },
+            { at: "1/12", value: 8, dots: 0, tuplet: { ...t3, start: "0", end: "1/4" }, notes: { n72: { spell: "C" } } },
+            { at: "1/6", value: 8, dots: 0, tuplet: { ...t3, start: "0", end: "1/4" }, notes: { n71: { spell: "B" } } },
+            { at: "3/8", value: 4, dots: 1, notes: { n67: { spell: "G" } } },
+            { at: "3/4", value: 4, dots: 0, notes: { n69: { spell: "A" } } },
           ],
         },
-        "bar 4": { "0:0": [{ value: 2, dots: 1, notes: { n67: { spell: "G" } } }] },
+        "bar 4": { "0:0": [{ at: "0", value: 2, dots: 1, notes: { n67: { spell: "G" } } }] },
       },
     },
     {
@@ -556,14 +493,14 @@ const XML_EXPECTED = {
       content: {
         "bar 1": {
           "0:0": [
-            { value: 4, dots: 0, notes: { s3: { fret: 2, legato: true } } },
-            { value: 4, dots: 0, notes: { s3: { fret: 4 } } },
-            { value: 2, dots: 0, notes: { s6: { fret: 0, staccato: true }, s5: { fret: 2 } } },
+            { at: "0", value: 4, dots: 0, notes: { s3: { fret: 2, legato: true } } },
+            { at: "1/4", value: 4, dots: 0, notes: { s3: { fret: 4 } } },
+            { at: "1/2", value: 2, dots: 0, notes: { s6: { fret: 0, staccato: true }, s5: { fret: 2 } } },
           ],
         },
-        "bar 2": { "0:0": [{ value: 1, dots: 0, notes: { s1: { fret: 0 } } }] },
-        "bar 3": { "0:0": [{ value: 1, dots: 0, notes: { s2: { fret: 3, accent: true } } }] },
-        "bar 4": { "0:0": [{ value: 2, dots: 1, notes: { s3: { fret: 0 } } }] },
+        "bar 2": { "0:0": [{ at: "0", value: 1, dots: 0, notes: { s1: { fret: 0 } } }] },
+        "bar 3": { "0:0": [{ at: "0", value: 1, dots: 0, notes: { s2: { fret: 3, accent: true } } }] },
+        "bar 4": { "0:0": [{ at: "0", value: 2, dots: 1, notes: { s3: { fret: 0 } } }] },
       },
     },
     {
@@ -577,14 +514,14 @@ const XML_EXPECTED = {
       content: {
         "bar 1": {
           "0:0": [
-            { value: 2, dots: 0, notes: { p42: {}, p38: {} } },
-            { value: 2, dots: 0, notes: { p42: {} } },
+            { at: "0", value: 2, dots: 0, notes: { p42: {}, p38: {} } },
+            { at: "1/2", value: 2, dots: 0, notes: { p42: {} } },
           ],
-          "0:1": [{ value: 1, dots: 0, notes: { p36: {} } }],
+          "0:1": [{ at: "0", value: 1, dots: 0, notes: { p36: {} } }],
         },
-        "bar 2": { "0:0": [{ value: 1, dots: 0, notes: { p38: {} } }] },
+        "bar 2": { "0:0": [{ at: "0", value: 1, dots: 0, notes: { p38: {} } }] },
         "bar 3": { "0:0": [] },
-        "bar 4": { "0:0": [{ value: 2, dots: 1, notes: { p36: {} } }] },
+        "bar 4": { "0:0": [{ at: "0", value: 2, dots: 1, notes: { p36: {} } }] },
       },
     },
   ],

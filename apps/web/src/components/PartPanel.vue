@@ -24,7 +24,7 @@ import {
   tuningFor,
   tuningOptionOf,
 } from "@studio/score-model";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 
 import { strings } from "../strings";
 
@@ -66,7 +66,6 @@ const PROGRAM = range(partSchemas.fretted.shape.program);
 const preset = ref<PartPresetId>(PART_PRESET_IDS[0]);
 const addTuning = ref<TuningOption>("standard");
 const presetKind = computed(() => PART_PRESETS[preset.value].kind);
-const addFirst = ref<HTMLSelectElement>();
 
 function add(): void {
   const strings = PART_PRESETS[preset.value].tuning.length;
@@ -172,11 +171,13 @@ function onKey(event: KeyboardEvent): void {
   }
 }
 
-onMounted(() => void nextTick(() => addFirst.value?.focus()));
+const root = useTemplateRef<HTMLElement>("root");
+// Its first field: what a part is added as, or in the phrase editor the tuning or the first clef.
+onMounted(() => void nextTick(() => root.value?.querySelector("select")?.focus()));
 </script>
 
 <template>
-  <aside class="part-panel" data-part-panel :aria-label="text.panel" @keydown="onKey">
+  <aside ref="root" class="part-panel" data-part-panel :aria-label="text.panel" @keydown="onKey">
     <header class="part-panel__header">
       <h2 class="part-panel__title">{{ text.panel }}</h2>
       <AppButton variant="ghost" size="sm" data-close-parts @click="emit('close')">{{ text.close }}</AppButton>
@@ -215,7 +216,7 @@ onMounted(() => void nextTick(() => addFirst.value?.focus()));
       <div class="part-panel__row">
         <label class="native-label">
           <span>{{ text.preset }}</span>
-          <select ref="addFirst" v-model="preset" name="preset" @change="addTuning = 'standard'">
+          <select v-model="preset" name="preset" @change="addTuning = 'standard'">
             <option v-for="item in PART_PRESET_IDS" :key="item" :value="item">{{ strings.presets[item] }}</option>
           </select>
         </label>

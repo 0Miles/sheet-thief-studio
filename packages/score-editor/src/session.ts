@@ -1,80 +1,52 @@
-// One member typing on a score: the cursor, the keys and the commands they run, and undo. Each
-// key that changes the score is one command, one undo step. Nothing here touches the DOM, the
-// renderer or the connection to the server, so any Y.Doc will do.
+// One member editing a score: the cursor, the selection, the mode, the commands their keys and
+// buttons run (`commands.ts`), and undo. Each that changes the score is one command, one undo step.
+// Nothing here touches the DOM, the renderer or the connection to the server, so any Y.Doc will do.
 import {
   addPresetPart,
-  appendBar,
-  type BarRefusal,
   type BarsFragment,
   type BarSide,
-  barsOf,
-  bendCycle,
-  bendStep,
-  type BeatChange,
-  beatPositionOf,
-  changeBeatAt,
-  changeBeatsOnSelection,
-  clearNotes,
   clipboardText,
-  type DropHint,
-  fragmentOfClipboard,
-  fragmentOfSelection,
-  isBarsFragment,
-  pasteBeats,
-  type PasteRefusal,
   type Cursor,
-  type KeySignature,
-  deleteBarsAt,
-  deleteBeat,
-  deleteNote,
+  cursorAt,
+  cursorOfMark,
   deletePart,
-  deleteSelection,
-  dotCycle,
   type DropRefusal,
   type Dropped,
+  docToJson,
   dropFragment,
   type DropTarget,
-  durationStep,
-  dynamicCycle,
-  enterNote,
   extendSelection,
-  harmonicCycle,
-  insertBarAt,
-  insertBeat,
-  isRestAt,
+  type Fragment,
+  fragmentOfClipboard,
+  fragmentOfNote,
+  fragmentOfSelection,
+  isBarsFragment,
+  isTied,
+  type KeySignature,
   LOCAL,
   lyricAt,
-  metaOf,
-  moveByBar,
-  moveByBeat,
-  moveByLine,
-  moveByStaff,
-  moveFromAppendedBeat,
-  moveNotesByOctave,
-  moveNotesBySemitone,
+  type Mark,
+  markNow,
   movePart,
-  moveToBarEnd,
-  moveToBarStart,
-  moveToVoice,
-  DRUM_PIECES,
-  noteKeysAt,
-  type NoteToggle,
-  type RepeatChange,
-  replaceScore,
+  onNote,
   type PartPresetId,
-  type PartRefusal,
   partKindOf,
   partsOf,
+  type PasteHint,
+  type PasteRefusal,
+  pasteRange,
+  pasteStart,
+  type PitchedClef,
+  type RepeatChange,
+  replaceScore,
+  selectBars,
   type Selection,
-  type SelectionStep,
   setArtist,
   setCapo,
   setClef,
-  setFret,
   setKeySig,
   setLyric,
   setPartName,
-  type PitchedClef,
   setProgram,
   setRepeat,
   setSection,
@@ -83,37 +55,29 @@ import {
   setTimeSig,
   setTitle,
   setTuning,
-  setVoltas,
   settleCursor,
   settleSelection,
-  slapPopCycle,
-  slideInCycle,
-  slideOutCycle,
+  setVoltas,
+  startLine,
   startOfScore,
-  strokeCycle,
   sungBeatFrom,
-  textAt,
-  techniqueToggle,
-  tieKeysAt,
-  tieToggle,
   type TimeSignature,
   toggleAnacrusis,
-  toggleDrum,
-  toggleKeysAt,
-  toggleOnSelection,
-  tripletToggle,
-  VOICE_NOT_OFFERED,
+  withoutHidden,
 } from "@studio/score-model";
-import * as Y from "yjs";
+import type * as Y from "yjs";
 
-import type { SessionBinding } from "./bindings";
+import type { EditorAction, InputState } from "./actions";
+import { type Command, createCommands, type Here, type LyricRequest, type Outcome, type PlacedNote, type PlaceOptions, type SessionHint, type StepPlace, type TextRequest } from "./commands";
+import { createHistory, type HistoryState } from "./history";
 import { type Key, type KeyPlatform, lyricEntryEffectOf, matchKey } from "./keys";
+import { durationAt, focusOf, hasNotes, kindAt, onANote, onStaffOf, samePlace, stillTyped, targetBeats, targetOf, type Typed, typingAt } from "./places";
+
+export type { LyricRequest, PlacedNote, PlaceOptions, SessionHint, TextRequest } from "./commands";
+export type { HistoryState } from "./history";
 
 /** Two digits typed within this many milliseconds make one two-digit fret. */
 export const TWO_DIGIT_WINDOW = 600;
-
-/** The highest fret that can be typed. */
-const MAX_FRET = 36;
 
 /**
  * What this member shows the others (docs/spec/views.md, section 8). The shell writes it to the
@@ -125,45 +89,18 @@ export interface LocalPresence {
 }
 
 /**
- * What the shell tells the member about a key or a command that did nothing: on a fretted part,
- * Alt+2, as such a part has one voice (「弦樂聲部只有一條聲線」, docs/spec/commands.md, section 3);
- * a bar inserted past `MAX_BARS` bars, or every bar deleted (`BarRefusal`, section 6); a part added
- * past the limits, or the last part deleted (`PartRefusal`, section 7).
- */
-export type SessionHint = "oneVoice" | BarRefusal | PartRefusal;
-
-/**
- * Enter on a beat (docs/spec/keymap.md, 6.1): the shell opens a box there for its text, filled
- * with the text it holds (empty for none), and gives what is typed to `setText`.
- */
-export interface TextRequest {
-  cursor: Cursor;
-  text: string;
-}
-
-/**
- * Lyrics mode on a beat (docs/spec/keymap.md, 6.2): the shell keeps a box beside it, filled with
- * the syllable the beat holds (empty for none or a melisma), and hands the box's keys to
- * `pressLyric`.
- */
-export interface LyricRequest {
-  cursor: Cursor;
-  lyric: string;
-}
-
-/**
  * What a key of the box of lyrics mode did (`pressLyric`): the box goes on to the beat of that
- * request, lyrics mode ends (`"leave"`), or the box stays as it is (`"stay"`: a syllable too long
+ * request, which is the one it is on when no note follows, lyrics mode ends (`"leave"`), or the box stays as it is (`"stay"`: a syllable too long
  * was refused). Null: the key is the box's own, typed in it.
  */
 export type LyricStep = LyricRequest | "leave" | "stay" | null;
 
 /**
  * What a paste did (docs/spec/commands.md, 5.6): done, with what to tell the member (the tuning
- * differs, bars were appended); refused, and why; or null, refused while read-only (`onRefused`
+ * differs, bars were appended, the score ended first); refused, and why; or null, refused while read-only (`onRefused`
  * tells it) or with no cursor to paste at.
  */
-export type PasteOutcome = { hints: DropHint[] } | PasteRefusal | null;
+export type PasteOutcome = { hints: PasteHint[] } | PasteRefusal | null;
 
 export interface EditorSessionOptions {
   /** Whose keys the member types with: the shell tells it once, with `detectKeyPlatform`. */
@@ -181,24 +118,62 @@ export interface EditorSessionOptions {
    * change made. No key but undo and redo runs, and neither puts a cursor (docs/spec/collab.md, 8.5).
    */
   cursorless?: boolean;
+  /** The parts the page does not show (`hide`), from the start. */
+  hidden?: readonly string[];
   /** The clock of the two-digit frets, in milliseconds. */
   now?: () => number;
 }
 
 export interface EditorSession {
   /**
-   * Where this member is typing. When a change (another member's, or an undo) removes its beat,
-   * it moves to the nearest place still there; null once its part or bar is gone.
+   * Where this member is: in normal mode the note selected, in input mode where the next one goes.
+   * When a change (another member's, or an undo) takes its place away, it moves to the one that
+   * holds that time now, and when it moves the note selected or takes it away, to the note of its
+   * beat nearest there; to the start of the score once its part or bar is gone, null without any.
    */
   readonly cursor: Cursor | null;
   /**
    * What this member selected (docs/spec/commands.md, section 4): extended with Shift, it ends
    * with a move without Shift, Esc, a click, or any command that does not work on it. Null once
-   * a beat, bar or part it starts or ends on is gone.
+   * a bar or part it starts or ends on is gone. Only in normal mode: selecting leaves input mode.
    */
   readonly selection: Selection | null;
+  /**
+   * The mark this member selected (`selectMark`), the cursor on its first beat; null for none
+   * (docs/spec/commands.md, 4.1). What Delete takes away. It ends with a move, Esc, a click elsewhere,
+   * input mode, or a command that does not work on it, and once it is gone, whoever took it. The
+   * others are not told of it.
+   */
+  readonly mark: Mark | null;
+  /**
+   * What a mark, a panel or the text of a beat works on while nothing is selected, and so what a
+   * page is to show of it (docs/spec/commands.md, section 1): in input mode the beat just written,
+   * though the cursor went on from it; else the cursor. Null without one.
+   */
+  readonly target: Cursor | null;
+  /** Whether what is selected is tied to what comes after it: T would untie it. Never in input mode, where T writes a note. */
+  readonly tied: boolean;
+  /**
+   * The parts the page does not show, by its member's own choice (docs/spec/views.md, section 6).
+   * What is not seen is not changed: no move goes there, and a selection or a paste over them
+   * leaves them out. A cursor in one goes to the same bar of the first part shown; a selection that
+   * starts or ends in one is over.
+   */
+  hide(partIds: readonly string[]): void;
+  /**
+   * The mode, and what the next note gets (docs/spec/commands.md, section 1). In normal
+   * mode the duration follows the cursor: it is that of the beat selected.
+   */
+  readonly input: InputState;
+  /** Called with it each time it changes. */
+  onInput(listener: (input: InputState) => void): () => void;
+  /** Whether this member has a step to undo, or to do again; never while read-only. */
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  /** Called each time either changes. */
+  onHistory(listener: (state: HistoryState) => void): () => void;
   presence(): LocalPresence;
-  /** Called with the presence each time the cursor or the selection changes. */
+  /** Called with the presence each time the cursor or the selection changes, or `target` or `mark` alone. */
   onPresence(listener: (presence: LocalPresence) => void): () => void;
   /**
    * Handle a key at the cursor. True when it is one of the session's keys: the shell then calls
@@ -206,8 +181,35 @@ export interface EditorSession {
    * browser fires for them, and the page's keys (`pageEffectOf`: Space plays) are left alone.
    */
   press(key: Key): boolean;
-  /** Put the cursor somewhere else (a click on the page), ending the selection. Never changes the score; never a cursor in a `cursorless` session. */
-  moveTo(cursor: Cursor | null): void;
+  /**
+   * Do what a button of the toolbar, the palette, a panel or the drum pads is for: exactly what the
+   * key of that action does. False when nothing was done: read-only, no cursor, a value out of
+   * range, or a refusal the member is told of (`onHint`).
+   */
+  run(action: EditorAction): boolean;
+  /**
+   * Put the cursor somewhere else (a click on the page), ending the selection; `extend` (Shift held)
+   * extends the selection there instead, and `bar` (a click on no beat) selects the whole bar.
+   * Selecting leaves input mode. Never changes the score; never a cursor in a `cursorless` session.
+   */
+  moveTo(cursor: Cursor | null, options?: { extend?: boolean; bar?: boolean }): void;
+  /** Select a mark of the score (a click on one), ending the selection and input mode. False, nothing done, when it is not there. Never changes the score. */
+  selectMark(mark: Mark): boolean;
+  /**
+   * Put a note with the mouse in input mode, one command: on the string of `cursor.line` the fret
+   * typed last (0 before any), on a staff the note of that line in the key or with the accidental
+   * chosen, on drums the piece of that line. `cursor.at` may be a time inside a rest. It lasts the
+   * duration chosen and is written over what is there, but added to a beat that lasts as long
+   * (`replace`: never). The cursor goes on as after typing. False, nothing written, in
+   * normal mode, while read-only (the member is told), or where no such note can be.
+   */
+  placeNote(cursor: Cursor, options?: PlaceOptions): boolean;
+  /**
+   * What `placeNote` puts there that the place alone does not say, for a preview under the pointer:
+   * on a string the fret typed last, on a line of drums its piece, of several the one entered last
+   * by key or button. Null on a staff, whose lines say the note, and on a line without a piece.
+   */
+  noteOn(cursor: Cursor): PlacedNote | null;
   /**
    * Called the first time a key that would change the score is refused because the session is
    * read-only (the shell says 「檢視者無法修改」), and never again.
@@ -215,19 +217,26 @@ export interface EditorSession {
   onRefused(listener: () => void): () => void;
   /** Called each time a key does nothing the member is to be told about. */
   onHint(listener: (hint: SessionHint) => void): () => void;
-  /** Called each time Enter asks for the text of the cursor's beat; never in the append slot, nor while read-only. */
+  /** Called each time Enter asks for the text of the cursor's beat, in input mode that of the beat just written; never in an empty second voice, nor while read-only. */
   onEditText(listener: (request: TextRequest) => void): () => void;
   /**
    * Save the text of a beat, typed in the box `onEditText` asked for, one command: at `cursor`,
    * the cursor of the request, on whatever beat it names; an empty text takes it away. False,
    * and nothing saved, while read-only (the member is told, as for a key), or for a text longer
-   * than `MAX_BEAT_TEXT`. The selection ends, as after any command that does not work on it.
+   * than `MAX_BEAT_TEXT`. The cursor and the selection stay.
    */
   setText(cursor: Cursor, text: string): boolean;
   /**
+   * Set the syllable on the beat of a cursor from the properties panel, outside lyrics mode, one
+   * command: as typed there, empty for a melisma, null for none. False, and nothing saved, while
+   * read-only (the member is told, as for a key), or for one longer than `MAX_LYRIC`. The cursor
+   * and the selection stay.
+   */
+  setLyric(cursor: Cursor, lyric: string | null): boolean;
+  /**
    * Called each time Shift+Enter starts lyrics mode on a pitched part (docs/spec/keymap.md, 6.2):
-   * on the cursor's beat, or, on a rest or in the append slot, on the next sung beat of its voice,
-   * where the cursor goes first. Never when the voice sings no more from there, nor while read-only.
+   * on the cursor's beat, or, on a rest, on the next sung beat of its voice,
+   * where the cursor goes first; input mode ends. Never when the voice sings no more from there, nor while read-only.
    */
   onEditLyric(listener: (request: LyricRequest) => void): () => void;
   /**
@@ -243,16 +252,18 @@ export interface EditorSession {
    * The clipboard (docs/spec/commands.md, 5.6; docs/spec/phrases.md, section 2): the shell calls
    * these from the DOM's copy, cut and paste events and writes or reads their `text/plain`.
    */
-  /** The clipboard's text of the selection (a fragment of its beats or bars); null without one. Changes nothing, read-only too. */
+  /** The clipboard's text of the selection (a fragment of its beats or bars), without one of the note the cursor is on, or that was just written; null where there is none, and with a mark selected. Changes nothing, read-only too. */
   copy(): string | null;
   /**
-   * Copy, and clear the selection as Delete does, one command, one undo step; the selection stays.
-   * Null, nothing changed, without a selection, or while read-only (refused: the member is told).
+   * Copy, and take away what was copied as Delete does, one command, one undo step; the selection stays.
+   * Null, nothing changed, where there is nothing to copy, or while read-only (refused: the member is told).
    */
   cut(): string | null;
   /**
-   * Paste the clipboard's text at the cursor, one command, one undo step: bars replace the bars
-   * from the cursor's as a drop does, beats are inserted at the cursor. The selection ends.
+   * Paste the clipboard's text at the start of the selection, else at the cursor, one command, one
+   * undo step: bars replace the bars from there as a drop does, and the selection ends; a range is
+   * written over what is there, and is what is selected then (in input mode the cursor goes after it),
+   * a note copied by itself in the voice of the cursor.
    */
   paste(text: string): PasteOutcome;
   /*
@@ -261,9 +272,9 @@ export interface EditorSession {
    * read-only (the member is told, as for a key). False when nothing was done: read-only, no
    * cursor, a value out of range, or a refusal the member is told of (`onHint`).
    */
-  /** Insert a bar before or after the cursor's, as Ctrl+Insert and Ctrl+Shift+Insert do. */
+  /** Insert a bar before the cursor's, as the Insert key does, or after it. */
   insertBar(side: BarSide): boolean;
-  /** The +bar button at the end of the score: a bar after the last, the cursor in it. */
+  /** The +bar button at the end of the score, as Ctrl+B: a bar after the last, the cursor in it. */
   appendBar(): boolean;
   /** Delete the bars of the selection, else the cursor's, as Ctrl+Delete does. */
   deleteBars(): boolean;
@@ -325,34 +336,6 @@ export interface EditorSession {
   destroy(): void;
 }
 
-/**
- * What a key does: the command it runs at a cursor, where that leaves the cursor and the
- * selection, and whether it changes the score.
- */
-interface KeyCommand {
-  changes: boolean;
-  /** It changes nothing itself, but asks for a change the member makes next (Enter's text box): refused while read-only all the same. */
-  leadsToChange?: true;
-  run(at: Cursor): Outcome;
-  /** What it does once the cursor is where it put it (Shift+Enter asks for the box of lyrics mode then). */
-  after?(): void;
-  /**
-   * What it does when there is no cursor: its part and every bar gone, as when two members each
-   * delete one of the last two bars. Only undo, redo and +bar have it, so that such a score can
-   * be brought back (docs/spec/commands.md, section 9); any other command does nothing then.
-   */
-  runWithoutCursor?(): Outcome;
-}
-
-/** Where a command leaves the cursor and the selection; `done: false` when it did not do its work (refused, or a value out of range). */
-interface Outcome extends LocalPresence {
-  done?: false;
-}
-
-/** A move or a command that does not work on the selection: the selection ends. */
-const move = (run: (at: Cursor) => Cursor): KeyCommand => ({ changes: false, run: (at) => ({ cursor: run(at), selection: null }) });
-const change = (run: (at: Cursor) => Cursor | null): KeyCommand => ({ changes: true, run: (at) => ({ cursor: run(at), selection: null }) });
-
 /** The same fields with the same values, or both none: two cursors at one place, two selections of the same. */
 function same<T extends object>(a: T | null, b: T | null): boolean {
   if (a === b) return true;
@@ -361,53 +344,76 @@ function same<T extends object>(a: T | null, b: T | null): boolean {
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
 
-/** The first digit of what may become a two-digit fret. */
-interface TypedDigit {
+/** The first digit of what may become a two-digit fret, and where it was typed. */
+interface TypedDigit extends LocalPresence {
   digit: number;
   at: number;
   cursor: Cursor;
 }
 
-export function createEditorSession(doc: Y.Doc, { platform, cursor: start = null, readOnly = false, cursorless = false, now = () => Date.now() }: EditorSessionOptions): EditorSession {
-  // Only what this member did is undone (docs/adr/0001), the title among it. The session, not the
-  // clock, tells where an undo step ends: each change of this member's starts one, but the second
-  // digit of a fret, which joins the step of the first (`separate`).
-  const undo = new Y.UndoManager([barsOf(doc), partsOf(doc), metaOf(doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: Infinity });
-  /** While the second digit of a fret is written. */
-  let joining = false;
+/** Those told of one thing. */
+function listeners<Told extends unknown[]>() {
+  const all = new Set<(...told: Told) => void>();
+  return {
+    add: (listener: (...told: Told) => void): (() => void) => {
+      all.add(listener);
+      return () => {
+        all.delete(listener);
+      };
+    },
+    tell: (...told: Told): void => all.forEach((listener) => listener(...told)),
+    clear: (): void => all.clear(),
+  };
+}
+
+/** What changes notes, adds some or writes others: with a mark selected their keys do nothing. A button says what it is for. */
+const OF_NOTES: ReadonlySet<EditorAction["effect"]> = new Set([
+  ...(["duration", "dots", "shorter", "longer", "shorterDotted", "longerDotted", "tuplet", "voice", "rest", "repeat"] as const),
+  ...(["fretDigit", "pitch", "drum", "interval", "up", "down", "octaveUp", "octaveDown", "stepUp", "stepDown", "stringUp", "stringDown", "respell", "accidental"] as const),
+]);
+
+/** What is typed next where nothing is selected. */
+const FIRST_INPUT: InputState = { mode: "normal", value: 4, dots: 0, accidental: null };
+
+export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null, readOnly = false, cursorless = false, hidden: unseen = [], now = () => Date.now() }: EditorSessionOptions): EditorSession {
+  // In normal mode a member is on what is selected, a note where there is one: the line a score is opened on is only where the first is looked for.
+  let hidden = unseen;
+  const start = cursorless ? null : from && onNote(doc, from);
   let cursor = start;
   let selection: Selection | null = null;
+  let mark: Mark | null = null;
+  let input: InputState = { ...FIRST_INPUT, ...(start && durationAt(doc, start)) };
+  let typed: Typed | null = null;
   let lastDigit: TypedDigit | null = null;
   /**
-   * The beat this member just made in the append slot, while the cursor is still on it: the next
-   * → takes it as the new anchor (docs/spec/commands.md, 5.1).
+   * In normal mode, whether the member put the cursor where there is no note: on another line of a
+   * beat, or on a string of a rest, where a digit goes. It stays there whatever others do; anywhere
+   * else it keeps to a note.
    */
-  let appended: string | null = null;
-  /**
-   * Where the cursor's beat stands, taken each time the cursor moves, or once its beat arrives:
-   * a removed beat's place.
-   */
-  let position = start && beatPositionOf(doc, start);
-  /** While a key's command runs: the cursor moves once, where the command puts it. */
+  let apart = false;
+  const isApart = (at: Cursor): boolean => !onANote(doc, at) && (hasNotes(doc, at) || kindAt(doc, at) === "fretted");
+  /** While a command runs: the cursor moves once, where the command puts it. */
   let running = false;
   /** The line the cursor had last in each part it was in (docs/spec/commands.md, section 2). */
   const lines = new Map<string, number>(start ? [[start.partId, start.line]] : []);
-  const refusedListeners = new Set<() => void>();
-  const hintListeners = new Set<(hint: SessionHint) => void>();
-  const textListeners = new Set<(request: TextRequest) => void>();
-  const lyricListeners = new Set<(request: LyricRequest) => void>();
-  let refused = false;
+  const history = createHistory<StepPlace>(doc);
+
+  const refused = listeners<[]>();
+  const hinted = listeners<[SessionHint]>();
+  const textAsked = listeners<[TextRequest]>();
+  const lyricAsked = listeners<[LyricRequest]>();
+  const presenceChanged = listeners<[LocalPresence]>();
+  const inputChanged = listeners<[InputState]>();
+
+  let toldRefusal = false;
   /** Tell the member, the first time only, that a change was refused because the session is read-only. */
   function refuse(): void {
-    if (refused) return;
-    refused = true;
-    for (const listener of refusedListeners) listener();
+    if (toldRefusal) return;
+    toldRefusal = true;
+    refused.tell();
   }
-  const presenceListeners = new Set<(presence: LocalPresence) => void>();
 
-  function presence(): LocalPresence {
-    return { cursor, selection };
-  }
+  const commands = createCommands({ doc, lines, hidden: () => hidden, readOnly, hint: hinted.tell, askText: textAsked.tell, askLyric: lyricAsked.tell, step: history.step, join: history.join });
 
   /**
    * The cursor was lost: its part or bar went, and the score had no place left to put it (no
@@ -418,416 +424,192 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: start = null
    */
   let stranded = !cursorless && start === null && startOfScore(doc) === null;
 
-  /** Put the cursor and the selection there, and tell the presence when either moved. */
-  function putAt({ cursor: next, selection: selected }: LocalPresence): void {
-    if (next !== null) stranded = false;
-    else if (cursor !== null) stranded = true;
-    const moved = !same(next, cursor);
-    if (!moved && same(selected, selection)) return;
-    if (moved) {
-      if (next?.at !== "on" || next.beatId !== appended) appended = null;
-      cursor = next;
-      position = next && beatPositionOf(doc, next);
-      if (next) lines.set(next.partId, next.line);
-    }
-    selection = selected;
-    const told = presence();
-    for (const listener of presenceListeners) listener(told);
+  /** A selection on the page: none once it starts or ends in a part it does not show, those between left out of it. */
+  const selectionOnPage = (over: Selection): Selection | null => (hidden.includes(over.anchorPartId) || hidden.includes(over.focusPartId) ? null : withoutHidden(over, hidden));
+
+  /** A cursor on the page: from a part it does not show, in the same bar of the first it does. */
+  function onPage(at: Cursor): Cursor {
+    const partId = hidden.includes(at.partId) ? startOfScore(doc, lines, hidden)?.partId : at.partId;
+    if (partId === undefined || partId === at.partId) return at;
+    const there = cursorAt(doc, partId, at.barId, lines.get(partId));
+    return input.mode === "normal" ? onNote(doc, there) : there;
   }
 
+  const targetNow = (): Cursor | null => cursor && targetOf(doc, cursor, typed, input.mode === "input");
+  /** The target told last: a change of the score alone may move it, the cursor staying. */
+  let targeted = targetNow();
+
+  /** Put the cursor, the selection and the mode there, and tell of what changed. */
+  function putAt(next: Outcome): void {
+    let at = cursorless || next.cursor === null ? null : onPage(next.cursor);
+    const selected = cursorless || next.selection === null || at !== next.cursor ? null : selectionOnPage(next.selection);
+    const held = { ...input, ...next.input };
+    if (at === null || selected !== null) held.mode = "normal";
+    // A mark in a part the page does not show has gone from it, as the cursor has.
+    const there = next.mark != null && at !== null && at === next.cursor && selected === null && held.mode === "normal" ? markNow(docToJson(doc), next.mark) : null;
+    // One that starts elsewhere now (a slur another member made longer) takes the cursor there.
+    if (there !== null && at !== null && !samePlace(there, at)) at = cursorOfMark(doc, there, at.line);
+    // In normal mode the place is what is selected: the next note is as long as that.
+    if (held.mode === "normal") Object.assign(held, { accidental: null }, at && durationAt(doc, at));
+    const kept = next.typed === undefined ? typed : next.typed;
+    typed = at !== null && kept !== null && held.mode === "input" && stillTyped(doc, kept, at) ? kept : null;
+
+    apart = at !== null && isApart(at);
+    if (at !== null) {
+      stranded = false;
+      lines.set(at.partId, at.line);
+    } else if (cursor !== null) stranded = true;
+    const left = !same(at, cursor) || !same(selected, selection) || !same(there, mark);
+    const turned = !same(held, input);
+    cursor = at;
+    selection = selected;
+    mark = there;
+    if (turned) input = held;
+    const target = targetNow();
+    const moved = !same(target, targeted);
+    targeted = target;
+    if (left || moved) presenceChanged.tell({ cursor, selection });
+    if (turned) inputChanged.tell(input);
+  }
+
+  /** The start of the score, on the line this member had last in that part, and in normal mode on the note there nearest it. */
+  function firstPlace(): Cursor | null {
+    const at = startOfScore(doc, lines, hidden);
+    return at && input.mode === "normal" ? onNote(doc, at) : at;
+  }
   /**
    * The cursor on a place that exists, whatever changed the score: once its part or bar is gone,
    * the start of the score (docs/spec/commands.md, section 2).
    */
-  const settled = (at: Cursor | null): Cursor | null => at && (settleCursor(doc, at, position) ?? startOfScore(doc, lines));
+  const settled = (at: Cursor | null): Cursor | null => at && (settleCursor(doc, at) ?? firstPlace());
   /** `settled`, and for no cursor at all: the start of the score once the cursor was stranded, else still none. */
-  const restored = (at: Cursor | null): Cursor | null => (at === null ? (stranded ? startOfScore(doc, lines) : null) : settled(at));
+  const restored = (at: Cursor | null): Cursor | null => (at === null ? (stranded ? firstPlace() : null) : settled(at));
   const settle = (): void => {
     if (running) return;
-    // A cursor put on a beat that had not arrived yet: its position is taken now that it is here.
-    if (position === null && cursor !== null) position = beatPositionOf(doc, cursor);
-    putAt({ cursor: restored(cursor), selection: selection && settleSelection(doc, selection) });
+    const at = restored(cursor);
+    const kept = apart && at !== null && isApart(at);
+    putAt({ cursor: at && input.mode === "normal" && !kept ? onNote(doc, at) : at, selection: selection && settleSelection(doc, selection), mark });
+    apart = kept;
   };
   doc.on("afterTransaction", settle);
 
-  /**
-   * Before each change of this member's: a new undo step, unless it is the second digit of a fret.
-   * A change made elsewhere than by a key (a panel's) also ends the wait for a second digit.
-   */
-  const separate = (transaction: Y.Transaction): void => {
-    if (transaction.origin !== LOCAL || joining) return;
-    undo.stopCapturing();
-    if (!running) lastDigit = null;
+  /** A change this member made elsewhere than by an action (a panel's own) ends the wait for a second digit. */
+  const endWait = (transaction: Y.Transaction): void => {
+    if (transaction.origin === LOCAL && !running) lastDigit = null;
   };
-  doc.on("beforeTransaction", separate);
-
-  /**
-   * Run a command that may make a beat in the append slot (a note typed there, or Insert): when
-   * it does, the next → takes that beat as the new anchor (docs/spec/commands.md, 5.1).
-   */
-  function markAppended(at: Cursor, make: (at: Cursor) => Cursor): Cursor {
-    const next = make(at);
-    if (at.at === "after" && next.at === "on" && next.beatId !== at.beatId) appended = next.beatId;
-    return next;
-  }
-
-  function typeDigit(digit: number, at: Cursor, previous: TypedDigit | null): Cursor {
-    const second =
-      previous !== null &&
-      now() - previous.at <= TWO_DIGIT_WINDOW &&
-      previous.cursor.beatId === at.beatId &&
-      previous.cursor.line === at.line &&
-      previous.digit * 10 + digit <= MAX_FRET;
-    if (second && previous) {
-      // The second digit completes the fret: it joins the undo step of the first.
-      joining = true;
-      try {
-        return setFret(doc, at, previous.digit * 10 + digit);
-      } finally {
-        joining = false;
-      }
-    }
-    // In the append slot the digit also makes the beat it goes on, and the cursor moves onto it.
-    const next = markAppended(at, (here) => setFret(doc, here, digit));
-    lastDigit = { digit, at: now(), cursor: next };
-    return next;
-  }
-
-  /** → from the cursor: after a beat just made in the append slot, as if it were still the last of its voice. */
-  const nextBeat = (at: Cursor): Cursor => (appended !== null && at.beatId === appended ? moveFromAppendedBeat(doc, at) : moveByBeat(doc, at, 1));
-
-  /** A move with Shift held: the selection is extended to where the cursor goes (docs/spec/commands.md, section 4). */
-  const extend = (step: SelectionStep, run: (at: Cursor) => Cursor): KeyCommand => ({
-    changes: false,
-    run: (at) => {
-      const next = run(at);
-      return { cursor: next, selection: extendSelection(selection, at, next, step) };
-    },
-  });
-
-  /** A command that works on the selection: it stays as long as what it holds is there. */
-  const onSelection = (selected: Selection, run: (at: Cursor) => Cursor): KeyCommand => ({
-    changes: true,
-    run: (at) => ({ cursor: run(at), selection: settleSelection(doc, selected) }),
-  });
-
-  /** A command that works on the selection when there is one (which then stays), else at the cursor. */
-  const selectionOrCursor = (onSelected: (selected: Selection, at: Cursor) => Cursor, atCursor: (at: Cursor) => Cursor): KeyCommand => {
-    const selected = selection;
-    return selected === null ? change(atCursor) : onSelection(selected, (at) => onSelected(selected, at));
-  };
-
-  /** A key that changes whole beats (docs/spec/commands.md, 5.3 and 5.6): every beat of the selection, which stays, else the cursor's beat. */
-  const changeBeats = <D>(beatChange: BeatChange<D>): KeyCommand =>
-    selectionOrCursor(
-      (selected, at) => changeBeatsOnSelection(doc, selected, at, beatChange),
-      (at) => changeBeatAt(doc, at, beatChange),
-    );
-
-  /**
-   * Alt+1 and Alt+2: the voice of the staff. A fretted part offers only its first: Alt+2 there
-   * does nothing, the selection stays, and the member is told so.
-   */
-  const toVoice = (voiceIndex: 0 | 1): KeyCommand => {
-    const next = cursor && moveToVoice(doc, cursor, voiceIndex);
-    if (next !== VOICE_NOT_OFFERED) return move((at) => next ?? at);
-    return {
-      changes: false,
-      run: (at) => {
-        hint("oneVoice");
-        return { cursor: at, selection };
-      },
-    };
-  };
-
-  function hint(said: SessionHint): void {
-    for (const listener of hintListeners) listener(said);
-  }
-
-  /**
-   * A command that inserts or deletes bars (docs/spec/commands.md, section 6): the cursor goes
-   * where it puts it, and the selection ends, its bars gone or not the ones worked on. Refused,
-   * the member is told why, and nothing moves.
-   */
-  const structural = (run: (at: Cursor) => Cursor | BarRefusal): KeyCommand => ({
-    changes: true,
-    run: (at) => {
-      const result = run(at);
-      if (typeof result !== "string") return { cursor: result, selection: null };
-      hint(result);
-      return { cursor: at, selection, done: false };
-    },
-  });
+  doc.on("beforeTransaction", endWait);
 
   /** A structural command that changes bars where they are (a time signature, a tempo, a key, a repeat…): the cursor and the selection stay. */
-  const onBars = (run: (at: Cursor, selected: Selection | null) => boolean): KeyCommand => ({
-    changes: true,
-    run: (at) => (run(at, selection) ? { cursor: at, selection } : { cursor: at, selection, done: false }),
-  });
+  const onBars =
+    (change: (at: Cursor, selected: Selection | null) => boolean) =>
+    ({ cursor: at, selection: selected, mark: on }: Here): Command => ({
+      changes: true,
+      run: () => (change(at, selected) ? { cursor: at, selection: selected && settleSelection(doc, selected), mark: on } : { cursor: at, selection: selected, mark: on, done: false }),
+    });
 
   /**
    * A setting of a part or of the score (docs/spec/commands.md, section 7): it needs no cursor.
-   * The cursor settles where it is, at the start of the score once its part is deleted; the
-   * selection ends. Refused, the member is told why when there is something to tell.
+   * The cursor settles where it is, at the start of the score once its part is deleted, with the
+   * mark selected; the selection ends. Refused, the member is told why when there is something to tell.
    */
-  const setting = (run: () => boolean | string | null): KeyCommand => {
-    const outcome = (at: Cursor | null): Outcome => {
-      const result = run();
-      const refused = result === "tooManyParts" || result === "lastPart";
-      if (refused) hint(result);
-      const cursorNow = restored(at);
-      // Anything but a refusal or a value out of range is done: `addPresetPart` gives the new part's id.
-      if (refused || result === false || result === null) {
-        return { cursor: cursorNow, selection: selection && settleSelection(doc, selection), done: false };
-      }
-      return { cursor: cursorNow, selection: null };
-    };
-    return { changes: true, run: (at) => outcome(at), runWithoutCursor: () => outcome(null) };
-  };
-
-  /** Undo or redo this member's last step; the cursor, if it was lost, comes back at the start of the score. */
-  const history = (effect: "undo" | "redo"): KeyCommand => {
-    const step = () => (effect === "redo" ? undo.redo() : undo.undo());
-    return {
+  const setting = (change: () => boolean | string | null): boolean =>
+    execute({
       changes: true,
-      run: (at) => {
-        step();
-        return { cursor: settled(at), selection: null };
+      run: () => {
+        const result = change();
+        const refusal = result === "tooManyParts" || result === "lastPart";
+        if (refusal) hinted.tell(result);
+        const at = restored(cursor);
+        // Anything but a refusal or a value out of range is done: `addPresetPart` gives the new part's id.
+        if (refusal || result === false || result === null) return { cursor: at, selection: selection && settleSelection(doc, selection), mark, done: false };
+        return { cursor: at, selection: null, mark };
       },
-      runWithoutCursor: () => {
-        step();
-        return { cursor: cursorless ? null : startOfScore(doc, lines), selection: null };
-      },
-    };
-  };
+    });
 
-  /**
-   * +bar: a bar after the last, the cursor in it; in a score left with no bars, the first bar, the
-   * cursor at the start of the score (docs/spec/commands.md, section 9).
-   */
-  const addBarAtEnd: KeyCommand = {
-    ...structural((at) => appendBar(doc, at) ?? at),
-    runWithoutCursor: () => {
-      const result = appendBar(doc, null);
-      if (typeof result === "string") hint(result);
-      if (typeof result === "string" || result === null) return { cursor: null, selection: null, done: false };
-      // On the line the member had in that part.
-      return { cursor: { ...result, line: lines.get(result.partId) ?? result.line }, selection: null };
-    },
-  };
-
-  /**
-   * A technique key (docs/spec/commands.md, 5.4): on every note of the selection, which stays;
-   * else on the notes of the cursor's line (`noteKeysAt`: a string, or the drum pieces drawn on
-   * the line), where dead and tie may make a note, and a beat for it in the append slot. `keysAt`
-   * gives the keys at the cursor: a tie's (`tieKeysAt`) are, on an empty line of a staff, those of
-   * the notes the beat before draws there.
-   */
-  function toggleNotes<D>(toggle: NoteToggle<D>, keysAt: (doc: Y.Doc, at: Cursor) => string[] = noteKeysAt): KeyCommand {
-    return selectionOrCursor(
-      (selected, at) => toggleOnSelection(doc, selected, at, toggle),
-      (at) => {
-        const keys = keysAt(doc, at);
-        return keys.length === 0 ? at : markAppended(at, (here) => toggleKeysAt(doc, here, keys, toggle));
-      },
-    );
-  }
-
-  /**
-   * Enter: ask the shell for the text of the cursor's beat, which a box there then changes (one
-   * command, `setText`).
-   */
-  const askForText: KeyCommand = {
-    changes: false,
-    leadsToChange: true,
-    run: (at) => {
-      const text = textAt(doc, at);
-      if (text !== null) for (const listener of textListeners) listener({ cursor: at, text });
-      return { cursor: at, selection };
-    },
-  };
-
-  /**
-   * Shift+Enter: lyrics mode, from the cursor's beat or the next sung beat of its voice, where the
-   * cursor goes; the shell is asked for the box once the cursor is there. Nothing when the voice
-   * sings no more from there.
-   */
-  const askForLyric = (): KeyCommand => {
-    let request: LyricRequest | null = null;
-    return {
-      changes: false,
-      leadsToChange: true,
-      run: (at) => {
-        const sung = sungBeatFrom(doc, at, "here");
-        if (sung === null) return { cursor: at, selection, done: false };
-        request = { cursor: sung, lyric: lyricAt(doc, sung) ?? "" };
-        return { cursor: sung, selection: null };
-      },
-      after: () => {
-        if (request !== null) for (const listener of lyricListeners) listener(request);
-      },
-    };
-  };
-
-  /** What a key runs, at the cursor (docs/spec/keymap.md, sections 2, 3, 4.1, 4.2, 4.3 and 5). */
-  function commandOf(binding: SessionBinding, previous: TypedDigit | null): KeyCommand {
-    const { effect } = binding;
-    switch (effect) {
-      case "nextBeat":
-        return move(nextBeat);
-      case "previousBeat":
-        return move((at) => moveByBeat(doc, at, -1));
-      case "selectNextBeat":
-        return extend("beat", nextBeat);
-      case "selectPreviousBeat":
-        return extend("beat", (at) => moveByBeat(doc, at, -1));
-      case "selectNextBar":
-        return extend("bar", (at) => moveByBar(doc, at, 1));
-      case "selectPreviousBar":
-        return extend("bar", (at) => moveByBar(doc, at, -1));
-      case "deselect":
-        return move((at) => at);
-      case "lineDown":
-        return move((at) => moveByLine(doc, at, 1));
-      case "lineUp":
-        return move((at) => moveByLine(doc, at, -1));
-      case "barStart":
-        return move((at) => moveToBarStart(doc, at));
-      case "barEnd":
-        return move((at) => moveToBarEnd(doc, at));
-      case "nextBar":
-        return move((at) => moveByBar(doc, at, 1));
-      case "previousBar":
-        return move((at) => moveByBar(doc, at, -1));
-      case "nextStaff":
-        return move((at) => moveByStaff(doc, at, 1, lines));
-      case "previousStaff":
-        return move((at) => moveByStaff(doc, at, -1, lines));
-      case "firstVoice":
-        return toVoice(0);
-      case "secondVoice":
-        return toVoice(1);
-      case "insertBeat":
-        return change((at) => markAppended(at, (here) => insertBeat(doc, here)));
-      case "delete":
-        return selectionOrCursor(
-          (selected, at) => deleteSelection(doc, selected, at),
-          (at) => (isRestAt(doc, at) ? deleteBeat(doc, at) : deleteNote(doc, at)),
-        );
-      case "insertBarBefore":
-        return structural((at) => insertBarAt(doc, at, "before"));
-      case "insertBarAfter":
-        return structural((at) => insertBarAt(doc, at, "after"));
-      case "deleteBars":
-        return structural((at) => deleteBarsAt(doc, at, selection));
-      case "shorter":
-        return changeBeats(durationStep(1));
-      case "longer":
-        return changeBeats(durationStep(-1));
-      case "dots":
-        return changeBeats(dotCycle);
-      case "triplet":
-        return changeBeats(tripletToggle);
-      case "clear":
-        return changeBeats(clearNotes);
-      case "undo":
-      case "redo":
-        return history(effect);
-      case "fret":
-        return change((at) => typeDigit(binding.fret, at, previous));
-      case "drum":
-        return change((at) => markAppended(at, (here) => toggleDrum(doc, here, DRUM_PIECES[binding.piece].id)));
-      case "pitch":
-        return change((at) => markAppended(at, (here) => enterNote(doc, here, binding.letter)));
-      case "sharpen":
-      case "flatten":
-        return change((at) => moveNotesBySemitone(doc, at, effect === "sharpen" ? 1 : -1));
-      case "octaveUp":
-      case "octaveDown":
-        return change((at) => moveNotesByOctave(doc, at, effect === "octaveUp" ? 1 : -1));
-      case "tie":
-        return toggleNotes(tieToggle, tieKeysAt);
-      case "slideOut":
-        return toggleNotes(slideOutCycle);
-      case "slideIn":
-        return toggleNotes(slideInCycle);
-      case "bend":
-        return toggleNotes(bendCycle);
-      case "bendUp":
-        return toggleNotes(bendStep(1));
-      case "bendDown":
-        return toggleNotes(bendStep(-1));
-      case "harmonic":
-        return toggleNotes(harmonicCycle);
-      case "stroke":
-        return changeBeats(strokeCycle);
-      case "slapPop":
-        return changeBeats(slapPopCycle);
-      case "dynamic":
-        return changeBeats(dynamicCycle);
-      case "text":
-        return askForText;
-      case "lyrics":
-        return askForLyric();
-      default:
-        // What is left are the on/off techniques: a new effect without a case of its own fails to type here.
-        return toggleNotes(techniqueToggle(effect));
-    }
-  }
-
-  /** Whether a command can run now: at the cursor, or without one when it can (`runWithoutCursor`). */
-  const runnable = (command: KeyCommand): boolean => cursor !== null || command.runWithoutCursor !== undefined;
-
-  /**
-   * Run a command at the cursor (without one, `runWithoutCursor`), unless it would change the score
-   * of a read-only session. True when it ran and did its work.
-   */
-  function execute(command: KeyCommand): boolean {
-    const at = cursor;
-    if (!runnable(command)) return false;
+  /** Run a command, unless it would change the score of a read-only session. True when it ran and did its work. */
+  function execute(command: Command | null): boolean {
+    // A digit waits for a second one: anything else done ends the wait.
+    lastDigit = null;
+    if (command === null) return false;
     if ((command.changes || command.leadsToChange) && readOnly) {
       refuse();
       return false;
     }
-    running = true;
-    let next: Outcome;
-    try {
-      next = at === null ? command.runWithoutCursor!() : command.run(at);
-    } finally {
-      running = false;
+    const before = cursor && { cursor, typed, mark };
+    let next: Outcome = { cursor, selection, mark };
+    const run = (): void => {
+      running = true;
+      try {
+        next = command.run();
+      } finally {
+        running = false;
+      }
+      putAt(command.changes ? { ...next, cursor: settled(next.cursor) } : next);
+    };
+    if (command.history) run();
+    else {
+      history.keep(() => {
+        run();
+        if (before === null || cursor === null) return null;
+        // A step that began input mode, or was typed in it, is one typing goes back to, on both sides of it.
+        const typing = input.mode === "input";
+        return { before: { ...before, typing }, after: { cursor, typed, mark, typing } };
+      });
     }
-    putAt(next);
+    if (next.digit !== undefined && cursor !== null) lastDigit = { digit: next.digit, at: now(), cursor, selection };
     command.after?.();
     return next.done !== false;
   }
 
-  /** A command a button or the panel runs, not a key: a digit typed before it waits for no second one. True when it ran and did its work. */
-  function runWithoutKey(command: KeyCommand): boolean {
-    lastDigit = null;
-    return execute(command);
+  /** The digit typed just before, which one more typed now completes: at one place, on one string, within the window. */
+  function pendingDigit(): number | null {
+    if (lastDigit === null || cursor === null || now() - lastDigit.at > TWO_DIGIT_WINDOW) return null;
+    const here = samePlace(lastDigit.cursor, cursor) && lastDigit.cursor.line === cursor.line && same(lastDigit.selection, selection);
+    return here ? lastDigit.digit : null;
+  }
+
+  /** Run a command chosen by where typing is; none without a cursor. */
+  function runHere(choose: (here: Here) => Command): boolean {
+    return execute(cursor && choose({ cursor, selection, mark, input, typed, digit: pendingDigit() }));
+  }
+
+  /** What an action does now, by its key and by its button. */
+  function run(action: EditorAction): boolean {
+    if (cursor !== null) return runHere((here) => commands.commandOf(action, here));
+    return execute(commands.withoutCursor(action));
   }
 
   /**
-   * Run a command that puts a fragment in (a drop, beats pasted) without a key. Refused (a string):
-   * the cursor and the selection stay; done: the cursor goes where `after` puts it, no selection.
-   * What the command gave, heard from inside it; null when it did not run.
+   * Run a command that puts a fragment in (a drop, a range pasted). Refused (a string): the cursor
+   * and the selection stay; done: they go where `after` puts them. What the command gave; null
+   * when it did not run.
    */
-  function runFragment<T extends object | string>(command: (at: Cursor) => T, after: (at: Cursor, result: Exclude<T, string>) => Cursor | null): T | null {
+  function runFragment<T extends object | string>(command: (at: Cursor) => T, after: (at: Cursor, result: Exclude<T, string>) => Outcome): T | null {
     let result: T | null = null;
-    runWithoutKey({
+    runHere((here) => ({
       changes: true,
-      run: (at) => {
-        const given = command(at);
+      run: () => {
+        const given = command(here.cursor);
         result = given;
-        return typeof given === "string" ? { cursor: at, selection, done: false } : { cursor: after(at, given as Exclude<T, string>), selection: null };
+        return typeof given === "string" ? { cursor: here.cursor, selection: here.selection, mark: here.mark, done: false } : after(here.cursor, given as Exclude<T, string>);
       },
-    });
+    }));
     return result;
   }
 
   /** `EditorSession.drop`: a phrase from the sidebar, and bars pasted. */
   function drop(target: DropTarget, fragment: BarsFragment): Dropped | DropRefusal | null {
-    return runFragment(() => dropFragment(doc, target, fragment), settled);
+    return runFragment(
+      () => dropFragment(doc, target, fragment),
+      (at) => ({ cursor: at, selection: null }),
+    );
+  }
+
+  /** What a copy takes: the selection, else the note Delete would take (`targetOf`); not a mark by itself, which has no place in a score without its beat. */
+  function taken(): Fragment | undefined {
+    if (mark !== null) return undefined;
+    if (selection !== null) return fragmentOfSelection(doc, selection);
+    return cursor === null ? undefined : fragmentOfNote(doc, targetBeats(doc, cursor, typed, input));
   }
 
   return {
@@ -837,42 +619,79 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: start = null
     get selection() {
       return selection;
     },
-    presence,
-    onPresence(listener) {
-      presenceListeners.add(listener);
-      return () => presenceListeners.delete(listener);
+    get mark() {
+      return mark;
     },
+    get target() {
+      return targetNow();
+    },
+    get tied() {
+      return mark?.kind === "tie" || (cursor !== null && input.mode === "normal" && isTied(doc, cursor, selection));
+    },
+    hide(partIds) {
+      if (partIds.join() === hidden.join()) return;
+      hidden = [...partIds];
+      settle();
+    },
+    get input() {
+      return input;
+    },
+    onInput: inputChanged.add,
+    get canUndo() {
+      return !readOnly && history.state().canUndo;
+    },
+    get canRedo() {
+      return !readOnly && history.state().canRedo;
+    },
+    onHistory(listener) {
+      return readOnly ? () => {} : history.onChange(listener);
+    },
+    presence: () => ({ cursor, selection }),
+    onPresence: presenceChanged.add,
     press(key) {
       // A part whose kind cannot be read has no note keys (docs/spec/schema.md, section 11); nor has no cursor.
       const binding = matchKey(key, platform, cursor === null ? undefined : partKindOf(partsOf(doc).get(cursor.partId)));
-      if (binding === undefined || binding.native || binding.page || binding.context === "textEntry" || binding.context === "lyricEntry") return false;
-      // Without a cursor, only what can bring one back runs (undo, redo): any other key is left alone.
-      if (cursor === null && binding.effect !== "undo" && binding.effect !== "redo") return false;
-      // Held down, only moves, + and - run again; the repeats of the others are still not the browser's.
-      if (key.repeat === true && !binding.repeat) return true;
-      // A digit waits for a second one; any other key that runs something ends the wait.
-      const previous = lastDigit;
-      lastDigit = null;
-      execute(commandOf(binding, previous));
+      if (binding?.action === undefined) return false;
+      const { action } = binding;
+      // Without a cursor, only what can bring one back runs (undo, redo, a bar added): any other key is left alone.
+      if (cursor === null && (commands.withoutCursor(action) === null || (cursorless && action.effect === "appendBar"))) return false;
+      // With a mark selected no key changes its note, which is not what is shown as selected.
+      if (mark !== null && OF_NOTES.has(action.effect)) return true;
+      // Held down, only what goes step by step runs again; the repeats of the others are still not the browser's.
+      if (key.repeat !== true || binding.repeat) run(action);
       return true;
     },
-    moveTo(next) {
+    run,
+    moveTo(next, { extend = false, bar = false } = {}) {
       // A click is not the second digit of a fret.
       lastDigit = null;
-      putAt({ cursor: cursorless ? null : next, selection: null });
+      if (next === null) {
+        putAt({ cursor: null, selection: null });
+        return;
+      }
+      const to = settleCursor(doc, next) ?? next;
+      // Where the click before was, in input mode the note just written.
+      const from = typed?.written ?? cursor;
+      const extended = extend && from !== null ? extendSelection(selection, from, to, bar ? "bar" : "beat") : null;
+      putAt({ cursor: to, selection: extended ?? (bar ? selectBars(to) : null), typed: null });
     },
-    onRefused(listener) {
-      refusedListeners.add(listener);
-      return () => refusedListeners.delete(listener);
+    selectMark(next) {
+      lastDigit = null;
+      const there = markNow(docToJson(doc), next);
+      const at = there && cursorOfMark(doc, there, lines.get(there.partId) ?? startLine(kindAt(doc, there)));
+      if (at === null) return false;
+      putAt({ cursor: at, selection: null, mark: there, typed: null, input: { mode: "normal" } });
+      return mark !== null;
     },
-    onHint(listener) {
-      hintListeners.add(listener);
-      return () => hintListeners.delete(listener);
+    placeNote(cursorThere, options = {}) {
+      if (readOnly) refuse();
+      if (input.mode === "normal") return false;
+      return runHere((here) => commands.placeNote(cursorThere, options, here));
     },
-    onEditText(listener) {
-      textListeners.add(listener);
-      return () => textListeners.delete(listener);
-    },
+    noteOn: commands.noteOn,
+    onRefused: refused.add,
+    onHint: hinted.add,
+    onEditText: textAsked.add,
     setText(at, text) {
       if (readOnly) {
         refuse();
@@ -881,13 +700,21 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: start = null
       // Not a key: a digit typed before it waits for no second one.
       lastDigit = null;
       if (!setText(doc, at, text)) return false;
-      putAt({ cursor, selection: null });
+      putAt({ cursor, selection: selection && settleSelection(doc, selection), mark });
       return true;
     },
-    onEditLyric(listener) {
-      lyricListeners.add(listener);
-      return () => lyricListeners.delete(listener);
+    setLyric(at, lyric) {
+      if (readOnly) {
+        refuse();
+        return false;
+      }
+      // Not a key: a digit typed before it waits for no second one.
+      lastDigit = null;
+      if (!setLyric(doc, at, lyric)) return false;
+      putAt({ cursor, selection: selection && settleSelection(doc, selection), mark });
+      return true;
     },
+    onEditLyric: lyricAsked.add,
     pressLyric(request, typed, key) {
       const effect = lyricEntryEffectOf(key, platform);
       if (effect === null) return null;
@@ -898,28 +725,33 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: start = null
         refuse();
         return "leave";
       }
+      // Nothing was typed, and nothing taken away: a melisma is what Space puts there.
+      if (effect === "saveEntry" && typed === "" && !lyricAt(doc, request.cursor)) return "leave";
       // Not a key of the score: a digit typed before it waits for no second one.
       lastDigit = null;
       const lyric = effect === "removeSyllable" ? null : effect === "joinSyllable" ? `${typed}-` : typed;
       if (!setLyric(doc, request.cursor, lyric)) return "stay";
-      const next = effect === "saveEntry" ? null : sungBeatFrom(doc, request.cursor, "next");
+      const sung = effect === "saveEntry" ? null : sungBeatFrom(doc, request.cursor, "next");
+      const next = sung && onNote(doc, sung);
       putAt({ cursor: next ?? cursor, selection: null });
-      return next === null ? "leave" : { cursor: next, lyric: lyricAt(doc, next) ?? "" };
+      if (effect === "saveEntry") return "leave";
+      // On the last note the box stays, as in MuseScore: words typed on would be notes and commands of the score.
+      const on = next ?? request.cursor;
+      return { cursor: on, lyric: lyricAt(doc, on) ?? "" };
     },
     copy() {
-      const fragment = selection && fragmentOfSelection(doc, selection);
-      return fragment ? clipboardText(fragment) : null;
+      const fragment = taken();
+      return fragment === undefined ? null : clipboardText(fragment);
     },
     cut() {
-      const selected = selection;
-      if (selected === null || cursor === null) return null;
-      if (readOnly) {
+      if (cursor === null) return null;
+      const fragment = taken();
+      if (fragment !== undefined && readOnly) {
         refuse();
         return null;
       }
-      const fragment = fragmentOfSelection(doc, selected);
       if (fragment === undefined) return null;
-      runWithoutKey(onSelection(selected, (at) => deleteSelection(doc, selected, at)));
+      run({ effect: "delete" });
       return clipboardText(fragment);
     },
     paste(text) {
@@ -929,100 +761,107 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: start = null
         refuse();
         return null;
       }
+      // A digit typed before a paste, one refused too, waits for no second one.
+      lastDigit = null;
       const fragment = fragmentOfClipboard(text);
       if (fragment === undefined) return "nothing";
-      // Bars replace bars as a drop does, from the cursor's bar of its part.
+      const start = selection && pasteStart(docToJson(doc), selection);
+      const target = start == null ? typingAt(doc, cursor, typed) : { ...cursor, ...start, ...(onStaffOf(start, cursor) && { voice: cursor.voice }) };
+      // Typing stopped at the end of the score: none of it has a place, and the last note stays.
+      if (target === null) return { hints: ["cutAtEnd"] };
+      // Bars replace bars as a drop does, from the bar there of its part.
       if (isBarsFragment(fragment)) {
-        const dropped = drop({ partId: cursor.partId, barId: cursor.barId }, fragment);
+        const dropped = drop({ partId: target.partId, barId: target.barId }, fragment);
         return dropped === null || typeof dropped === "string" ? dropped : { hints: dropped.hints };
       }
-      // The cursor goes on the last beat pasted.
-      const result = runFragment((at) => pasteBeats(doc, at, fragment), (at, pasted) => ({ ...at, beatId: pasted.beatIds.at(-1)!, at: "on" })) ?? "gone";
-      return typeof result === "string" ? result : { hints: result.hints };
+      const typing = input.mode === "input";
+      const result = runFragment(
+        () => pasteRange(doc, target, fragment, hidden),
+        (at, pasted): Outcome => {
+          const selected = typing || pasted.selection === null ? null : settleSelection(doc, pasted.selection);
+          if (selected !== null) return { cursor: focusOf(doc, selected, at, lines), selection: selected };
+          return { cursor: typing ? pasted.cursor : onNote(doc, pasted.written), selection: null, typed: null };
+        },
+      );
+      return result === null || typeof result === "string" ? result : { hints: result.hints };
     },
     insertBar(side) {
-      return runWithoutKey(structural((at) => insertBarAt(doc, at, side)));
+      return run({ effect: side === "before" ? "insertBarBefore" : "insertBarAfter" });
     },
     appendBar() {
-      return runWithoutKey(addBarAtEnd);
+      return run({ effect: "appendBar" });
     },
     deleteBars() {
-      return runWithoutKey(structural((at) => deleteBarsAt(doc, at, selection)));
+      return run({ effect: "deleteBars" });
     },
     setTimeSig(timeSig) {
-      return runWithoutKey(onBars((at, selected) => setTimeSig(doc, at, selected, timeSig)));
+      return runHere(onBars((at, selected) => setTimeSig(doc, at, selected, timeSig)));
     },
     setTempo(tempo) {
-      return runWithoutKey(onBars((at) => setTempo(doc, at, tempo)));
+      return runHere(onBars((at) => setTempo(doc, at, tempo)));
     },
     setKeySig(keySig) {
-      return runWithoutKey(onBars((at) => setKeySig(doc, at, keySig)));
+      return runHere(onBars((at) => setKeySig(doc, at, keySig)));
     },
     setSection(section) {
-      return runWithoutKey(onBars((at) => setSection(doc, at, section)));
+      return runHere(onBars((at) => setSection(doc, at, section)));
     },
     setRepeat(change) {
-      return runWithoutKey(onBars((at, selected) => setRepeat(doc, at, selected, change)));
+      return runHere(onBars((at, selected) => setRepeat(doc, at, selected, change)));
     },
     setVoltas(passes) {
-      return runWithoutKey(onBars((at, selected) => setVoltas(doc, at, selected, passes)));
+      return runHere(onBars((at, selected) => setVoltas(doc, at, selected, passes)));
     },
     toggleAnacrusis() {
-      return runWithoutKey(onBars((at) => toggleAnacrusis(doc, at)));
+      return runHere(onBars((at) => toggleAnacrusis(doc, at)));
     },
     addPart(preset, tuning) {
-      return runWithoutKey(setting(() => addPresetPart(doc, preset, tuning)));
+      return setting(() => addPresetPart(doc, preset, tuning));
     },
     deletePart(partId) {
-      return runWithoutKey(setting(() => deletePart(doc, partId)));
+      return setting(() => deletePart(doc, partId));
     },
     movePart(partId, after) {
-      return runWithoutKey(setting(() => movePart(doc, partId, after)));
+      return setting(() => movePart(doc, partId, after));
     },
     setPartName(partId, name) {
-      return runWithoutKey(setting(() => setPartName(doc, partId, name)));
+      return setting(() => setPartName(doc, partId, name));
     },
     setTuning(partId, tuning) {
-      return runWithoutKey(setting(() => setTuning(doc, partId, tuning)));
+      return setting(() => setTuning(doc, partId, tuning));
     },
     setCapo(partId, capo) {
-      return runWithoutKey(setting(() => setCapo(doc, partId, capo)));
+      return setting(() => setCapo(doc, partId, capo));
     },
     setProgram(partId, program) {
-      return runWithoutKey(setting(() => setProgram(doc, partId, program)));
+      return setting(() => setProgram(doc, partId, program));
     },
     setClef(partId, staff, clef) {
-      return runWithoutKey(setting(() => setClef(doc, partId, staff, clef)));
+      return setting(() => setClef(doc, partId, staff, clef));
     },
     setTitle(title) {
-      return runWithoutKey(setting(() => setTitle(doc, title)));
+      return setting(() => setTitle(doc, title));
     },
     setArtist(artist) {
-      return runWithoutKey(setting(() => setArtist(doc, artist)));
+      return setting(() => setArtist(doc, artist));
     },
     replaceScore(version) {
-      return runWithoutKey(
-        setting(() => {
-          try {
-            replaceScore(doc, version);
-            return true;
-          } catch {
-            // Brought to this schema by the server already: a version that still cannot be read changes nothing.
-            return false;
-          }
-        }),
-      );
+      return setting(() => {
+        try {
+          replaceScore(doc, version);
+          return true;
+        } catch {
+          // Brought to this schema by the server already: a version that still cannot be read changes nothing.
+          return false;
+        }
+      });
     },
     drop,
     destroy() {
       doc.off("afterTransaction", settle);
-      doc.off("beforeTransaction", separate);
-      refusedListeners.clear();
-      hintListeners.clear();
-      textListeners.clear();
-      lyricListeners.clear();
-      presenceListeners.clear();
-      undo.destroy();
+      doc.off("beforeTransaction", endWait);
+      for (const each of [refused, hinted, textAsked, lyricAsked, presenceChanged, inputChanged]) each.clear();
+      history.destroy();
     },
   };
 }

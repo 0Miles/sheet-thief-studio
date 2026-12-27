@@ -2,16 +2,17 @@
 // The phrase editor itself (docs/spec/phrases.md, section 5), shared by the phrase's page
 // (PhraseView) and the review page of a recognition (RecognitionView, section 7): a fragment
 // typed and played as a score is. It becomes a score of one part, every id made anew, in a
-// document of this component alone, not co-edited: the EditorSession types in it with the keys of
-// the editable view, the same projection draws and plays it, at 120 (a phrase has no tempo). Undo
-// is the page's, gone after a reload. Every change is told as the whole fragment (`change`); what
-// becomes of it, saving it or not, is the page's.
+// document of this component alone, not co-edited: the EditorSession types in it with the keys, the
+// mouse, the note toolbar, the panels and the drum pads of the editable view (docs/spec/views.md,
+// 2.1 and 3.2), the same projection draws and plays it, at 120 (a phrase has no tempo). Undo is the
+// page's, gone after a reload. Every change is told as the whole fragment (`change`); what becomes
+// of it, saving it or not, is the page's.
 // Not `editable` (a device that cannot be typed on, `canType`), the fragment is only drawn and
-// played: no key nor click changes it.
+// played: no key nor click changes it, and it has no toolbar, panel nor pads to change it with.
 // The page puts its own things in the slots: `lead` and `trail` in the toolbar, `banners` under
 // it, `aside` beside the phrase, and the default slot after everything (its dialogs).
 import { AppButton } from "@karyl-chan/ui";
-import { createEditorSession, type EditorSession, keyNameOf, type LocalPresence, pageEffectOf, type TextRequest } from "@studio/score-editor";
+import { createEditorSession, type EditorSession } from "@studio/score-editor";
 import {
   type BarsFragment,
   cursorAt,
@@ -27,33 +28,38 @@ import {
   type ScoreChange,
   type ScoreJSON,
   scoreToFragment,
-  type TimeSignature,
 } from "@studio/score-model";
 import { createAlphaTabEngine, type Rect, type ScoreEngine } from "@studio/score-render";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import * as Y from "yjs";
 
 import { barPanelOf } from "../barPanel";
 import { listenToClipboard } from "../clipboard";
 import { keyPlatform } from "../device";
-import { useLyricEntry } from "../lyricEntry";
 import { drawFailure } from "../drawFailure";
 import { drawnScore } from "../drawnScore";
-import { clearOf, entryRect, STRUCTURE_STROKE, structuralEnds, structureBoxesOf } from "../overlay";
+import { useEditorOverlay } from "../editorOverlay";
+import { useEditorPanels } from "../editorPanels";
+import { pageKeys, useEditorState, useToolFocus } from "../editorState";
+import { STRUCTURE_STROKE } from "../overlay";
 import { hasOwnKeys } from "../ownKeys";
-import { selectionBoxes } from "../presence";
 import { useNotice } from "../sayAnew";
 import { followTheme, scoreFontOf } from "../scoreColors";
 import { useScorePlayback } from "../scorePlayback";
+import { useScorePointer } from "../scorePointer";
 import { type SoundUpdates, soundUpdates } from "../sound";
 import { strings } from "../strings";
 import { exposeForTests } from "../testHook";
-import BarPanel from "./BarPanel.vue";
 import DrawFailed from "./DrawFailed.vue";
+import DrumPads from "./DrumPads.vue";
 import InlineTextEntry from "./InlineTextEntry.vue";
 import LyricEntry from "./LyricEntry.vue";
+import NoteToolbar from "./NoteToolbar.vue";
+import PalettePanel from "./PalettePanel.vue";
 import PartPanel from "./PartPanel.vue";
 import PlayerControls from "./PlayerControls.vue";
+import PropertiesPanel from "./PropertiesPanel.vue";
+import ScoreCursor from "./ScoreCursor.vue";
 import { fontDirectory, soundFontUrl } from "../served";
 
 const props = defineProps<{
@@ -63,6 +69,8 @@ const props = defineProps<{
   editable: boolean;
   /** What a device that cannot be typed on is told. */
   desktopOnly: string;
+  /** How wide what the page puts in `aside` is, in CSS pixels: the panels open by themselves only on a window with room for both. */
+  asideWidth?: number;
 }>();
 const emit = defineEmits<{ change: [fragment: BarsFragment] }>();
 const text = strings.phraseEditor;
@@ -91,24 +99,40 @@ const scroller = ref<HTMLElement>();
 /** Under the phrase, the +bar button: shown of a phrase drawn. */
 const end = ref<HTMLElement>();
 const score = shallowRef<ScoreJSON | null>(null);
-const presence = shallowRef<LocalPresence>({ cursor: null, selection: null });
-const cursorRect = shallowRef<Rect | null>(null);
-const selectionRects = shallowRef<Rect[]>([]);
-const structureRects = shallowRef<Rect[]>([]);
 const reserved = shallowRef<Rect[]>([]);
-const textEntry = shallowRef<{ request: TextRequest; rect: Rect } | null>(null);
-/** Lyrics mode, while Shift+Enter has it open on a staff (docs/spec/keymap.md, 6.2). */
-const lyrics = useLyricEntry({
+/** What the session tells, and what the toolbar, the panels and the keys do with it. */
+const { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents } = useEditorState({
   session: () => session,
-  boundsOf: (cursor) => engine?.renderer.boundsOf(cursor) ?? null,
-  reserved: () => reserved.value,
-  tell: say,
-  done: focus,
+  score,
+  platform: keyPlatform(),
 });
-const { request: lyricRequest, rect: lyricRect } = lyrics;
-const panelOpen = ref(false);
-const partsOpen = ref(false);
-const barKeys = { insert: keyNameOf("insertBarBefore", keyPlatform()), remove: keyNameOf("deleteBars", keyPlatform()), panel: keyNameOf("barPanel", keyPlatform()) };
+/** A press in the note toolbar, on the drum pads or on a button of the palette or the properties. */
+const { runTool, onToolClick, onPanelClick } = useToolFocus(run, focus);
+/** The palette, the properties and the drum pads, and in place of the properties the panel of the part's tuning or clefs. */
+const { side, propertiesOpen, paletteOpen, drumPadsOpen, onDrums, toggleProperties, closeProperties, togglePalette, closePalette, toggleDrumPads, closeDrumPads, toggleSide, closeSide } = useEditorPanels({
+  editable: () => props.editable && started.value,
+  kind: () => cursorKind.value,
+  inputting: () => inputting.value,
+  properties: useTemplateRef<InstanceType<typeof PropertiesPanel>>("propertiesPanel"),
+  palette: useTemplateRef<InstanceType<typeof PalettePanel>>("palettePanel"),
+  focusScore: focus,
+  ...(props.asideWidth === undefined ? {} : { beside: props.asideWidth }),
+});
+const partsOpen = computed(() => side.value === "parts");
+/** The cursor and the selection over the phrase, and the boxes typed in over it. */
+const overlay = useEditorOverlay({ session: () => session, renderer: () => engine?.renderer, reserved: () => reserved.value, scroller, tell: say, focusScore: focus });
+const { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, onPropertiesFocus, closeText, lyrics } = overlay;
+const { request: lyricRequest, turn: lyricTurn, rect: lyricRect } = lyrics;
+/** The mouse on the phrase: a click selects, or in input mode writes the note shown under the pointer. */
+const { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePreview } = useScorePointer({
+  session: () => session,
+  renderer: () => engine?.renderer,
+  score,
+  scroller,
+  host,
+  reserved: () => reserved.value,
+  focusScore: focus,
+});
 
 const doc = new Y.Doc();
 let engine: ScoreEngine | undefined;
@@ -137,8 +161,13 @@ const { playerState, stopped, playingBar, playheadRect, isFollowing, showPlaybac
     reading: () => false,
   });
 
-const kind = computed(() => score.value?.parts[0]?.kind ?? null);
-const panel = computed(() => (panelOpen.value && score.value !== null ? barPanelOf(score.value, presence.value) : null));
+/** The phrase has a tuning (fretted) or clefs (pitched) to change, and can be changed. */
+const hasParts = computed(() => {
+  const kind = score.value?.parts[0]?.kind;
+  return props.editable && kind !== undefined && kind !== "percussion";
+});
+/** What the properties panel shows of the cursor's bar, or of the bars selected; null while it is closed. */
+const bar = computed(() => (propertiesOpen.value && score.value !== null ? barPanelOf(score.value, presence.value) : null));
 
 function focus(): void {
   scroller.value?.focus({ preventScroll: true });
@@ -168,16 +197,23 @@ function onChange(change: ScoreChange): void {
 }
 
 function placeCursor(): void {
-  if (engine === undefined || session === undefined) return;
-  const at = session.cursor;
-  const rect = at && engine.renderer.boundsOf(at);
-  cursorRect.value = rect && clearOf(rect, reserved.value);
-  const selection = session.selection;
-  selectionRects.value = selection === null ? [] : selectionBoxes(engine.renderer, selection, reserved.value);
-  structureRects.value = structureBoxesOf(engine.renderer, structuralEnds(selection, at, panelOpen.value), reserved.value);
-  lyrics.place();
+  overlay.place();
   updateLoop();
 }
+
+// Closed with the keyboard in it, the panel leaves no bars outlined.
+watch(propertiesOpen, (open) => {
+  if (!open) onPropertiesFocus();
+});
+
+// The pads take their room from the score, which then keeps the cursor in sight.
+watch(
+  drumPadsOpen,
+  (open) => {
+    if (open && !isFollowing()) reveal(overlay.shownRect());
+  },
+  { flush: "post" },
+);
 
 /** The selection is the loop (docs/spec/playback.md, section 4). */
 function updateLoop(): void {
@@ -190,6 +226,7 @@ function updateOverlay(): void {
   if (engine === undefined) return;
   reserved.value = engine.renderer.reservedRects();
   placeCursor();
+  updatePreview();
   showPlayback(engine.player.position.tick);
 }
 
@@ -201,87 +238,39 @@ function onToolbar(action: () => void): void {
 
 // Typing -----------------------------------------------------------------------------------------
 
+/** The keys that are the page's own, wherever in it they are pressed: a phrase has no mixer, sidebar nor flags. */
+const onPageKey = pageKeys(keyPlatform(), () => cursorKind.value, {
+  playPause: togglePlay,
+  properties: toggleProperties,
+  palette: togglePalette,
+  drumPads: toggleDrumPads,
+  partsPanel: toggleParts,
+});
+
 function onKey(event: KeyboardEvent): void {
   // A button on the page (+bar, the retry) has its own keys.
-  if (hasOwnKeys(event)) return;
-  const pageEffect = pageEffectOf(event, keyPlatform());
-  if (pageEffect === "playPause") {
-    event.preventDefault();
-    if (!event.repeat) togglePlay();
-    return;
-  }
-  if (pageEffect === "barPanel") {
-    event.preventDefault();
-    togglePanel();
-    return;
-  }
+  if (hasOwnKeys(event) || onPageKey(event, true)) return;
   stopFollowing();
   // Without a session (a device that cannot be typed on), no key changes anything.
-  if (session?.press(event)) event.preventDefault();
+  if (!press(event)) return;
+  event.preventDefault();
+  // Another fret or piece may be what a click writes now, though nothing was drawn anew.
+  updatePreview();
 }
 
-/** A click only moves the cursor; without a session it does nothing. */
-function onPointer(event: PointerEvent): void {
-  if (event.button !== 0 || event.target === scroller.value) return;
-  if (event.target instanceof Element && event.target.closest("button") !== null) return;
-  if (session === undefined || engine === undefined || host.value === undefined) return;
-  const box = host.value.getBoundingClientRect();
-  const hit = engine.renderer.hitTest(event.clientX - box.left, event.clientY - box.top);
-  if (hit) session.moveTo(hit);
-}
-
-function openText(request: TextRequest): void {
-  const at = cursorRect.value;
-  if (at !== null) textEntry.value = { request, rect: entryRect(at, reserved.value) };
-}
-
-function closeText(typed: string | null): void {
-  const entry = textEntry.value;
-  textEntry.value = null;
-  if (entry !== null && typed !== null) session?.setText(entry.request.cursor, typed);
-  focus();
-}
-
-function togglePanel(): void {
-  if (session === undefined) return;
-  if (panelOpen.value) {
-    closePanel();
-    return;
-  }
-  partsOpen.value = false;
-  panelOpen.value = true;
-  placeCursor();
-}
-
-function closePanel(): void {
-  panelOpen.value = false;
-  placeCursor();
-  focus();
+/** The drawing moves under the pointer, which is then on another place. */
+function onPhraseScroll(): void {
+  hidePreview();
+  onScroll();
 }
 
 function toggleParts(): void {
-  if (partsOpen.value) {
-    closeParts();
-    return;
-  }
-  openParts();
+  if (hasParts.value) toggleSide("parts");
 }
 
-/** The panel of the part's tuning (fretted) or clefs (pitched); only where the phrase can be changed. */
+/** The panel of the part's tuning (fretted) or clefs (pitched), for the page to open; only where the phrase can be changed. */
 function openParts(): void {
-  if (session === undefined || kind.value === null || kind.value === "percussion") return;
-  panelOpen.value = false;
-  placeCursor();
-  partsOpen.value = true;
-}
-
-function closeParts(): void {
-  partsOpen.value = false;
-  focus();
-}
-
-function onTimeSig(timeSig: TimeSignature): void {
-  session?.setTimeSig(timeSig);
+  if (!partsOpen.value) toggleParts();
 }
 
 function onTuning(partId: string, tuning: number[]): void {
@@ -296,15 +285,18 @@ function startEditing(json: ScoreJSON): void {
   const part = json.parts[0];
   const first = json.bars[0];
   session = createEditorSession(doc, { platform: keyPlatform(), cursor: part && first ? cursorAt(doc, part.id, first.id) : null });
-  presence.value = session.presence();
-  session.onPresence((now) => {
-    presence.value = now;
+  follow(session);
+  session.onPresence(() => {
     placeCursor();
     cursorMoved();
-    if (!isFollowing()) reveal(cursorRect.value);
+    if (!isFollowing()) reveal(overlay.shownRect());
+  });
+  session.onInput(() => {
+    overlay.place();
+    updatePreview();
   });
   session.onHint((hint) => say(strings.score.hints[hint]));
-  session.onEditText(openText);
+  session.onEditText(overlay.openText);
   session.onEditLyric(lyrics.open);
   placeCursor();
   scroller.value?.focus();
@@ -364,21 +356,27 @@ defineExpose({ focus, openParts });
 </script>
 
 <template>
-  <main class="phrase" :data-view="editable ? 'editable' : 'read'" :data-can-type="editable">
+  <main class="phrase" :data-view="editable ? 'editable' : 'read'" :data-can-type="editable" :data-input-mode="editable ? input.mode : undefined" @keydown="onPageKey($event, false)">
     <header class="phrase__toolbar">
       <slot name="lead" />
       <PlayerControls v-if="started" :state="playerState" :stopped="stopped" :bar="playingBar" @toggle="onToolbar(togglePlay)" @stop="onToolbar(stop)" @retry="onToolbar(retrySound)" />
       <div v-if="editable && started" class="phrase__bars">
-        <AppButton variant="ghost" size="sm" data-insert-bar :title="strings.score.bars.insertKey(barKeys.insert)" @click="onToolbar(() => session?.insertBar('before'))">
+        <AppButton variant="ghost" size="sm" data-insert-bar :title="strings.score.bars.insertKey(keyOf({ effect: 'insertBarBefore' }))" @click="onToolbar(() => session?.insertBar('before'))">
           {{ strings.score.bars.insert }}
         </AppButton>
-        <AppButton variant="ghost" size="sm" data-delete-bars :title="strings.score.bars.removeKey(barKeys.remove)" @click="onToolbar(() => session?.deleteBars())">
+        <AppButton variant="ghost" size="sm" data-delete-bars :title="strings.score.bars.removeKey(keyOf({ effect: 'deleteBars' }))" @click="onToolbar(() => session?.deleteBars())">
           {{ strings.score.bars.remove }}
         </AppButton>
-        <AppButton variant="ghost" size="sm" data-toggle-panel :aria-pressed="panelOpen" :title="strings.score.bars.panelKey(barKeys.panel)" @click="togglePanel">
-          {{ strings.score.bars.panel }}
+        <AppButton variant="ghost" size="sm" data-toggle-palette :aria-pressed="paletteOpen" :title="strings.palette.openKey(keyOf('palette'))" @click="togglePalette">
+          {{ strings.palette.open }}
         </AppButton>
-        <AppButton v-if="kind !== null && kind !== 'percussion'" variant="ghost" size="sm" data-toggle-parts :aria-pressed="partsOpen" @click="toggleParts">
+        <AppButton variant="ghost" size="sm" data-toggle-panel :aria-pressed="propertiesOpen" :title="strings.properties.openKey(keyOf('properties'))" @click="toggleProperties">
+          {{ strings.properties.open }}
+        </AppButton>
+        <AppButton v-if="onDrums" variant="ghost" size="sm" data-toggle-drum-pads :aria-pressed="drumPadsOpen" :title="strings.drumPads.openKey(keyOf('drumPads'))" @click="toggleDrumPads">
+          {{ strings.drumPads.open }}
+        </AppButton>
+        <AppButton v-if="hasParts" variant="ghost" size="sm" data-toggle-parts :aria-pressed="partsOpen" :title="text.partsKey(keyOf('partsPanel'))" @click="toggleParts">
           {{ text.parts }}
         </AppButton>
       </div>
@@ -392,9 +390,48 @@ defineExpose({ focus, openParts });
         </p>
       </div>
     </header>
+    <NoteToolbar
+      v-if="editable && started"
+      :input="input"
+      :kind="selected.kind"
+      editable
+      :can-undo="canUndo"
+      :can-redo="canRedo"
+      :voice="voice"
+      :key-of="keyOf"
+      :selected="selected"
+      @run="runTool"
+      @leave="focus"
+      @click="onToolClick"
+    />
     <slot name="banners" />
     <div class="phrase__body">
-      <div ref="scroller" class="phrase__scroller" data-scroller tabindex="0" :aria-label="text.label" @keydown="onKey" @pointerdown="onPointer" @scroll.passive="onScroll">
+      <PalettePanel
+        v-if="paletteOpen"
+        ref="palettePanel"
+        :platform="keyPlatform()"
+        :kind="selected.kind"
+        editable
+        phrase
+        :selected="selected"
+        :key-of="keyOf"
+        v-on="paletteEvents"
+        @click="onPanelClick"
+        @close="closePalette"
+      />
+      <div
+        ref="scroller"
+        class="phrase__scroller"
+        data-scroller
+        tabindex="0"
+        :aria-label="text.label"
+        @keydown="onKey"
+        @pointerdown="onPointerdown"
+        @dblclick="onDblclick"
+        @pointermove="onPointermove"
+        @pointerleave="hidePreview"
+        @scroll.passive="onPhraseScroll"
+      >
         <div class="phrase__page">
           <DrawFailed v-if="drawFailed" @retry="onToolbar(retryDrawing)" />
           <div ref="host" :data-ready="ready"></div>
@@ -416,14 +453,14 @@ defineExpose({ focus, openParts });
               :width="box.width"
               :height="box.height"
             />
-            <rect v-if="cursorRect" data-cursor class="phrase__cursor" :x="cursorRect.x" :y="cursorRect.y" :width="cursorRect.width" :height="cursorRect.height" rx="2" />
+            <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :marks="markRects" :kind="mark?.kind" :preview="preview" />
           </svg>
           <InlineTextEntry v-if="textEntry" :rect="textEntry.rect" :initial="textEntry.request.text" :max-length="MAX_BEAT_TEXT" :label="strings.score.beatText" @close="closeText" />
           <LyricEntry
             v-if="lyricRequest && lyricRect"
             :rect="lyricRect"
             :initial="lyricRequest.lyric"
-            :beat-key="`${lyricRequest.cursor.barId}/${lyricRequest.cursor.beatId}`"
+            :turn="lyricTurn"
             :max-length="MAX_LYRIC"
             :label="strings.score.lyrics"
             @key="lyrics.onKey"
@@ -431,7 +468,23 @@ defineExpose({ focus, openParts });
           />
         </div>
       </div>
-      <BarPanel v-if="panel" :platform="keyPlatform()" v-bind="panel" phrase @time-sig="onTimeSig" @close="closePanel" />
+      <PropertiesPanel
+        v-if="propertiesOpen"
+        ref="propertiesPanel"
+        :platform="keyPlatform()"
+        :selected="selected"
+        :cursor="target"
+        :mark="mark"
+        :bar="bar"
+        editable
+        phrase
+        :key-of="keyOf"
+        v-on="propertiesEvents"
+        @click="onPanelClick"
+        @close="closeProperties"
+        @focusin="onPropertiesFocus"
+        @focusout="onPropertiesFocus"
+      />
       <PartPanel
         v-if="partsOpen && score"
         :platform="keyPlatform()"
@@ -441,10 +494,11 @@ defineExpose({ focus, openParts });
         phrase
         @tuning="onTuning"
         @clef="onClef"
-        @close="closeParts"
+        @close="closeSide"
       />
       <slot name="aside" />
     </div>
+    <DrumPads v-if="drumPadsOpen" editable :key-of="keyOf" @run="runTool" @click="onToolClick" @close="closeDrumPads" />
     <slot />
   </main>
 </template>
@@ -483,14 +537,30 @@ defineExpose({ focus, openParts });
   margin: 0;
   font-size: 0.875rem;
 }
+/* The palette, the phrase, the panel at its side and what the page has beside it. With all of them
+   open on a small window the row scrolls: the phrase keeps enough room to be typed in. */
 .phrase__body {
   display: flex;
   flex: 1;
   min-height: 0;
+  overflow-x: auto;
+}
+/* With large text, or in a low window, the page scrolls: the phrase keeps enough height too. */
+.phrase[data-input-mode] {
+  overflow-y: auto;
+}
+.phrase[data-input-mode] .phrase__body {
+  min-height: 15rem;
+  flex-shrink: 0;
+}
+/* What is selected are notes: a click with Shift, or a drag, takes none of the text of the drawing. */
+.phrase[data-input-mode] .phrase__page {
+  -webkit-user-select: none;
+  user-select: none;
 }
 .phrase__scroller {
   flex: 1;
-  min-width: 0;
+  min-width: 20rem;
   overflow: auto;
   overflow-anchor: none;
   outline: none;
@@ -535,13 +605,14 @@ defineExpose({ focus, openParts });
   stroke: rgba(37, 99, 235, 0.8);
   stroke-dasharray: 6 4;
 }
-.phrase__cursor {
-  fill: rgba(234, 88, 12, 0.4);
-}
 /* A phone: what the page puts beside the phrase goes under it instead. */
 @media (max-width: 767px) {
   .phrase__body {
     flex-direction: column;
+    overflow-x: visible;
+  }
+  .phrase__scroller {
+    min-width: 0;
   }
 }
 </style>

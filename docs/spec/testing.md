@@ -7,7 +7,7 @@
 | 套件 | seam | 怎麼測 |
 |---|---|---|
 | `packages/score-model` | Command、`docToJson`、遷移、Flag、`jsonToDoc` | vitest 加真的 `Y.Doc`，不需要瀏覽器。同時修改用兩份 `Y.Doc` 互相套用更新（`coediting.test.ts` 的寫法） |
-| `packages/score-editor` | `EditorSession`：Cursor、Selection、`UndoManager`、按鍵 → Command、唯讀旗標、Presence 的本機狀態；三種視圖的判定函式；平台層（抽象組合、`detectKeyPlatform`、`formatChord`） | vitest 加真的 `Y.Doc`，不需要瀏覽器。判定函式窮舉所有組合（[`views.md`](views.md)）；平台層對每個綁定、兩個平台跑同一組檢查（[`keymap.md`](keymap.md) 第 1.3 節） |
+| `packages/score-editor` | `EditorSession`：Cursor、Selection、復原與重做、按鍵 → Command、唯讀旗標、Presence 的本機狀態；三種視圖的判定函式；平台層（抽象組合、`detectKeyPlatform`、`formatChord`） | vitest 加真的 `Y.Doc`，不需要瀏覽器。判定函式窮舉所有組合（[`views.md`](views.md)）；平台層對每個綁定、兩個平台跑同一組檢查（[`keymap.md`](keymap.md) 第 1.3 節） |
 | `packages/score-render` | 投影、`replaceBars`、聲道分配、匯入、匯出 | vitest（jsdom）。聲音用 alphaTab 的 `MidiFileGenerator` 產生 MIDI 再檢查（`tests/sound.test.ts` 的寫法） |
 | `apps/server` | API、session、權限、Hocuspocus 掛鉤、版本、定時工作 | vitest，一律打**真的** Postgres 與 Redis：本機用 `compose.dev.yaml`，CI 用 service containers；不 mock 資料庫。共編測試在 Node 裡用真的 `@hocuspocus/provider` 連線（Node 22 內建 WebSocket；CI 用 Node 22，`ci.yml:23`） |
 | `apps/web` | 頁面與整合 | Playwright e2e，經由真的鍵盤與介面操作。**補充**（#19）：疊層避開保留區域的純函式（`src/overlay.ts`）另外有 vitest（`tests/overlay.test.ts`） |
@@ -52,17 +52,18 @@
 |---|---|
 | `check` | `pnpm lint`、`pnpm typecheck`、`pnpm test`（Postgres、Redis 用 service containers）、`pnpm --filter @studio/web build`、正式 build 不含 `__studio` 的檢查 |
 | `e2e`（Chromium） | 完整的 e2e |
-| `e2e-firefox` | 一個打譜的 smoke test：登入、輸入一個格號、重新整理後內容還在。另外跑剪貼簿的 e2e（#52、#58）與 `drawFailure.spec.ts` 裡沒有標 `@chromium-only` 的測試（#198），見下面的補充 |
-| `e2e-webkit` | 兩個 smoke test。**Read view**：開唯讀連結，看到譜面，播放器進入 paused 狀態；訪客走 ticket，不需要 cookie。**打譜**：同 Firefox 的打譜 smoke（登入、輸入一個格號、重新整理後內容還在），server 用不帶前綴的 cookie 啟動（[`security.md`](security.md) 第 1 節）；另外用 `addInitScript` 把 `navigator.platform` 設成 `MacIntel`，按 `Meta+Z` 復原一次，讓平台層的 macOS 組合在真的瀏覽器裡走過一次（[`keymap.md`](keymap.md) 第 1.3 節） |
+| `e2e-firefox` | 一個打譜的 smoke test：登入、輸入一個格號、重新整理後內容還在。另外跑剪貼簿的 e2e（#52、#58）、待實測的鍵（`untriedKeys.spec.ts`）與 `drawFailure.spec.ts` 裡沒有標 `@chromium-only` 的測試（#198），見下面的補充 |
+| `e2e-webkit` | 三個 smoke test，另外跑剪貼簿的 e2e 與待實測的鍵，同 Firefox。**Read view**：開唯讀連結，看到譜面，播放器進入 paused 狀態；訪客走 ticket，不需要 cookie。**打譜**：同 Firefox 的打譜 smoke（登入、輸入一個格號、重新整理後內容還在），server 用不帶前綴的 cookie 啟動（[`security.md`](security.md) 第 1 節）。**Mac 的鍵**（`mac.spec.ts`）：用 `addInitScript` 把 `navigator.platform` 設成 `MacIntel`，按 `Meta+Z` 復原一次，讓平台層的 macOS 組合在真的瀏覽器裡走過一次（[`keymap.md`](keymap.md) 第 1.3 節） |
 | `recognizer` | 建置辨識服務的 Docker image，在裡面跑 pytest 與契約 fixture 的測試 |
 | `deploy` | 部署檔（[`DEPLOYMENT.md`](../DEPLOYMENT.md)）：兩種模式的 `docker compose config`（用 `deploy/.env.example`）、建置 server 的 image 並確認它載入得了 server 的程式、兩份 nginx 範例在 nginx 官方 image 裡通過 `nginx -t` |
 
-- 完整的 e2e 只在 Chromium 跑。
+- 完整的 e2e 只在 Chromium 跑。編輯介面在其中的：`noteInput`、`mouse`、`drumPads`、`palette`、`panels`、`phraseTools`（樂句編輯器裡同樣的工具）與 `olderScore`（schema 1 的團譜開啟時遷移）；其餘的 spec 一個檔案一個主題，檔名與開頭的註解說明各自檢查什麼。
 - 瀏覽器支援：打譜是最新版的 Chromium 系（Chrome、Edge）、Firefox 與桌面 Safari（owner 在 2026-11-13 裁定）；Read view 另外支援 iOS Safari 與 Android Chrome。
 - CI 的 e2e job 跑在 Playwright 官方 image `mcr.microsoft.com/playwright:v<版本>-noble` 裡，版本由 `playwright-version` job 從 `pnpm-lock.yaml` 的 `@playwright/test` 讀出，瀏覽器與它們要的系統套件都在 image 裡，不再從 Ubuntu mirror 用 `--with-deps` 安裝（#145：mirror 慢的時候，單是安裝就吃掉整個 job 的時間）。容器以 runner 的 uid 1001 執行（Firefox 不肯以 root 跑）。容器裡的 service containers 用名稱與原本的 port 連（`postgres:5432`、`redis:6379`），由 `E2E_DATABASE_URL`、`E2E_REDIS_URL` 交給 `apps/web/e2e/environment.ts`；沒設時用 `compose.dev.yaml` 的 `localhost:5438`、`localhost:6388`。時間預算分開：`pnpm install` 5 分鐘、瀏覽器檢查 3 分鐘、e2e 本身 20 分鐘、整個 job 30 分鐘。本機第一次要自己裝瀏覽器，見 `README.md`。
 - **補充**（#38）：smoke test 在 `apps/web/e2e/smoke/`，由 Playwright project `firefox`（`typing.spec.ts`）與 `webkit`（`typing.spec.ts`、`read.spec.ts`、`mac.spec.ts`）執行，`chromium` project 不跑。WebKit 的 project 改向第三個 server（port 8033，`WEB_ROOT` 指向剛建好的 `dist`，`INSECURE_COOKIES=1`）取網頁與登入，所以同一次 `pnpm --filter @studio/web test:e2e` 裡 Chromium 與 Firefox 仍用 `__Host-` cookie。CI 的 `e2e`、`e2e-firefox`、`e2e-webkit` 是同一個 job 的 matrix，各自用 `--project` 只跑自己的 project。
   - **補充**（#52）：第 5 節確認檢查 3 的 `apps/web/e2e/clipboard.spec.ts` 不是 smoke，三個 project 都跑：`chromium` 照常收進完整的 e2e，`firefox`、`webkit` 的 `testMatch` 另外列出它。
     - **補充**（#58）：剪貼簿本身的 e2e（跨團譜複製小節、剪下並貼上拍點、Viewer 複製進樂句編輯器）也放在這個檔案，三個 project 都跑。Windows 上的 Playwright WebKit 讀不回 `copy`、`cut` 寫入的內容，那裡改斷言事件有被頁面處理：剪下照樣清空、貼上提示「剪貼簿裡沒有可以貼上的內容」、文件不變；round trip 以其他瀏覽器與 CI 的 Linux WebKit 為準。
+  - **待實測的鍵**：`apps/web/e2e/untriedKeys.spec.ts` 也是三個 project 都跑。它按過 `bindings.ts` 每個標 `untried` 的鍵，Windows 與 Mac 的鍵位各一輪；證明了什麼、沒有證明什麼見 [`keymap.md`](keymap.md) 1.2，瀏覽器視窗那一半是第 6 節第 8 項。
   - **補充**（#198）：`firefox` project 的 `testMatch` 也列出 `apps/web/e2e/drawFailure.spec.ts`，並用 `grepInvert: /@chromium-only/` 排除標了 `@chromium-only` 的測試（比對瀏覽器錯誤訊息的字樣，例如 `ERR_INTERNET_DISCONNECTED`，是 Chromium 的）。目前在 Firefox 多跑的是一個：「主譜與樂句預覽的字型都失敗，先重試主譜，再重試預覽」——主譜畫出、預覽的失敗訊息還在，預覽重試後畫出、鍵盤焦點在預覽上、Esc 關掉預覽。它在 `chromium` project 也跑。這個檔案之後新增的測試，沒標 `@chromium-only` 的也會在 Firefox 跑。原因見 [`playback.md`](playback.md) 4.1 的「同名的失敗字型」：兩個引擎的字型都失敗時，alphaTab 會把名字重用給新的字型，要在真的瀏覽器裡確認。
   - Windows 上的 Playwright WebKit 沒有 Web Audio（`AudioContext` 不存在）。**補充**（#129）：頁面自己處理沒有 Web Audio 的瀏覽器（[`playback.md`](playback.md) 4.1），所以 WebKit 的三個 smoke 在 Windows 本機也照跑、不跳過：Read view smoke 等頁面自己說出播放器停在哪裡（`e2e/pages.ts` 的 `playerSettled` 讀 `data-player`，e2e 不自己重算能不能播），Windows 上的 WebKit 斷言 `unavailable`，其他環境（含 CI）斷言 paused，兩者都斷言頁面沒有錯誤。播放器真的進入 paused 仍以 CI（Linux，有 Web Audio）的結果為準；不另外在 WSL 或容器裡跑。
 - S2 的延遲門檻**不當** CI 的關卡：同一格的數字在兩次執行間差很多（headless 134／160 ms，headed 77／95 ms）。
@@ -105,7 +106,7 @@
 | 4 | alphaTab 匯入匯出的 round-trip | M5 第一張匯入匯出的票：GP5、GP7、MusicXML 的樣本「匯入 → `ScoreJSON` → 投影 → 匯出 → 再匯入」，斷言支援範圍內的內容不變，不支援的列進匯入報告（[`import-export.md`](import-export.md)） | 修正對照；做不到的列進報告 |
 | 5 | S2 重新量測 | 見第 4 節 | 只有證明是瓶頸才改成增量；在成員筆電上量是人工項目 |
 | 6 | M3 的游標幾何 | M3 的第一張票：兩個譜表、第二條聲線的游標定位，做法同 S3，並和 alphaTab 回報的音符頭位置比對（這兩種情況都沒有試過，`spike-report.md:215`） | 修正 `geometry.ts` 的公式 |
-| 7 | 刪除小節的復原行為 | vitest 鎖住「刪除當下的內容會回來、之後別人同時送到的不保證」，仿照 `packages/score-model/tests/coediting.test.ts` 的「undo takes back only what the member did」 | — |
+| 7 | 刪除小節的復原行為 | vitest 鎖住「刪除當下的內容會回來、之後別人同時送到的不會」（`packages/score-editor/tests/undoTogether.test.ts`） | — |
 | 8 | 聲道分配 | 用 `sound.test.ts` 的寫法，斷言 16 個聲部（其中 15 個非鼓）都拿到獨立的主聲道，鼓都在第 9 聲道 | — |
 | 9 | alphaTab 標記不被遮蓋 | e2e 在捲動位置 0 時，斷言所有疊層與 `reservedRects()` 不相交；包含編輯視圖、Read view、窄螢幕、樂句預覽 | 移開疊層，不是遮住標記 |
 
@@ -124,14 +125,21 @@
 5. 目視確認 alphaTab 的標記沒有被我們的疊層蓋住；e2e 的幾何斷言之外，仍保留這項人工檢查。
 6. 在樂團成員實際的筆電上重量 S2。spike 只在一台 i9-9900K 桌機上量過（`spike-report.md:22,355`）。Mac 的成員另外用 WebKit 量一次。
 7. 部署，以及在 karyl-chan bot 的 `/admin/plugins` 建立 plugin（取得 setup secret）、啟用它，再用 `/studio` 實際登入一次，並在共編頁確認 WebSocket 經過 bot 的代理連得上。
-8. 在 Windows、macOS 各實際試一次衝突的快捷鍵，有 Linux 的話也試：[`keymap.md`](keymap.md) 裡每個帶修飾鍵的組合、Mac 上要按 `Fn` 的功能鍵與 `Fn+←`、`Fn+→`、Mac 上 Safari 的 `Cmd+C`、`Cmd+V`、`Cmd+Z`，以及 Linux 版 Chrome 的 `Alt+1`、`Alt+2`。記錄動作有沒有生效、作業系統或瀏覽器有沒有另外做事。
+8. 在 Windows、macOS 各實際試一次衝突的快捷鍵，有 Linux 的話也試：[`keymap.md`](keymap.md) 裡標「待實測」的每一個鍵（Windows 的 Chrome、Edge、Firefox，macOS 的 Safari、Chrome 各一次）、Mac 上要按 `Fn` 的功能鍵與 `Fn+←`、`Fn+→`、Mac 上 Safari 的 `Cmd+C`、`Cmd+V`、`Cmd+Z`，以及 Linux 版 Chrome 的 `Alt+2`–`Alt+8`。記錄動作有沒有生效、作業系統或瀏覽器有沒有另外做事；試過的鍵從「待實測」改掉（表與 `bindings.ts` 的 `untried` 同時改），擋不下的換鍵或拿掉。和 #77 一起做。
+9. 用滑鼠與鍵盤實際打一段譜（五線譜、TAB、鼓各一次），看預覽音符、輸入游標與面板的手感；CI 只驗證結果，不看好不好用。
 
 ## 7. 其他用測試鎖住的行為
 
 - 遷移的兩面（[`schema.md`](schema.md) 第 10 節）。
 - 讀取時容錯：每一種讀不懂的節點都產生 `invalidContent`，`docToJson` 不丟例外（[`schema.md`](schema.md) 第 11 節）。
-- 兩人同時在同一小節的附加位置輸入，各自的拍點保持成段（[`commands.md`](commands.md) 第 2 節）。
-- 放置與貼上小節段時，同時輸入的拍點留下來（[`commands.md`](commands.md) 5.7）。
+- 兩人同時在同一小節的不同位置輸入，兩邊的拍點都在各自的位置（[`commands.md`](commands.md) 第 2、9 節；`packages/score-model/tests/coediting.test.ts`）。
+- 任何指令之後，自己的小節不重疊、不超出，存下的拍點與補上的休止剛好填滿小節（`packages/score-model/tests/invariants.test.ts`、`rangeInvariants.test.ts`，隨機的一連串指令）；隨機的一連串按鍵之後也是，兩位成員輪流操作與復原時也是（`packages/score-editor/tests/random.test.ts`）。
+- 鍵位表和綁定逐鍵一致，macOS 欄也是：測試直接讀 [`keymap.md`](keymap.md) 的表（1.3）。
+- 成員隱藏的聲部不會被選取範圍的動作改到（[`views.md`](views.md) 第 6 節；`packages/score-editor/tests/hidden.test.ts`）。
+- 每一種記號都找得到（[`views.md`](views.md) 2.2）。用同一份含有每種記號的團譜（`packages/score-render/tests/fixtures/everyMark.ts`）測兩次：
+  - `packages/score-render/tests/marks.test.ts` 用真的 alphaTab 排版（不需要瀏覽器）：從 JSON 列出的記號和找到的完全相同；窄頁時跨行的線條在每個 system 都有一段；記號散在各處的隨機譜（休止、裝飾音、兩條聲線都有），列出的也就是畫出來的；找過之後再畫一次，畫出來的一樣。這裡讀的是 alphaTab 沒有公開的版面物件，升版改了名稱時就會失敗。
+  - `apps/web/e2e/marks.spec.ts` 在 Chromium 用真的滑鼠點每一種的墨水，100% 與 75% 各一次，跨行的每一段都點；另外測刪除、復原、換值、點兩下、觸控、Viewer 與樂句編輯器。
+- 放置與貼上小節段時，同時在別的位置輸入的拍點留下來（[`commands.md`](commands.md) 5.7）。
 - 伺服器主動斷線的每一種事件（[`accounts.md`](accounts.md) 第 9 節）；訪客收不到 awareness（[`collab.md`](collab.md) 第 5 節）。
 - 樂句儲存的 409 兩種情況與 413（[`phrases.md`](phrases.md) 5.1）。
 - karyl-chan 登入的每一種失敗（[`karyl-login.md`](karyl-login.md) 第 6 節）。

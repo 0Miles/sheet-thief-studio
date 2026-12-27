@@ -1,6 +1,6 @@
 // What the rest of the app knows about drawing and playing a score. Nothing here names the
 // engine behind it (docs/adr/0003): everything is addressed by the ids of the score.
-import type { Cursor, ScoreJSON, Selection } from "@studio/score-model";
+import type { Cursor, Mark, ScoreJSON, Selection } from "@studio/score-model";
 
 import type { PartMix } from "./channels";
 
@@ -26,6 +26,28 @@ export interface RenderTimings {
 export interface NoteHead {
   key: string;
   rect: Rect;
+}
+
+/** How `ScoreRenderer.hitTest` looks for a place. */
+export interface HitOptions {
+  /** Prefer this voice of the staff: the place is one of its, unless the point is on a note of the other. */
+  voice?: 0 | 1 | undefined;
+  /**
+   * Placing notes of this length, in units of the score (`UNITS` in a whole note): the places
+   * include one every so far inside a rest, but not one of a tuplet, and all are in `voice` when it is given.
+   * The rests a pickup bar is drawn with after what is in a voice count, and so does the end of the bar.
+   */
+  grid?: number | undefined;
+}
+
+/** What is under a point of the page. */
+export interface Hit {
+  /** The place and line nearest to the point; on a note, the note's, but its line only when no note is being placed. */
+  cursor: Cursor;
+  /** On a drawn note head (a fret number, in tablature), but not one of a grace chord. */
+  onNote: boolean;
+  /** On no beat as it is drawn, notes nor rest: a click there is on the bar. */
+  empty: boolean;
 }
 
 export interface RenderedEvent {
@@ -63,11 +85,15 @@ export interface ScoreRenderer {
   setScale(scale: number): void;
   /** Draw the score in these colours, from the next drawing on; drawn again at once when they changed. */
   setColors(colors: ScoreColors): void;
-  /** Where the cursor is on the page, or null when its place is not drawn (yet). */
-  boundsOf(cursor: Cursor): Rect | null;
   /**
-   * Where a selection is on the page: one rectangle for a beat range, one for each system a bar
-   * range is on. None when its place is not drawn (yet).
+   * Where the cursor is on the page: on the beat that starts at its position, or where that time is
+   * inside a rest. Null when its bar is not drawn (yet). With `placing`, where a note placed there
+   * goes: at the start of a bar with nothing in it, not on its rest, which is drawn in the middle.
+   */
+  boundsOf(cursor: Cursor, options?: { placing?: boolean }): Rect | null;
+  /**
+   * Where a selection is on the page: one rectangle for each system it is on, over the staves it
+   * covers. None when they are not drawn (yet).
    */
   boundsOfSelection(selection: Selection): Rect[];
   /**
@@ -77,20 +103,28 @@ export interface ScoreRenderer {
    */
   boundsOfBars(anchorBarId: string, focusBarId: string): Rect[];
   /**
-   * Where the note heads of the cursor's beat are drawn, as the engine reports them; none in an
-   * append slot, or when the beat is not drawn. Diagnostic: the measurements compare them with
-   * `boundsOf`.
+   * Where the note heads of the beat that starts at the cursor's position are drawn, as the engine
+   * reports them, but those of its grace chord; none where none starts, or when it is not drawn.
+   * Diagnostic: the measurements compare them with `boundsOf`.
    */
   noteHeadsOf(cursor: Cursor): NoteHead[];
   /**
    * Where playback is on the page at a tick (`ScorePlayer.position`): the beat played then, as
    * tall as its system, so that the page can keep it on screen. At the start of a bar it is
-   * where the cursor stands in that bar's empty voice. Null before the sound is made, or when
+   * the bar's first beat, a rest too. Null before the sound is made, or when
    * that place is not drawn.
    */
   boundsAtTick(tick: number): Rect | null;
-  /** The cursor nearest to a point of the page, or null outside any bar. */
-  hitTest(x: number, y: number): Cursor | null;
+  /** The place nearest to a point of the page and what is drawn there, or null outside any bar. */
+  hitTest(x: number, y: number, options?: HitOptions): Hit | null;
+  /**
+   * The mark (a dynamic, a slur, a clef...) whose ink is at a point of the page, or a few pixels from
+   * it; null when none is, or two as near. A note head under the point goes before it: ask `hitTest`
+   * first. Null, as `boundsOfMark` answers nothing, where the score is laid out in a worker (the Read view).
+   */
+  markAt(x: number, y: number): Mark | null;
+  /** Where a mark is drawn: a box for each system and staff it is on. None when it is not drawn. */
+  boundsOfMark(mark: Mark): Rect[];
   /**
    * Areas of the page that no overlay may cover (cursors, name tags, selections, notices...):
    * an overlay that would reach into one moves away from it. Empty before a drawing is laid out.
@@ -207,8 +241,7 @@ export interface ScorePlayer {
   barAt(tick: number): PlayedBar | null;
   /**
    * The ticks a selection is played over, the first time it is: from the start of its first beat
-   * to the end of its last, or from the start of its first bar to the end of its last
-   * (docs/spec/playback.md, section 4). Null before the sound is made, or for what is not in the
+   * or bar to the end of its last, over all the staves it covers (docs/spec/playback.md, section 4). Null before the sound is made, or for what is not in the
    * score drawn.
    */
   loopOf(selection: Selection): PlayRange | null;

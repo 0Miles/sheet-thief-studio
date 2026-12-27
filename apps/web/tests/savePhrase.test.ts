@@ -11,7 +11,7 @@ import { strings } from "../src/strings";
 
 /** A score of one 6-string part and three bars, a beat in the second and the third. */
 const SCORE = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   title: "練習曲",
   bars: [
     { id: "b1", timeSig: { numerator: 4, denominator: 4 } },
@@ -28,14 +28,22 @@ const SCORE = {
       program: 25,
       staves: [{}],
       content: {
-        b2: { "0:0": [{ id: "x1", value: 4, dots: 0, notes: { s1: { fret: 3 } } }] },
-        b3: { "0:0": [{ id: "x2", value: 4, dots: 0, notes: { s2: { fret: 5 } } }] },
+        b2: { "0:0": [{ at: "0", value: 4, dots: 0, notes: { s1: { fret: 3 } } }] },
+        b3: { "0:0": [{ at: "0", value: 4, dots: 0, notes: { s2: { fret: 5 } } }] },
       },
     },
   ],
 } as unknown as ScoreJSON;
 
-const bars = (anchorBarId: string, focusBarId: string): Selection => ({ kind: "bars", partId: "p1", anchorBarId, focusBarId });
+const bars = (anchorBarId: string, focusBarId: string): Selection => ({
+  kind: "bars",
+  anchorPartId: "p1",
+  anchorVoice: "0:0",
+  anchorBarId,
+  focusPartId: "p1",
+  focusVoice: "0:0",
+  focusBarId,
+});
 const unread = (place: Omit<InvalidContentFlag, "kind" | "what">): InvalidContentFlag => ({ kind: "invalidContent", what: "beat", ...place });
 
 afterEach(() => {
@@ -58,11 +66,13 @@ test("a range of bars, chosen backwards too, is saved as its bars with their num
   });
 });
 
-test("nothing is saved from a range of beats, no selection, or a range whose part or bars are gone", () => {
-  expect(barsToSave(SCORE, { kind: "beats", partId: "p1", barId: "b2", voice: "0:0", anchorBeatId: "x1", focusBeatId: "x1" } as unknown as Selection, [])).toBeNull();
+test("nothing is saved from a range of beats, no selection, bars of several parts, or a range whose part or bars are gone", () => {
+  expect(barsToSave(SCORE, { ...bars("b2", "b2"), kind: "beats", anchorAt: "0", focusAt: "0" }, [])).toBeNull();
   expect(barsToSave(SCORE, null, [])).toBeNull();
-  expect(barsToSave(SCORE, { kind: "bars", partId: "gone", anchorBarId: "b1", focusBarId: "b2" }, [])).toBeNull();
+  expect(barsToSave(SCORE, { ...bars("b1", "b2"), anchorPartId: "gone", focusPartId: "gone" }, [])).toBeNull();
   expect(barsToSave(SCORE, bars("b1", "gone"), [])).toBeNull();
+  const [part] = SCORE.parts;
+  expect(barsToSave({ ...SCORE, parts: [part!, { ...part!, id: "p2" }] }, { ...bars("b2", "b3"), focusPartId: "p2" }, [])).toBeNull();
 });
 
 test("what could not be read in those bars of that part, or of those bars themselves, is told as left out; elsewhere it is not", () => {

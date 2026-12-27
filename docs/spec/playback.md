@@ -19,7 +19,7 @@ Mixer 只存在每個成員的本機（localStorage），不屬於團譜（`CONT
 - 窄螢幕的 Read view，混音面板收在抽屜裡（[`views.md`](views.md)）。
 - 訪客也可以用 Mixer（本機設定，不影響任何人）。
 - **補充**（#33）：實作在 `apps/web/src/mixer.ts`。`studio.mixer.<scoreId>` 的值是 `{ parts: { [partId]: { mute, solo, volume } }, speed }`；和團譜寫的一樣（不靜音、不獨奏、音量 1）的聲部不寫進去；被刪掉的聲部保留它的紀錄，復原刪除時混音跟著回來。`studio.playback` 的值是 `{ metronome, countIn, whilePlaying: "a" | "b" }`。讀不懂的值當成預設（聲部照團譜、速度 1、節拍器與預備拍關、(a)）。
-- **補充**（#33）：介面：編輯視圖與寬版 Read view 是工具列的「混音」按鈕打開的側邊面板（和小節屬性、聲部面板一樣，一次只開一個）；窄螢幕 Read view 在抽屜裡（縮放的下面）。面板列出各聲部的靜音、獨奏、音量（0–100%，間隔 5%）、播放速度、循環（編輯視圖顯示目前選取的小節；Read view 沒有這一列）、節拍器、預備拍、播放中修改的行為。
+- **補充**（#33）：介面：編輯視圖與寬版 Read view 是工具列的「混音」按鈕打開的側邊面板（`F10` 也開關它；右側一次只開一個面板，[`views.md`](views.md) 3.2）；窄螢幕 Read view 在抽屜裡（縮放的下面）。面板列出各聲部的靜音、獨奏、音量（0–100%，間隔 5%）、播放速度、循環（編輯視圖顯示目前選取的小節；Read view 沒有這一列）、節拍器、預備拍、播放中修改的行為。
 - **補充**（#33）：和其他聲部共用聲道的聲部（兩個以上的鼓聲部；超過 15 個非鼓聲部時第 15 個以後的）在名稱旁標 `*`，面板下方說明「靜音、獨奏與音量會一起作用在那些聲部上」。共用與否由 score-render 的 `sharesChannels`（用 `channelsOf`）決定，殼不自己算聲道。
 
 ## 2. `ScorePlayer` 的增補
@@ -57,7 +57,7 @@ Mixer 只存在每個成員的本機（localStorage），不屬於團譜（`CONT
 | 可編輯視圖、唯讀編輯視圖 | 只移動 Cursor（`enableSeekToClick = false`、`enablePlaybackRangeSelection = false`） | Cursor 所在小節的開頭 | 有選取時，以選取範圍當循環區間 | 成員按鍵或手動捲動時暫停，直到下一次按播放 |
 | Read view | 移動播放位置（補充：不自動開始播放） | 目前的播放位置 | 沒有選取，所以沒有循環（補充） | 一直跟隨 |
 
-- 循環區間（補充）：拍點範圍是「第一個拍點的起點 tick」到「最後一個拍點的結束 tick」；小節範圍是第一個小節的開頭到最後一個小節的結尾。
+- 循環區間（補充）：選取蓋住的那段時間（`selection.ts` 的 `selectionRange`），從它的開頭到結尾，和選了幾個譜表無關；弱起小節只到它實際播到的長度。
   - **補充**（#33）：`ScorePlayer.loopOf(selection)` 依目前的聲音算出這個區間（有反覆時取第一次播到的位置；第一次聲音產生前是 null）。殼在選取改變、每次排版完成、每次 `load()` 完成後重新算，交給 `setLoop`；沒有選取就是 `setLoop(null)`。一樣的區間再設一次什麼都不做。
   - **補充**（#33）：設了新的循環，原本在區間內的播放位置不動，在區間外的移到較近的一端（alphaTab 自己會跳到起點，引擎再跳回來）；`seek` 一律夾在區間內，停止回到區間的起點。播放的起點仍是游標所在小節的開頭，夾在區間內；游標通常是選取的 focus，也就是區間的一端。
   - **補充**（#33）：alphaTab 在循環結尾先回報到達（或超過）結尾的位置才跳回起點；引擎把這種位置當成區間的最後一個 tick，工具列不會閃過區間後面的小節。alphaTab 的 worker 每次換新聲音都會忘掉循環（`MidiFileSequencer.loadMidi` 換掉整個狀態），引擎在每次 midiLoaded 時重新給一次。
@@ -68,7 +68,7 @@ Mixer 只存在每個成員的本機（localStorage），不屬於團譜（`CONT
 
 ### 4.1 編輯視圖的播放（#31）
 
-- 介面：`ScoreRenderer.boundsAtTick(tick)` 回傳那個 tick 正在播的拍點，高度是它所在的整個 system（`MasterBarBounds.realBounds`）；在小節的起點，就是游標停在那個小節空聲線附加位置時的左緣。`ScorePlayer.tickOf(barId)`、`barAt(tick)` 在小節與 tick 之間換算，`onFinished` 在播到譜尾、停下來時呼叫（循環的結尾不算）。這些都讀 alphaTab 產生聲音時建的 tick lookup，所以有反覆記號時，小節是照它「聽起來」的位置找；三者在第一次的聲音產生前回傳 null。拍點則從目前的排版找，所以剛改過、聲音還沒重新產生的小節也畫得出來。
+- 介面：`ScoreRenderer.boundsAtTick(tick)` 回傳那個 tick 正在播的拍點，高度是它所在的整個 system（`MasterBarBounds.realBounds`）；在小節的起點，就是那個小節的第一個拍點，補上的休止也算。`ScorePlayer.tickOf(barId)`、`barAt(tick)` 在小節與 tick 之間換算，`onFinished` 在播到譜尾、停下來時呼叫（循環的結尾不算）。這些都讀 alphaTab 產生聲音時建的 tick lookup，所以有反覆記號時，小節是照它「聽起來」的位置找；三者在第一次的聲音產生前回傳 null。拍點則從目前的排版找，所以剛改過、聲音還沒重新產生的小節也畫得出來。
 - **補充**：換新模型時，alphaTab 在拿到模型的同時就建好新的 tick lookup（聲音由 worker 之後才產生），所以第一次的聲音產生之後，`tickOf`、`barAt` 不會再回傳 null。
 - **補充**：播放位置由殼畫在疊層裡（`data-playhead`），和其他疊層一樣避開保留區域；alphaTab 自己的播放游標關掉（`enableCursor = false`）。
 - **補充**：工具列有「播放／暫停」（同一個按鈕）、「停止」，載入音色時顯示「音色載入中…」，播放或暫停中顯示「第 N 小節」（小節序號從 1 起算，`data-bar`）。按完工具列的按鈕，鍵盤焦點回到譜面。
@@ -76,7 +76,7 @@ Mixer 只存在每個成員的本機（localStorage），不屬於團譜（`CONT
 - **補充**（#132）：音色檔拿不到時（下載中途斷網、伺服器回錯誤狀態、或內容讀不懂；alphaTab 1.9 三種都只由播放器的 `soundFontLoadFailed` 回報，API 當成 error，而且自己不會再試），`ScorePlayer.state` 變成 `"failed"`，工具列顯示「音色載入失敗」（`data-player="failed"`），「播放」按鈕換成「重試」，「停止」停用。「重試」用播放按鈕本身、不另加按鈕，狀態文字也不比「音色載入中…」寬，所以和其他狀態一樣不改變工具列的寬度（#67：播放、暫停、停止、失敗都不能讓 1280 px 的工具列換行、譜面位移；`PlayerControls.vue` 狀態欄的 `min-width: 6.5em` 放得下「音色載入中…」「音色載入失敗」「第 1000 小節」）。重新下載有兩個時機：成員按「重試」（`ScorePlayer.retry()`），或瀏覽器回到線上（引擎自己聽 `window` 的 `online`）；期間狀態回到 `"loading"`，拿到後進入 paused，再失敗就回到 `"failed"`，次數不限。沒有任何失敗時 `retry()` 不做事；有字型或 worker 失敗時見 #151。下載中（`"loading"`）就回到線上、失敗的回報才到時（斷網的失敗可能比 `online` 晚到），進入 `"failed"` 的同時立刻重試一次，不必等下一次回到線上；只補這一次，不會因為一直失敗而一直重試。引擎 `destroy()` 之後，worker 再回報什麼都不通知殼。音色還沒好（載入中或失敗）期間就地修改的小節，播放器就緒時引擎再產生一次聲音，不會播出修改前的內容。e2e 在 `playback.spec.ts`，用 `page.route` 讓下載中斷。
 - **補充**（#151）：譜面那一側的資源（音樂字型 `/font/Bravura.*`、alphaTab 的 worker 腳本）下載失敗後，alphaTab 1.9 同樣不會再試，而且不回報。引擎自己偵測：
   - 字型：聽 `document.fonts` 的 `loadingerror`，family 是 alphaTab 這一頁給字型的名字（`settings.display.resources.smuflFontFamilyName`，不在 alphaTab 的型別裡）；建 API 時那個 family 已經是 `error`（同一組來源被頁面上另一個還在的 API 登記過，見下面），也算失敗。
-  - worker：alphaTab 在 API 的建構式裡用 `new Worker` 建 worker（排版的，`useWorkers` 時；播放器的），自己不聽 `error`。引擎只在那次建構期間把全域的 `Worker` 換成會記下實例的子類別，之後立刻換回。worker 還沒送出任何訊息就回報 `error`（腳本拿不到或沒啟動），才算失敗；已經開始之後的錯誤歸 alphaTab 自己。兩個 worker 用同一個腳本，所以 Read view 下載失敗時兩個都失敗。
+  - worker：alphaTab 在 API 的建構式裡用 `new Worker` 建 worker（排版的，`useWorkers` 時；播放器的），自己不聽 `error`。引擎只在那次建構期間把全域的 `Worker` 換掉：改建我們自己的 worker（`alphaTab.worker.ts`，ADR 0003）並記下實例，之後立刻換回。worker 還沒送出任何訊息就回報 `error`（腳本拿不到或沒啟動），才算失敗；已經開始之後的錯誤歸 alphaTab 自己。兩個 worker 用同一個腳本，所以 Read view 下載失敗時兩個都失敗。
   - 字型或排版 worker 失敗：`ScoreRenderer.failed` 變成 true（`onFailed` 通知），頁面在譜面的位置顯示「譜面載入失敗」與「重試」（`DrawFailed.vue`，`data-draw-failed`；編輯視圖、Read view、樂句編輯器、樂句預覽、版本記錄都有）。播放器的 worker 失敗：`ScorePlayer.state` 變成 `"failed"`，工具列和音色失敗一樣顯示「音色載入失敗」與「重試」。`failed` 期間 alphaTab 回報的「畫完了」不算（視窗改變大小時，alphaTab 什麼都沒排也會回報一次），`onRendered` 不通知，頁面的 `data-ready` 不會變成 true。每個畫譜的地方各有自己的引擎、自己的「重試」：版本記錄頁底下開著的團譜、樂句預覽旁的團譜，各按各的（回到線上時每個引擎都會自己重試）。
   - 復原：alphaTab 沒有公開的重試方法，所以引擎丟掉舊的 API、建一個新的（`rebuild`）：重新下載字型、worker 與音色，從頭畫最後要求的那份譜。成員的混音、循環、速度、節拍器、預備拍保留；播放器回到 `"loading"`，就緒後停在開頭（paused）。等著舊 API 的 `load()` 直接 settle。舊 API 之後再回報什麼都不理。時機和音色一樣：`retry()`（`ScoreRenderer` 與 `ScorePlayer` 是同一個方法，有字型或 worker 失敗時就重建，否則只重新下載音色），或瀏覽器回到線上；還沒失敗就先回到線上、失敗的回報才到時，立刻重試一次，只補這一次。
   - 字型登記在頁面層級的靜態表（`BrowserUiFacade._registeredWebFonts`，以字型來源的 hash 為鍵）：同一組來源再建 API，會沿用那個已經失敗、不再檢查的 checker。所以字型失敗後，引擎在模組層級記下嘗試次數，之後這一頁建的每個 API（重試的，以及其他視圖新建的）都用加了 `?attempt=<n>` 的 `settings.core.smuflFontSources`：新的 hash、新的表項、新的 checker。family 的名字不一定是新的：alphaTab 以表裡現有的項數命名（`alphaTab`、`alphaTab1`…），最後一個 API `destroy()` 時刪掉表項，所以名字會重用，而頁面上可能還有另一個引擎同名、已經失敗的 face（Chromium 與 Firefox 都會留著，#198 實跑確認；處理見下面 #198 的「同名的失敗字型」）。因此引擎不只看 family：同一個嘗試次數的 API 用同一組來源、同一個字型（共用頁面上還在的那個 face，或重新登記），引擎在模組層級記下「這個嘗試次數的第一個 API 建之前就在 `document.fonts` 裡的 face」，那些都不算它們的；之後出現的同 family 的 face 才是。建的時候自己的 face 已經是 `error`（共用到已失敗的字型）就立刻算失敗。已經離開頁面的 face 再回報也不算。

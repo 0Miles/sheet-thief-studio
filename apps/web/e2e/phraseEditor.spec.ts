@@ -14,7 +14,7 @@ async function fretsOf(page: Page): Promise<(number | undefined)[]> {
   return firstStringFrets(await scoreOf(page), 0, 0);
 }
 
-/** Type these frets one beat after another, from the append slot. */
+/** Type these frets one quarter after another, from the cursor on. */
 async function typeFrets(page: Page, frets: number[]): Promise<void> {
   for (const fret of frets) {
     await page.keyboard.press(String(fret));

@@ -1,27 +1,49 @@
 // Phrase fragments (docs/spec/phrases.md, section 1): their shape, taking one out of a score, and
-// turning one into a score of a single part and back.
+// turning one into a score of a single part and back. How a range is copied and pasted: ranges.test.ts.
 import fc from "fast-check";
 import { expect, test } from "vitest";
 
 import {
   type BarsFragment,
   barsFragmentSchema,
-  beatsFragmentSchema,
+  type BeatJSON,
   blankFragment,
   docToJson,
+  type FilledBeat,
+  type FragmentBeat,
   fragmentOfBars,
   fragmentSchema,
   fragmentToScore,
+  inPlace,
   jsonBytes,
   jsonToDoc,
+  lengthOf,
   MAX_FRAGMENT_BYTES,
-  type PartJSON,
+  packedBeats,
+  positionOf,
+  type RangeFragment,
+  rangeFragmentSchema,
   type ScoreJSON,
   scoreSchema,
   scoreToFragment,
-  withoutId,
+  SHORTEST,
+  type Tuplet,
 } from "../src/index";
 import { score } from "./arbitraries";
+
+/** A copy of a beat without where it stands, nor whether anybody wrote it. */
+function withoutPosition(beat: FilledBeat): FragmentBeat {
+  const copy: Partial<FilledBeat> = { ...beat };
+  delete copy.at;
+  delete copy.gap;
+  return copy as FragmentBeat;
+}
+
+/** `withoutPosition`, and without the time its tuplet says. */
+function music(beat: FilledBeat): object {
+  const { tuplet, ...copy } = withoutPosition(beat);
+  return tuplet === undefined ? copy : { ...copy, tuplet: { actual: tuplet.actual, normal: tuplet.normal } };
+}
 
 const GUITAR = [64, 59, 55, 50, 45, 40];
 
@@ -40,23 +62,33 @@ const keys: BarsFragment = {
   staves: [{ clef: "treble" }, { clef: "bass" }],
   bars: [{ timeSig: { numerator: 4, denominator: 4 }, voices: { "0:0": [{ value: 2, dots: 1, notes: { n60: { spell: "C" } }, lyric: "la" }], "1:0": [] } }],
 };
+const range: RangeFragment = {
+  kind: "range",
+  length: "1/2",
+  staves: [
+    { kind: "fretted", tuning: GUITAR, voices: [[{ value: 4, dots: 1, notes: { s1: { fret: 0 } } }]] },
+    { kind: "pitched", voices: [[], [{ value: 2, dots: 0, notes: { n48: {} } }]] },
+  ],
+};
 
-test("a fragment of bars of each kind passes, and so does a fragment of beats", () => {
+test("a fragment of bars of each kind passes, and so does one of a range", () => {
   for (const fragment of [tab, groove, keys]) expect(barsFragmentSchema.safeParse(fragment).error?.issues ?? []).toEqual([]);
-  const beats = { kind: "fretted", tuning: GUITAR, beats: [{ value: 8, dots: 0, notes: { s1: { fret: 0 } } }] };
-  expect(beatsFragmentSchema.safeParse(beats).success).toBe(true);
-  expect(beatsFragmentSchema.safeParse({ kind: "percussion", beats: [{ value: 8, dots: 0, notes: {} }] }).success).toBe(true);
-  // The clipboard holds either, told apart by `bars` or `beats`.
-  expect(fragmentSchema.parse(beats)).toEqual(beats);
+  expect(rangeFragmentSchema.safeParse(range).error?.issues ?? []).toEqual([]);
+  // The clipboard holds either, told apart by the kind.
+  expect(fragmentSchema.parse(range)).toEqual(range);
   expect(fragmentSchema.parse(tab)).toEqual(tab);
 });
+
+/** A range of a guitar, half a whole note long, that holds these voices. */
+const ofGuitar = (...voices: unknown[]) => ({ kind: "range", length: "1/2", staves: [{ kind: "fretted", tuning: GUITAR, voices }] });
 
 test("a field a fragment does not know is left out, as reading leaves it out: a later version may add one", () => {
   const later = { ...tab, played: "loud", bars: [{ ...tab.bars[0]!, mood: "calm" }] };
   expect(barsFragmentSchema.parse(later)).toEqual({ ...tab, bars: [tab.bars[0]] });
+  expect(rangeFragmentSchema.parse({ ...range, played: "loud" })).toEqual(range);
 });
 
-test("a fragment holds no id, no tempo nor anything else a bar of the score has, and no capo", () => {
+test("a fragment holds no id nor position, no tempo nor anything else a bar of the score has, and no capo", () => {
   const firstBar = tab.bars[0]!;
   const firstBeat = firstBar.voices["0:0"]![0]!;
   const broken: [string, unknown][] = [
@@ -68,7 +100,10 @@ test("a fragment holds no id, no tempo nor anything else a bar of the score has,
     ["a repeat", { ...tab, bars: [{ ...firstBar, repeatStart: true }] }],
     ["a section", { ...tab, bars: [{ ...firstBar, section: "Verse" }] }],
     ["a capo", { ...tab, capo: 2 }],
-    ["an id of a beat in a fragment of beats", { kind: "fretted", tuning: GUITAR, beats: [{ ...firstBeat, id: "x1" }] }],
+    ["a position of a beat", { ...tab, bars: [{ ...firstBar, voices: { "0:0": [{ ...firstBeat, at: "0" }] } }] }],
+    ["an id of a range", { ...range, id: "x1" }],
+    ["an id of a beat in a range", ofGuitar([{ ...firstBeat, id: "x1" }])],
+    ["a position of a beat in a range", ofGuitar([{ ...firstBeat, at: "0" }])],
   ];
   for (const [what, fragment] of broken) expect(fragmentSchema.safeParse(fragment).success, what).toBe(false);
 });
@@ -85,23 +120,63 @@ test("each kind carries what it needs and nothing of another kind", () => {
     ["fretted with staves", { ...tab, staves: [{ clef: "tab" }] }],
     ["percussion with a tuning", { ...groove, tuning: GUITAR }],
     ["percussion with staves", { ...groove, staves: [{ clef: "neutral" }] }],
-    ["a fragment of beats of drums with a tuning", { kind: "percussion", tuning: GUITAR, beats: [{ value: 8, dots: 0, notes: {} }] }],
+    ["a range of drums with a tuning", { kind: "range", length: "1/2", staves: [{ kind: "percussion", tuning: GUITAR, voices: [[]] }] }],
+    ["a range of a guitar without a tuning", { kind: "range", length: "1/2", staves: [{ kind: "fretted", voices: [[]] }] }],
     ["no bars", { ...tab, bars: [] }],
-    ["no beats", { kind: "percussion", beats: [] }],
+    ["a range of no staves", { ...range, staves: [] }],
     ["a voice of a staff the fragment does not have", { ...tab, bars: [{ ...tab.bars[0]!, voices: { "1:0": [] } }] }],
     ["a note on a string the tuning does not have", { ...tab, bars: [{ ...tab.bars[0]!, voices: { "0:0": [{ value: 4, dots: 0, notes: { s7: { fret: 1 } } }] } }] }],
     ["a note of another kind", { ...groove, bars: [{ ...groove.bars[0]!, voices: { "0:0": [{ value: 4, dots: 0, notes: { s1: { fret: 1 } } }] } }] }],
     ["a beat field of another kind", { ...groove, bars: [{ ...groove.bars[0]!, voices: { "0:0": [{ value: 4, dots: 0, notes: {}, stroke: "up" }] } }] }],
-    ["a fragment of beats with a note of another kind", { kind: "pitched", beats: [{ value: 4, dots: 0, notes: { p36: {} } }] }],
-    ["both bars and beats", { ...tab, beats: [{ value: 4, dots: 0, notes: {} }] }],
+    ["a range with a note of another kind", ofGuitar([{ value: 4, dots: 0, notes: { p36: {} } }])],
+    ["a range with a note on a string its tuning does not have", ofGuitar([{ value: 4, dots: 0, notes: { s7: { fret: 1 } } }])],
+    ["a grace note on a string the tuning does not have", ofGuitar([{ value: 4, dots: 0, notes: {}, grace: { type: "acciaccatura", notes: { s7: { fret: 1 } } } }])],
+    ["both bars and a length", { ...tab, length: "1" }],
+    ["both a range and bars", { ...range, bars: tab.bars }],
   ];
   for (const [what, fragment] of broken) expect(fragmentSchema.safeParse(fragment).success, what).toBe(false);
 });
 
-/** Every id a score holds: of its bars, its parts and their beats. */
+test("the voices of a range end where plain beats can start, no later than the range; a shorter one is silent to its end", () => {
+  const eighth = { value: 8, dots: 0, notes: {} };
+  const third = { ...eighth, tuplet: { actual: 3, normal: 2 } };
+  for (const voices of [[[]], [[eighth]], [[third, third, third]], [[third, eighth, third, third]], [[eighth, eighth, eighth, eighth], []]]) {
+    expect(rangeFragmentSchema.safeParse(ofGuitar(...voices)).error?.issues ?? [], JSON.stringify(voices)).toEqual([]);
+  }
+  const broken: [string, unknown][] = [
+    ["a voice longer than the range", ofGuitar([eighth, eighth, eighth, eighth, eighth])],
+    ["a tuplet without its last beat", ofGuitar([third, third])],
+    ["a plain beat after a tuplet cut short, not made up for", ofGuitar([third, eighth])],
+    ["no voice", ofGuitar()],
+    ["three voices of a staff", ofGuitar([], [], [])],
+    ["no length", { ...range, length: "0" }],
+    ["a length that is no position", { ...range, length: "2/4" }],
+    ["a length that ends inside a tuplet", { ...ofGuitar([]), length: "1/12" }],
+  ];
+  for (const [what, fragment] of broken) expect(rangeFragmentSchema.safeParse(fragment).success, what).toBe(false);
+});
+
+test("the beats of a voice without positions stand one after the other from the start of the bar, past its end too", () => {
+  const beat = (value: 2 | 4 | 8, tuplet?: Tuplet) => ({ value, dots: 0 as const, ...(tuplet && { tuplet }), notes: {} });
+  const triplet = { actual: 3, normal: 2, start: "1/4", end: "1/2" };
+  const beats = [beat(4), beat(8, triplet), beat(8, triplet), beat(8, triplet), beat(2), beat(4), beat(4)];
+  expect(inPlace(beats).map(({ at }) => at)).toEqual(["0", "1/4", "1/3", "5/12", "1/2", "1", "5/4"]);
+  expect(inPlace(beats).map(withoutPosition)).toEqual(beats);
+});
+
+test("the rests nobody wrote before the last beat of a voice are in a phrase as rests, those after it are not", () => {
+  const json = fragmentToScore(tab);
+  const [first] = json.bars;
+  const [part] = json.parts;
+  const quarter = { value: 4 as const, dots: 0 as const, notes: { s1: { fret: 1 } } };
+  const gap = { ...json, parts: [{ ...part!, content: { ...part!.content, [first!.id]: { "0:0": [{ at: "1/4", ...quarter }] } } }] };
+  const phrase = fragmentOfBars(gap, { partId: part!.id, anchorBarId: first!.id, focusBarId: first!.id })!;
+  expect(phrase.bars[0]!.voices["0:0"]).toEqual([{ value: 4, dots: 0, notes: {} }, quarter]);
+});
+
+/** Every id a score holds: of its bars and its parts. */
 function idsOf(score: ScoreJSON): string[] {
-  const beats = score.parts.flatMap((part) => Object.values(part.content).flatMap((voices) => Object.values(voices).flatMap((items) => items.map((beat) => beat.id))));
-  return [...score.bars.map((bar) => bar.id), ...score.parts.map((part) => part.id), ...beats];
+  return [...score.bars, ...score.parts].map((item) => item.id);
 }
 
 /** A legal score with a part and a bar, with a part of it and a range of its bars, either end first. */
@@ -115,6 +190,13 @@ const scoreAndRange = score({ maxBars: 4, maxParts: 2 })
       focus: fc.integer({ min: 0, max: json.bars.length - 1 }),
     }),
   );
+
+/** Whether beats one after the other come where those of a voice are, or some of those overlap, and follow one another then. */
+function inTime(items: readonly BeatJSON[], packed: readonly FragmentBeat[]): boolean {
+  const spans = items.map((beat) => [positionOf(beat.at)!, positionOf(beat.at)! + lengthOf(beat)] as const);
+  const starts = new Set(inPlace(packed).map(({ at }) => at));
+  return spans.some(([at], index) => index > 0 && at < Math.max(...spans.slice(0, index).map(([, end]) => end))) || items.every(({ at }) => starts.has(at));
+}
 
 test("bars taken out of a score and made a score of their own keep their music, each id made anew", () => {
   fc.assert(
@@ -131,9 +213,29 @@ test("bars taken out of a score and made a score of their own keep their music, 
       const [made] = phrase.parts;
       expect(phrase.bars.map((bar) => bar.timeSig)).toEqual(taken.map((bar) => bar.timeSig));
       expect([made!.kind, made!.tuning, made!.staves]).toEqual([part.kind, part.tuning, part.staves]);
-      const music = (of: PartJSON, barIds: string[]) =>
-        barIds.map((barId) => Object.fromEntries(Object.entries(of.content[barId] ?? {}).map(([voice, items]) => [voice, items.map(withoutId)])));
-      expect(music(made!, phrase.bars.map((bar) => bar.id))).toEqual(music(part, taken.map((bar) => bar.id)));
+      // The beats of each voice as they come, whatever overlaps and gaps the score had among them.
+      phrase.bars.forEach((bar, index) => {
+        const from = part.content[taken[index]!.id] ?? {};
+        const voices = made!.content[bar.id]!;
+        expect(Object.keys(voices).sort()).toEqual(Object.keys(from).sort());
+        for (const [voice, items] of Object.entries(from)) {
+          const packed = packedBeats(items, taken[index]!);
+          expect(voices[voice]).toEqual(inPlace(voices[voice]!.map(withoutPosition)));
+          if (!inTime(items, packed)) {
+            // No rests fill the time between these: every note is where it was all the same, to a 64th,
+            // but those closer than that to one another.
+            const sounding = items.filter(({ notes }) => Object.keys(notes).length > 0);
+            const close = (a: BeatJSON, b: BeatJSON) => Math.abs(positionOf(a.at)! - positionOf(b.at)!) < SHORTEST;
+            for (const item of sounding) {
+              if (sounding.some((other) => other !== item && close(other, item))) continue;
+              expect(voices[voice]!.filter((beat) => close(beat, item)).map(({ notes }) => notes)).toContainEqual(item.notes);
+            }
+            continue;
+          }
+          expect(voices[voice]!.map(music)).toEqual(packed.map(music));
+          expect(packed.filter((beat) => Object.keys(beat.notes).length > 0)).toEqual(items.filter((beat) => Object.keys(beat.notes).length > 0));
+        }
+      });
 
       const before = new Set(idsOf(json));
       const after = idsOf(phrase);

@@ -7,9 +7,11 @@ import * as Y from "yjs";
 import { z } from "zod";
 
 import { ownCopy, ownEntries, TOO_DEEP } from "./depth";
+// positions.ts takes the note values from here: neither module calls the other while it loads.
+import { positionOf } from "./positions";
 
 /** Version of the document schema; a document written by a newer version opens read-only. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Origin of the transactions made by the commands of this client: the only ones its undo follows. */
 export const LOCAL = "local";
@@ -42,13 +44,28 @@ export const MAX_SECTION_NAME = 64;
 /** The dynamics a beat can be marked with, softest first. */
 export const DYNAMICS = ["pp", "p", "mp", "mf", "f", "ff"] as const;
 
-/** How a note slides out of itself, in the order Shift+S steps through them (docs/spec/commands.md, 5.4). */
+/** How a note slides out of itself, in the order Shift+D steps through them (docs/spec/commands.md, 5.4). */
 export const SLIDE_OUTS = ["legato", "shift", "outUp", "outDown"] as const;
 export type SlideOut = (typeof SLIDE_OUTS)[number];
 
 /** How a note slides into itself, in the order Shift+E steps through them. */
 export const SLIDE_INS = ["inBelow", "inAbove"] as const;
 export type SlideIn = (typeof SLIDE_INS)[number];
+
+/** How a note is played, apart from its techniques, weakest first. */
+export const ARTICULATIONS = ["staccato", "tenuto", "accent", "marcato"] as const;
+export type Articulation = (typeof ARTICULATIONS)[number];
+
+/** The articulations a note has one of at most, the one reading keeps first: members marking a note at once can leave it more. */
+export const EXCLUSIVE_ARTICULATIONS = ["marcato", "accent", "tenuto"] as const satisfies readonly Articulation[];
+
+/** Which way the music goes under a hairpin. */
+export const HAIRPINS = ["crescendo", "decrescendo"] as const;
+export type Hairpin = (typeof HAIRPINS)[number];
+
+/** The grace chords a beat can have before it: crushed into it (a stroke through the stem), or leaning on it. */
+export const GRACE_TYPES = ["acciaccatura", "appoggiatura"] as const;
+export type GraceType = (typeof GRACE_TYPES)[number];
 
 /** The preset shapes of a bend, in the order Shift+B steps through them (docs/spec/commands.md, 5.4). */
 export const BEND_TYPES = ["bend", "bendRelease", "preBend", "preBendRelease"] as const;
@@ -149,10 +166,18 @@ export const COMMON_TIME: TimeSignature = { numerator: 4, denominator: 4 };
 export const keySigSchema = z.object({ fifths: z.int().min(-7).max(7), mode: z.enum(["major", "minor"]) });
 export type KeySignature = z.infer<typeof keySigSchema>;
 
+/** The key of a position, in the one way it is written (`positionKey`): "0", "1/4", "1/12". */
+export const positionSchema = z.string().refine((key) => positionOf(key) !== undefined, "not a position in a bar");
+
+const ratioFields = { actual: z.int().min(2).max(12), normal: z.int().min(1).max(12) };
+const isRatio = [({ actual, normal }: { actual: number; normal: number }) => actual !== normal, "as many notes as the time of"] as const;
+
 /** `actual` notes in the time of `normal`: a triplet is 3 in the time of 2. */
-export const tupletSchema = z
-  .object({ actual: z.int().min(2).max(12), normal: z.int().min(1).max(12) })
-  .refine((tuplet) => tuplet.actual !== tuplet.normal, "as many notes as the time of");
+export const tupletRatioSchema = z.object(ratioFields).refine(...isRatio);
+export type TupletRatio = z.infer<typeof tupletRatioSchema>;
+
+/** A tuplet as each of its beats holds it: its ratio, and the time it takes in its bar, from `start` up to `end`. The beats that hold the same are of one tuplet. */
+export const tupletSchema = z.object({ ...ratioFields, start: positionSchema, end: positionSchema }).refine(...isRatio);
 export type Tuplet = z.infer<typeof tupletSchema>;
 
 // Meta ------------------------------------------------------------------------------------------
@@ -205,7 +230,10 @@ export const noteSchema = z.object({
   /** The note continues the one before it on the same string or pitch. */
   tie: z.literal(true).optional(),
   ghost: z.literal(true).optional(),
+  /** One of accent, marcato and tenuto at most (`EXCLUSIVE_ARTICULATIONS`). */
   accent: z.literal(true).optional(),
+  marcato: z.literal(true).optional(),
+  tenuto: z.literal(true).optional(),
   staccato: z.literal(true).optional(),
   /** Hammer-on or pull-off to the next note on the string, marked on the note it starts from. */
   legato: z.literal(true).optional(),
@@ -228,9 +256,11 @@ export const noteSchema = z.object({
 });
 export type NoteJSON = z.infer<typeof noteSchema>;
 
-/** The fields of a beat but its notes. */
+/**
+ * The fields of a beat as the document stores them, but its notes; where it stands is its key in
+ * the voice, not a field. The notes of its grace chord are read one by one (`readNote`), as its own.
+ */
 const beatFieldsSchema = z.object({
-  id: z.string(),
   value: noteValueSchema,
   dots: z.literal([0, 1, 2]),
   tuplet: tupletSchema.optional(),
@@ -242,10 +272,27 @@ const beatFieldsSchema = z.object({
   text: text(1, MAX_BEAT_TEXT).optional(),
   /** One syllable; empty continues the syllable before it (melisma). */
   lyric: text(0, MAX_LYRIC).optional(),
+  fermata: z.literal(true).optional(),
+  /** The beat is under a hairpin: beats in a row under one of the same kind are under the same. */
+  hairpin: z.enum(HAIRPINS).optional(),
+  /** A slur goes on from this beat to the next of the voice: a run of such beats is one slur. */
+  slur: z.literal(true).optional(),
+  /** One chord before the beat, which takes no time. */
+  grace: z.object({ type: z.enum(GRACE_TYPES), notes: recordOf(z.unknown()) }).optional(),
 });
+
+/** A grace chord, of a note at least, keyed as the notes of its beat. */
+const graceSchema = z.object({
+  type: z.enum(GRACE_TYPES),
+  notes: recordOf(noteSchema).refine((notes) => Object.keys(notes).length > 0, "a grace chord without a note"),
+});
+export type GraceJSON = z.infer<typeof graceSchema>;
 
 /** Every field a beat can have, whatever its part. */
 export const beatSchema = beatFieldsSchema.extend({
+  /** Where it starts in its bar. */
+  at: positionSchema,
+  grace: graceSchema.optional(),
   /** Keyed by position: "s3" a string, "p38" a drum piece, "n60" a pitch. Empty is a rest. */
   notes: recordOf(noteSchema),
 });
@@ -257,9 +304,9 @@ type FieldKinds = Readonly<Partial<Record<string, readonly PartKind[]>>>;
 const NOTE_FIELD_KINDS: FieldKinds = {
   fret: ["fretted"],
   dead: ["fretted"],
-  tie: ["fretted", "pitched"],
   ghost: ["fretted", "percussion"],
   staccato: ["fretted", "pitched"],
+  tenuto: ["fretted", "pitched"],
   legato: ["fretted"],
   slideOut: ["fretted"],
   slideIn: ["fretted"],
@@ -279,6 +326,11 @@ export function beatFieldFits(field: string, kind: PartKind): boolean {
   return fieldFits(BEAT_FIELD_KINDS, field, kind);
 }
 
+/** Whether a note of a part of `kind` may hold `field` (docs/spec/schema.md, section 8). */
+export function noteFieldFits(field: string, kind: PartKind): boolean {
+  return fieldFits(NOTE_FIELD_KINDS, field, kind);
+}
+
 /** Whether a part of `kind` has `field`: every kind has a field not in `kinds`. */
 function fieldFits(kinds: FieldKinds, field: string, kind: PartKind): boolean {
   return kinds[field]?.includes(kind) ?? true;
@@ -289,7 +341,7 @@ function onlyFieldsOf(kinds: FieldKinds, kind: PartKind) {
 }
 
 /** Whether the fields of a beat fit a part of `kind`: none that only other kinds have, and not slap and pop together. */
-function beatFits(kind: PartKind): (beat: { slap?: true; pop?: true }) => boolean {
+function beatFits(kind: PartKind): (beat: { slap?: true | undefined; pop?: true | undefined }) => boolean {
   const fieldsFit = onlyFieldsOf(BEAT_FIELD_KINDS, kind);
   return (beat) => fieldsFit(beat) && !(beat.slap && beat.pop);
 }
@@ -303,8 +355,8 @@ function kindRules(kind: PartKind) {
 }
 
 /**
- * What a beat (its own fields, its notes apart) and a note of a part of each kind may hold:
- * reading checks every beat and every note of the document with these.
+ * What a beat (its own fields, its notes and those of its grace chord apart) and a note of a part
+ * of each kind may hold: reading checks every beat and every note of the document with these.
  */
 export const kindSchemas = { fretted: kindRules("fretted"), percussion: kindRules("percussion"), pitched: kindRules("pitched") } as const;
 
@@ -330,12 +382,19 @@ export function stringOfNoteKey(key: string): number | undefined {
 /**
  * The note a value stored at `key` reads as, on a part of `kind` with `strings` strings; undefined
  * when reading leaves it out (section 11): a key of another kind or string, or a note this kind
- * of part cannot hold.
+ * of part cannot hold. Of the articulations that exclude each other, the first is kept.
  */
 export function readNote(kind: PartKind, strings: number, key: string, value: unknown): NoteJSON | undefined {
   if (!isNoteKey(kind, strings, key) || value instanceof Y.AbstractType) return undefined;
   const note = parsePlain(kindSchemas[kind].note, value);
-  return note.success ? note.data : undefined;
+  if (!note.success) return undefined;
+  for (const other of exclusiveOn(note.data).slice(1)) delete note.data[other];
+  return note.data;
+}
+
+/** The articulations of a note that exclude each other, the one to keep first. */
+function exclusiveOn(note: NoteJSON): (typeof EXCLUSIVE_ARTICULATIONS)[number][] {
+  return EXCLUSIVE_ARTICULATIONS.filter((articulation) => note[articulation]);
 }
 
 /** Whether a key names a voice of a part with `staves` staves: "<staff>:<voice>", each voice 0 or 1. */
@@ -361,8 +420,16 @@ export function voiceKeys(staves: number): string[] {
 
 // Parts -----------------------------------------------------------------------------------------
 
+/**
+ * The beats of a voice, in order, no two starting at once. Only those stored: time without any is
+ * a rest (`filledBeats`). One may go on over the next, or past the end of the bar: a flag, not an error.
+ */
+const voiceSchema = z
+  .array(beatSchema)
+  .refine((beats) => beats.every((beat, index) => index === 0 || (positionOf(beat.at) ?? 0) > (positionOf(beats[index - 1]!.at) ?? 0)), "beats that are not in order, or start at the same position");
+
 /** Bar id, then voice ("staff:voice"), to its beats. A bar or voice left out is empty. */
-const contentSchema = recordOf(recordOf(z.array(beatSchema)));
+const contentSchema = recordOf(recordOf(voiceSchema));
 
 /** The name may be empty when read: an unreadable name reads as empty (section 11). */
 const partName = text(0, MAX_PART_NAME);
@@ -412,25 +479,32 @@ export const partSchemas = {
 /** A clef a staff of a pitched part can have. */
 export type PitchedClef = z.output<typeof partSchemas.pitched.shape.staves>[number]["clef"];
 
+/** What `checkBeats` looks at in a beat. */
+interface BeatToCheck {
+  notes: Record<string, NoteJSON>;
+  grace?: GraceJSON | undefined;
+  slap?: true | undefined;
+  pop?: true | undefined;
+}
+
 /**
  * Check beats against the kind of the part they belong to, one with `strings` strings: their own
- * fields, and their notes (keys and fields). A phrase fragment's beats are checked the same way.
+ * fields, and their notes and those of their grace chords (keys and fields). A phrase fragment's
+ * beats are checked the same way.
  */
-export function checkBeats(
-  context: z.RefinementCtx,
-  kind: PartKind,
-  strings: number,
-  beats: readonly { notes: Record<string, unknown>; slap?: true; pop?: true }[],
-  path: (string | number)[],
-): void {
+export function checkBeats(context: z.RefinementCtx, kind: PartKind, strings: number, beats: readonly BeatToCheck[], path: (string | number)[]): void {
   // The fields themselves passed the caller's schema: only whether they fit the kind is left.
   const fits = beatFits(kind);
+  const checkNotes = (notes: Record<string, NoteJSON>, at: (string | number)[]): void => {
+    for (const [key, note] of Object.entries(notes)) {
+      if (!readNote(kind, strings, key, note)) context.addIssue({ code: "custom", message: "not a note of this part", path: [...at, key] });
+      if (exclusiveOn(note).length > 1) context.addIssue({ code: "custom", message: `more than one of ${EXCLUSIVE_ARTICULATIONS.join(", ")}`, path: [...at, key] });
+    }
+  };
   beats.forEach((beat, index) => {
     if (!fits(beat)) context.addIssue({ code: "custom", message: "not a beat of this kind of part", path: [...path, index] });
-    for (const [key, note] of Object.entries(beat.notes)) {
-      if (readNote(kind, strings, key, note)) continue;
-      context.addIssue({ code: "custom", message: "not a note of this part", path: [...path, index, "notes", key] });
-    }
+    checkNotes(beat.notes, [...path, index, "notes"]);
+    if (beat.grace) checkNotes(beat.grace.notes, [...path, index, "grace", "notes"]);
   });
 }
 
@@ -563,7 +637,8 @@ export const importedScoreSchema = scoreSchema.superRefine((score, context) => {
 // The Yjs document ------------------------------------------------------------------------------
 
 export type YBeat = Y.Map<unknown>;
-export type YVoice = Y.Array<YBeat>;
+/** Beats by the key of the position they start at (`positionKey`, docs/adr/0007). */
+export type YVoice = Y.Map<YBeat>;
 export type YBarContent = Y.Map<YVoice>;
 export type YPart = Y.Map<unknown>;
 export type YBar = Y.Map<unknown>;
@@ -613,7 +688,12 @@ export function ordered<T>(map: Y.Map<T>): string[] {
     const order = value instanceof Y.Map ? value.get("order") : undefined;
     if (typeof order === "string") keyed.push([order, id]);
   });
-  return keyed.sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)).map(([, id]) => id);
+  return sortedByOrder(keyed);
+}
+
+/** Ids by their ordering keys, as `ordered` puts them. */
+export function sortedByOrder(keyed: readonly [order: string, id: string][]): string[] {
+  return [...keyed].sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)).map(([, id]) => id);
 }
 
 /** The duration of a beat: its note value, its dots (none unless said) and its tuplet. */
@@ -681,13 +761,13 @@ export function stringCountOf(part: YPart): number {
 /**
  * The voices of a bar's content that reading reads (docs/spec/schema.md, section 11), in the
  * order of `voiceKeys`, whatever order the map holds them in: not a voice of a staff the part has
- * not (`isVoiceKey`), nor one stored as something else than a list of beats. Reading, the
+ * not (`isVoiceKey`), nor one stored as something else than a map of beats. Reading, the
  * commands over a bar range and nothing else go through it, so that all see the same voices.
  */
 export function readableVoicesIn(voices: Y.Map<unknown>, staves: number): [key: string, voice: YVoice][] {
   return voiceKeys(staves).flatMap((key) => {
     const voice: unknown = voices.get(key);
-    return voice instanceof Y.Array ? [[key, voice as YVoice] as [string, YVoice]] : [];
+    return voice instanceof Y.Map ? [[key, voice as YVoice] as [string, YVoice]] : [];
   });
 }
 
@@ -704,6 +784,6 @@ export function readableVoicesOf(part: YPart, barId: string): [key: string, voic
  */
 export function emptyBarContent(staves: number): YBarContent {
   const content: YBarContent = new Y.Map();
-  for (const voice of voiceKeys(staves)) content.set(voice, new Y.Array<YBeat>());
+  for (const voice of voiceKeys(staves)) content.set(voice, new Y.Map<YBeat>());
   return content;
 }

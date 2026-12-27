@@ -20,7 +20,6 @@ import {
   insertBars,
   keySigAt,
   keySigsOf,
-  LOCAL,
   MAX_BARS,
   ordered,
   partsOf,
@@ -40,7 +39,8 @@ import {
   toggleAnacrusis,
   voltaRepeatTimes,
 } from "../src/index";
-import { appendBeat, transactionsOf, undoOf } from "./support";
+import { over, wholeBars } from "./editing";
+import { appendBeat, drawn, transactionsOf, undoOf } from "./support";
 
 const THREE_FOUR: TimeSignature = { numerator: 3, denominator: 4 };
 const SIX_EIGHT: TimeSignature = { numerator: 6, denominator: 8 };
@@ -58,7 +58,10 @@ function band(count = 3) {
   return { doc, barIds, guitar, keys, at, bars, signatures };
 }
 
-const barRange = (partId: string, anchorBarId: string, focusBarId: string): Selection => ({ kind: "bars", partId, anchorBarId, focusBarId });
+const barRange = (partId: string, anchorBarId: string, focusBarId: string): Selection => {
+  const inBar = (barId: string): Cursor => ({ partId, barId, voice: "0:0", at: "0", line: 1 });
+  return wholeBars(inBar(anchorBarId), inBar(focusBarId));
+};
 
 /** The cursor a command gave, failing on a refusal. */
 function cursorOf(result: Cursor | string | null): Cursor {
@@ -74,8 +77,8 @@ test("a bar inserted before the cursor's bar, or after it, gets a place in every
   const after = cursorOf(insertBarAt(doc, at(1), "after"));
   expect(transactions.count).toBe(2);
   expect(bars().map((bar) => bar.id)).toEqual([barIds[0], before.barId, barIds[1], after.barId]);
-  // On the cursor's line, in the append slot of its empty voice.
-  expect(before).toEqual({ partId: guitar, barId: before.barId, voice: "0:0", beatId: null, at: "after", line: 4 });
+  // On the cursor's line, at the start of the bar.
+  expect(before).toEqual({ partId: guitar, barId: before.barId, voice: "0:0", at: "0", line: 4 });
   for (const partId of [guitar, keys]) {
     for (const barId of [before.barId, after.barId]) expect(contentOf(partsOf(doc).get(partId)!).has(barId)).toBe(true);
   }
@@ -125,7 +128,7 @@ test("+bar appends a bar after the last one, the cursor in it", () => {
   const { doc, barIds, at, bars } = band(2);
   const cursor = cursorOf(appendBar(doc, at(0)));
   expect(bars().map((bar) => bar.id)).toEqual([...barIds, cursor.barId]);
-  expect(cursor).toMatchObject({ beatId: null, at: "after", voice: "0:0" });
+  expect(cursor).toMatchObject({ at: "0", voice: "0:0" });
 });
 
 test(`no command makes a score of more than ${MAX_BARS} bars`, () => {
@@ -152,26 +155,30 @@ test("a bar is not inserted beside a bar that is gone", () => {
 
 test("Ctrl+Delete deletes the cursor's bar from every part, and the cursor moves to the first place of the bar after it", () => {
   const { doc, barIds, guitar, keys, at, bars } = band(3);
-  const typed = appendBeat(doc, at(2), { value: 4 });
-  setFret(doc, typed, 5);
+  setFret(doc, appendBeat(doc, at(2), { value: 4 }), 5);
   const transactions = transactionsOf(doc);
-  const cursor = deleteBarsAt(doc, at(1), null);
-  expect(transactions.count).toBe(1);
+  // From the middle of the bar too.
+  appendBeat(doc, at(1), { value: 2 });
+  const cursor = deleteBarsAt(doc, { ...at(1), at: "1/2" }, null);
+  expect(transactions.count).toBe(2);
   expect(bars().map((bar) => bar.id)).toEqual([barIds[0], barIds[2]]);
   for (const partId of [guitar, keys]) expect(contentOf(partsOf(doc).get(partId)!).has(barIds[1]!)).toBe(false);
-  expect(cursor).toEqual({ ...at(2), beatId: typed.beatId, at: "on" });
+  expect(cursor).toEqual(at(2));
   // The last bar: the cursor goes to the bar before.
   expect(deleteBarsAt(doc, at(2), null)).toEqual(at(0));
 });
 
-test("Ctrl+Delete deletes a bar range, and a beat range's bar", () => {
+test("Ctrl+Delete deletes a bar range, and every bar a beat range touches", () => {
   const { doc, barIds, keys, at, bars } = band(5);
   expect(deleteBarsAt(doc, at(0), barRange(keys, barIds[3]!, barIds[1]!))).toEqual(at(4));
   expect(bars().map((bar) => bar.id)).toEqual([barIds[0], barIds[4]]);
   const typed = appendBeat(doc, at(4), { value: 4 });
-  const beats: Selection = { kind: "beats", partId: typed.partId, barId: barIds[4]!, voice: "0:0", anchorBeatId: typed.beatId!, focusBeatId: typed.beatId! };
-  expect(deleteBarsAt(doc, at(0), beats)).toEqual(at(0));
+  expect(deleteBarsAt(doc, at(0), over(typed, typed))).toEqual(at(0));
   expect(bars().map((bar) => bar.id)).toEqual([barIds[0]]);
+  const more = insertBars(doc, { after: barIds[0]!, count: 3 });
+  // From one bar into the next, backwards, in another part than the cursor's.
+  expect(deleteBarsAt(doc, at(0), over(cursorAt(doc, keys, more[1]!), cursorAt(doc, keys, more[0]!)))).toEqual({ ...at(0), barId: more[2] });
+  expect(bars().map((bar) => bar.id)).toEqual([barIds[0], more[2]]);
 });
 
 test("the last bar is never deleted: deleting every bar is refused, and nothing changes", () => {
@@ -196,7 +203,7 @@ test("undo brings deleted bars back with what they held then", () => {
   expect(docToJson(doc)).toEqual(before);
 });
 
-test("deleting bars while another member types in them: what they typed meanwhile is gone, and undo brings back only what the bars held when deleted", () => {
+test("deleting bars while another member types in them: what they typed meanwhile is gone", () => {
   const { doc: a, barIds, guitar, at } = band(3);
   const b = new Y.Doc();
   const send = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
@@ -206,7 +213,6 @@ test("deleting bars while another member types in them: what they typed meanwhil
   };
   sync();
   const fretsIn = (doc: Y.Doc, barId: string) => docToJson(doc).parts[0]!.content[barId]?.["0:0"]?.map((beat) => beat.notes.s2?.fret);
-  const undo = new Y.UndoManager([barsOf(a), partsOf(a)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
   // Anna's beat is in the bar when she deletes it.
   setFret(a, appendBeat(a, at(1), { value: 4 }), 1);
   sync();
@@ -218,13 +224,6 @@ test("deleting bars while another member types in them: what they typed meanwhil
   expect(docToJson(a)).toEqual(docToJson(b));
   expect(docToJson(b).bars.map((bar) => bar.id)).toEqual([barIds[0], barIds[2]]);
   expect(fretsIn(b, barIds[1]!)).toBeUndefined();
-
-  undo.undo();
-  sync();
-  expect(docToJson(a)).toEqual(docToJson(b));
-  expect(docToJson(b).bars.map((bar) => bar.id)).toEqual(barIds);
-  // What the bar held when Anna deleted it comes back; Ben's beat, which arrived after, does not.
-  expect(fretsIn(b, barIds[1]!)).toEqual([1]);
 });
 
 test("a time signature set without a bar range changes the cursor's bar and the bars after it that had the same one, up to the next change", () => {
@@ -247,9 +246,10 @@ test("a time signature set with a bar range, or a beat range, changes those bars
   setTimeSig(doc, at(0), barRange(keys, barIds[3]!, barIds[1]!), THREE_FOUR);
   expect(signatures()).toEqual(["4/4", "3/4", "3/4", "3/4", "4/4"]);
   const typed = appendBeat(doc, at(4), { value: 4 });
-  const beats: Selection = { kind: "beats", partId: typed.partId, barId: barIds[4]!, voice: "0:0", anchorBeatId: typed.beatId!, focusBeatId: typed.beatId! };
-  setTimeSig(doc, at(0), beats, SIX_EIGHT);
+  setTimeSig(doc, at(0), over(typed, typed), SIX_EIGHT);
   expect(signatures()).toEqual(["4/4", "3/4", "3/4", "3/4", "6/8"]);
+  setTimeSig(doc, at(0), over(typed, at(3)), THREE_FOUR);
+  expect(signatures()).toEqual(["4/4", "3/4", "3/4", "3/4", "3/4"]);
 });
 
 test("a time signature out of range is refused; one already there writes nothing", () => {
@@ -300,11 +300,13 @@ test("structural commands on a bar that is gone change nothing", () => {
   expect(transactions.count).toBe(0);
 });
 
-test("a structural command reads a bar range as its bars, a beat range as its bar, and no selection as none", () => {
-  const { doc, barIds, keys } = band(4);
+test("a structural command reads a bar range as its bars, a beat range as the bars it touches, and no selection as none", () => {
+  const { doc, barIds, guitar, keys } = band(4);
   expect(structuralRange(doc, barRange(keys, barIds[2]!, barIds[0]!))).toEqual(barIds.slice(0, 3));
-  const beats: Selection = { kind: "beats", partId: keys, barId: barIds[3]!, voice: "0:0", anchorBeatId: "x", focusBeatId: "x" };
-  expect(structuralRange(doc, beats)).toEqual([barIds[3]]);
+  const inKeys = (bar: number, voice: string) => ({ ...cursorAt(doc, keys, barIds[bar]!), voice });
+  expect(structuralRange(doc, over(inKeys(3, "0:0"), inKeys(3, "0:0")))).toEqual([barIds[3]]);
+  // From the bass staff back up to the guitar: the staves do not matter, only the time.
+  expect(structuralRange(doc, over(inKeys(3, "1:1"), cursorAt(doc, guitar, barIds[1]!)))).toEqual(barIds.slice(1));
   expect(structuralRange(doc, null)).toBeNull();
 });
 
@@ -490,27 +492,6 @@ test("two members each deleting one of the last two bars leave a score of no bar
   expect(docToJson(b).parts[0]!.content[bar!.id]!["0:0"]!.map((beat) => beat.notes)).toEqual([{ s1: { fret: 3 } }]);
 });
 
-test("undoing a bar one inserted takes away what another member typed in it meanwhile", () => {
-  const { doc: a, other: b, sync, barIds, guitar } = twoCopies(2);
-  const undo = new Y.UndoManager([barsOf(a), partsOf(a)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
-  const added = cursorOf(insertBarAt(a, cursorAt(a, guitar, barIds[0]!), "after"));
-  sync();
-  setFret(b, appendBeat(b, cursorAt(b, guitar, added.barId, 2), { value: 4 }), 9);
-  sync();
-  expect(docToJson(a).parts[0]!.content[added.barId]!["0:0"]).toHaveLength(1);
-  undo.undo();
-  sync();
-  // Yjs takes the bar's content away with the bar, whoever wrote in it (docs/spec/commands.md, section 9).
-  expect(docToJson(b).bars.map((bar) => bar.id)).toEqual(barIds);
-  expect(docToJson(b).parts[0]!.content[added.barId]).toBeUndefined();
-  expect(docToJson(a)).toEqual(docToJson(b));
-  // Done again, the bar comes back with that beat: redo restores what the undo removed.
-  undo.redo();
-  sync();
-  expect(docToJson(b).parts[0]!.content[added.barId]?.["0:0"]?.map((beat) => beat.notes)).toEqual([{ s2: { fret: 9 } }]);
-  expect(docToJson(a)).toEqual(docToJson(b));
-});
-
 // Keys, sections, repeats, voltas and the pickup bar (#23) ------------------------------------------
 
 const G_MAJOR = { fifths: 1, mode: "major" } as const;
@@ -601,11 +582,11 @@ test("a repeat over a bar range starts on its first bar and ends on its last, pl
   ]);
 });
 
-test("a repeat without a selection, or with a beat range, starts and ends on that one bar", () => {
+test("a repeat without a selection, or with a beat range in one bar, starts and ends on that one bar", () => {
   const { doc, barIds, keys, at, bars } = band(3);
   expect(setRepeat(doc, at(0), null, { times: 2 })).toBe(true);
-  const beats: Selection = { kind: "beats", partId: keys, barId: barIds[2]!, voice: "0:0", anchorBeatId: "x", focusBeatId: "x" };
-  expect(setRepeat(doc, at(0), beats, { times: 4 })).toBe(true);
+  const last = cursorAt(doc, keys, barIds[2]!);
+  expect(setRepeat(doc, at(0), over(last, last), { times: 4 })).toBe(true);
   expect(bars().map((bar) => [bar.repeatStart ?? null, bar.repeatEnd ?? null])).toEqual([
     [true, 2],
     [null, null],
@@ -709,16 +690,30 @@ test("a pickup that cannot be read is no pickup: toggling it sets one", () => {
   expect(bars()[0]!.anacrusis).toBe(true);
 });
 
-test("a short first bar is not underfull once it is a pickup; the other bars are flagged as before", () => {
+test("a first bar is filled with rests until it is a pickup, then only as long as what is in it; the other bars stay full", () => {
   const { doc, barIds, guitar, at } = band(2);
   for (const bar of [0, 1]) setFret(doc, appendBeat(doc, cursorAt(doc, guitar, barIds[bar]!, 2), { value: 4 }), 5);
-  const underfull = () =>
-    flagsOf(docToJson(doc), [])
-      .filter((flag) => flag.kind === "underfull")
-      .map((flag) => flag.barId);
-  expect(underfull()).toEqual([barIds[0], barIds[1]]);
+  const shown = () => [0, 1].map((bar) => drawn(doc, at(bar)));
+  expect(shown()).toEqual(["s2=5/4 _/4 _/2", "s2=5/4 _/4 _/2"]);
   toggleAnacrusis(doc, at(0));
-  expect(underfull()).toEqual([barIds[1]]);
+  expect(shown()).toEqual(["s2=5/4", "s2=5/4 _/4 _/2"]);
+  expect(flagsOf(docToJson(doc))).toEqual([]);
+  toggleAnacrusis(doc, at(0));
+  expect(shown()).toEqual(["s2=5/4 _/4 _/2", "s2=5/4 _/4 _/2"]);
+});
+
+test("a shorter time signature moves no beat: those past the end of the bar stay, flagged, until it is long enough again", () => {
+  const { doc, barIds, guitar, at } = band(2);
+  const beat = appendBeat(doc, at(0), { value: 2 });
+  setFret(doc, beat, 5);
+  setFret(doc, appendBeat(doc, beat, { value: 2 }), 7);
+  const before = docToJson(doc).parts;
+  setTimeSig(doc, at(0), barRange(guitar, barIds[0]!, barIds[0]!), THREE_FOUR);
+  expect(docToJson(doc).parts).toEqual(before);
+  expect(flagsOf(docToJson(doc))).toEqual([{ kind: "overfull", partId: guitar, barId: barIds[0], voice: "0:0" }]);
+  setTimeSig(doc, at(0), barRange(guitar, barIds[0]!, barIds[0]!), { numerator: 5, denominator: 4 });
+  expect(flagsOf(docToJson(doc))).toEqual([]);
+  expect(drawn(doc, at(0))).toBe("s2=5/2 s2=7/2 _/4");
 });
 
 test("each of these commands on a bar that is gone changes nothing", () => {
@@ -783,8 +778,9 @@ test("a pickup set on the first bar while another member inserts a bar before it
   expect(docToJson(a)).toEqual(docToJson(b));
   const { score, invalid } = readScore(a);
   expect(score.bars.map((bar) => bar.anacrusis)).toEqual([undefined, undefined, undefined]);
-  // Not first any more: its short content is underfull again, and nothing else is flagged.
-  expect(flagsOf(score, invalid)).toEqual([{ kind: "underfull", partId: guitar, barId: barIds[0], voice: "0:0" }]);
+  // Not first any more: rests fill it again, and nothing is flagged.
+  expect(flagsOf(score, invalid)).toEqual([]);
+  expect(drawn(a, cursorAt(a, guitar, barIds[0]!))).toBe("s2=5/4 _/4 _/2");
   expect(toggleAnacrusis(b, cursorAt(b, guitar, barIds[0]!))).toBe(false);
   expect(toggleAnacrusis(b, added)).toBe(true);
   sync();

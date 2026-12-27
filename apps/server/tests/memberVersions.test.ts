@@ -5,7 +5,7 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import { createdVersion, versionList, versionSummary } from "@studio/contracts";
-import { docToJson, jsonToDoc, metaOf, migrateJson, replaceScore, SCHEMA_VERSION, type ScoreJSON, scoreSchema } from "@studio/score-model";
+import { docToJson, jsonToDoc, metaOf, migrateJson, MIGRATIONS, positionKey, replaceScore, SCHEMA_VERSION, type ScoreJSON, scoreSchema, UNITS } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
 import type { Sequelize } from "sequelize";
@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import * as Y from "yjs";
 
 import { SCORE_V0, zeroToOne } from "../../../packages/score-model/tests/fixtures/scoreV0";
+import { guitarV1 } from "../../../packages/score-model/tests/fixtures/scoreV1";
 import { buildApp } from "../src/app";
 import { Score, ScoreMember, Version } from "../src/db/models";
 import { WEBSOCKET_MESSAGE_LIMIT } from "../src/limits";
@@ -221,7 +222,7 @@ test("a version named, and one made with a name, outlive any number of automatic
 });
 
 test("a version of an older schema is read through the JSON migration; one that cannot be brought up to date is refused", async () => {
-  const started = await startApp([zeroToOne]);
+  const started = await startApp([zeroToOne, ...MIGRATIONS]);
   const { app, sessions } = started;
   const id = await scoreOfTheBand(started);
   const old = await writtenVersion(id, SCORE_V0, { schemaVersion: 0 });
@@ -229,7 +230,7 @@ test("a version of an older schema is read through the JSON migration; one that 
   const read = await apiCall(app, "GET", `/api/scores/${id}/versions/${old.id}`, sessions.vera!);
   expect(read.statusCode).toBe(200);
   const migrated = scoreSchema.parse(read.json());
-  expect(migrated).toEqual(migrateJson(SCORE_V0, [zeroToOne]));
+  expect(migrated).toEqual(migrateJson(SCORE_V0, [zeroToOne, ...MIGRATIONS]));
   expect(migrated.schemaVersion).toBe(SCHEMA_VERSION);
   expect(migrated.parts.map((part) => part.staves)).toEqual([[{ clef: "tab" }], [{ clef: "treble" }]]);
 
@@ -245,6 +246,37 @@ test("a version of an older schema is read through the JSON migration; one that 
     const refused = await apiCall(server.app, "GET", `/api/scores/${id}/versions/${versionId}`, server.sessions.vera!);
     expect([refused.statusCode, refused.json()]).toEqual([409, { code: "version_unreadable" }]);
   }
+});
+
+test("a version kept since schema 1 is read with its beats by where they start, and a member restores it into the score of today", async () => {
+  const started = await startApp();
+  const { app, sessions } = started;
+  const url = await listen(app);
+  const id = await scoreOfTheBand(started);
+  const old = guitarV1([
+    { id: "x1", value: 4, dots: 0, notes: { s1: { fret: 3 } } },
+    { id: "x2", value: 4, dots: 0, notes: {} },
+    { id: "x3", value: 2, dots: 0, notes: { s2: { fret: 5 } } },
+    // Past the end of the bar: schema 1 let bars be too long, and flagged them.
+    { id: "x4", value: 4, dots: 0, notes: { s1: { fret: 7 } } },
+  ]);
+  const stored = await writtenVersion(id, old, { schemaVersion: 1 });
+
+  const read = await apiCall(app, "GET", `/api/scores/${id}/versions/${stored.id}`, sessions.vera!);
+  expect(read.statusCode).toBe(200);
+  const version = scoreSchema.parse(read.json());
+  expect(version.schemaVersion).toBe(SCHEMA_VERSION);
+  expect(version.parts[0]!.content.b1!["0:0"]).toEqual([
+    { at: "0", value: 4, dots: 0, notes: { s1: { fret: 3 } } },
+    { at: "1/4", value: 4, dots: 0, notes: {} },
+    { at: "1/2", value: 2, dots: 0, notes: { s2: { fret: 5 } } },
+    { at: "1", value: 4, dots: 0, notes: { s1: { fret: 7 } } },
+  ]);
+
+  const [restorer, other] = [await openScore(url, id, () => ticketFor(app, id, sessions.eddie!)), await openScore(url, id, () => ticketFor(app, id, sessions.olivia!))];
+  opened.push(restorer, other);
+  replaceScore(restorer.doc, read.json());
+  await expect.poll(() => docToJson(other.doc)).toEqual(docToJson(jsonToDoc(version)));
 });
 
 test("a version made now holds what the score is on the server: the stored one when nobody has it open, the members' before it is stored", async () => {
@@ -336,7 +368,7 @@ function songOfABand(): ScoreJSON {
     capo: 0,
     program: 25,
     staves: [{ clef: "tab" as const }],
-    content: Object.fromEntries(bars.map(({ id }) => [id, { "0:0": Array.from({ length: 8 }, (_, beat) => ({ id: `${part}-${id}-${beat}`, value: 8, dots: 0, notes: { [`s${(beat % 6) + 1}`]: { fret: beat + part } } })) }])),
+    content: Object.fromEntries(bars.map(({ id }) => [id, { "0:0": Array.from({ length: 8 }, (_, beat) => ({ at: positionKey((beat * UNITS) / 8), value: 8, dots: 0, notes: { [`s${(beat % 6) + 1}`]: { fret: beat + part } } })) }])),
   }));
   return scoreSchema.parse({ schemaVersion: SCHEMA_VERSION, title: "一整首歌", artist: "樂團", bars, parts });
 }

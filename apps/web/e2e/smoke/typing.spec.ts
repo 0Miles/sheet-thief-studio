@@ -17,7 +17,7 @@ test("a member logs in, types a fret, and after reloading the score still holds 
   if (browserName === "webkit") expect(cookies.filter((name) => name.startsWith("__Host-"))).toEqual([]);
   await openScore(page, id);
 
-  // The cursor starts in the append slot of the first bar, on the first string.
+  // The cursor starts in the empty first bar, on the first string.
   await page.keyboard.press("5");
   await synced(page);
 

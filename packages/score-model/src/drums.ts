@@ -13,28 +13,30 @@ export interface DrumPiece {
   name: string;
   /** Where alphaTab draws it: 0 is the top line of the staff, a step is half a staff space. */
   line: number;
+  /** The voice its key writes it in, as in MuseScore's kits: the feet in the second, so that they do not write over the hands. */
+  voice: 0 | 1;
 }
 
-/** The 18 pieces the keys enter (docs/spec/keymap.md, 4.2), checked against alphaTab in M0 (S6); alphaTab knows about ninety more. */
+/** The 18 pieces the drum pads enter, eight of them by key too (docs/spec/keymap.md, 4.2), checked against alphaTab in M0 (S6); alphaTab knows about ninety more. */
 export const DRUM_PIECES = {
-  kick: { id: 36, midi: 36, name: "Kick", line: 7 },
-  snare: { id: 38, midi: 38, name: "Snare", line: 3 },
-  sideStick: { id: 37, midi: 37, name: "Snare side stick", line: 3 },
-  rimShot: { id: 91, midi: 38, name: "Snare rim shot", line: 3 },
-  hiHatClosed: { id: 42, midi: 42, name: "Hi-hat closed", line: -1 },
-  hiHatHalf: { id: 92, midi: 46, name: "Hi-hat half open", line: -1 },
-  hiHatOpen: { id: 46, midi: 46, name: "Hi-hat open", line: -1 },
-  hiHatPedal: { id: 44, midi: 44, name: "Hi-hat pedal", line: 9 },
-  tomHigh: { id: 48, midi: 48, name: "Tom high", line: 2 },
-  tomMid: { id: 47, midi: 47, name: "Tom mid", line: 4 },
-  tomLow: { id: 45, midi: 45, name: "Tom low", line: 5 },
-  tomFloor: { id: 43, midi: 43, name: "Tom floor", line: 6 },
-  crash: { id: 49, midi: 49, name: "Crash", line: -2 },
-  ride: { id: 51, midi: 51, name: "Ride", line: 0 },
-  rideBell: { id: 53, midi: 53, name: "Ride bell", line: 0 },
-  china: { id: 52, midi: 52, name: "China", line: -3 },
-  splash: { id: 55, midi: 55, name: "Splash", line: -2 },
-  cowbell: { id: 56, midi: 56, name: "Cowbell", line: 0 },
+  kick: { id: 36, midi: 36, name: "Kick", line: 7, voice: 1 },
+  snare: { id: 38, midi: 38, name: "Snare", line: 3, voice: 0 },
+  sideStick: { id: 37, midi: 37, name: "Snare side stick", line: 3, voice: 0 },
+  rimShot: { id: 91, midi: 38, name: "Snare rim shot", line: 3, voice: 0 },
+  hiHatClosed: { id: 42, midi: 42, name: "Hi-hat closed", line: -1, voice: 0 },
+  hiHatHalf: { id: 92, midi: 46, name: "Hi-hat half open", line: -1, voice: 0 },
+  hiHatOpen: { id: 46, midi: 46, name: "Hi-hat open", line: -1, voice: 0 },
+  hiHatPedal: { id: 44, midi: 44, name: "Hi-hat pedal", line: 9, voice: 1 },
+  tomHigh: { id: 48, midi: 48, name: "Tom high", line: 2, voice: 0 },
+  tomMid: { id: 47, midi: 47, name: "Tom mid", line: 4, voice: 0 },
+  tomLow: { id: 45, midi: 45, name: "Tom low", line: 5, voice: 0 },
+  tomFloor: { id: 43, midi: 43, name: "Tom floor", line: 6, voice: 0 },
+  crash: { id: 49, midi: 49, name: "Crash", line: -2, voice: 0 },
+  ride: { id: 51, midi: 51, name: "Ride", line: 0, voice: 0 },
+  rideBell: { id: 53, midi: 53, name: "Ride bell", line: 0, voice: 0 },
+  china: { id: 52, midi: 52, name: "China", line: -3, voice: 0 },
+  splash: { id: 55, midi: 55, name: "Splash", line: -2, voice: 0 },
+  cowbell: { id: 56, midi: 56, name: "Cowbell", line: 0, voice: 0 },
 } as const satisfies Record<string, DrumPiece>;
 
 export type DrumPieceName = keyof typeof DRUM_PIECES;

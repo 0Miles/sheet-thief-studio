@@ -5,9 +5,9 @@
 import type { EditorSession, LyricRequest } from "@studio/score-editor";
 import type { Cursor } from "@studio/score-model";
 import type { Rect } from "@studio/score-render";
-import { shallowRef } from "vue";
+import { ref, shallowRef } from "vue";
 
-import { clearOf, entryRect } from "./overlay";
+import { clearOf, entryRect, type Span } from "./overlay";
 import { strings } from "./strings";
 
 export interface LyricEntryOptions {
@@ -15,15 +15,19 @@ export interface LyricEntryOptions {
   /** Where a beat is drawn now; null when it is not. */
   boundsOf: (cursor: Cursor) => Rect | null;
   reserved: () => readonly Rect[];
+  /** What is seen of the page the score is drawn on: the box stays in it. */
+  seen: () => Span;
   /** Tell the member something, above the score. */
   tell: (notice: string) => void;
   /** Lyrics mode is over: the score has the keyboard again. */
   done: () => void;
 }
 
-export function useLyricEntry({ session, boundsOf, reserved, tell, done }: LyricEntryOptions) {
+export function useLyricEntry({ session, boundsOf, reserved, seen, tell, done }: LyricEntryOptions) {
   /** The beat lyrics mode is on, while it is. */
   const request = shallowRef<LyricRequest | null>(null);
+  /** Counts the syllables the box was given: at the end of a voice it is given another on the same beat. */
+  const turn = ref(0);
   /** Where its box is: below that beat. */
   const rect = shallowRef<Rect | null>(null);
 
@@ -31,7 +35,7 @@ export function useLyricEntry({ session, boundsOf, reserved, tell, done }: Lyric
   function place(): void {
     const bounds = request.value && boundsOf(request.value.cursor);
     const at = bounds && clearOf(bounds, reserved());
-    if (at) rect.value = entryRect(at, reserved());
+    if (at) rect.value = entryRect(at, reserved(), seen());
   }
 
   /** Shift+Enter on a staff: the box opens below the beat the session put the cursor on. */
@@ -41,10 +45,11 @@ export function useLyricEntry({ session, boundsOf, reserved, tell, done }: Lyric
     if (rect.value === null) request.value = null;
   }
 
-  function close(): void {
+  /** `left`: for another field or button of the page, which has the keyboard now. */
+  function close(left = false): void {
     if (request.value === null) return;
     drop();
-    done();
+    if (!left) done();
   }
 
   /** A key in the box, with what is typed: the session saves and goes on, or ends lyrics mode; any other key is the box's. */
@@ -57,6 +62,7 @@ export function useLyricEntry({ session, boundsOf, reserved, tell, done }: Lyric
     else if (step === "leave") close();
     else {
       request.value = step;
+      turn.value += 1;
       place();
     }
   }
@@ -67,5 +73,5 @@ export function useLyricEntry({ session, boundsOf, reserved, tell, done }: Lyric
     rect.value = null;
   }
 
-  return { request, rect, place, open, onKey, close, drop };
+  return { request, turn, rect, place, open, onKey, close, drop };
 }

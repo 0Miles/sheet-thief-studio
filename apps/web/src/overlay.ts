@@ -1,6 +1,6 @@
 // What the overlays drawn over the score share: none of them may cover an area the renderer
 // reserves (docs/spec/views.md, section 9). An overlay in the way moves, the reserved area stays.
-import type { Cursor, Flag, Selection } from "@studio/score-model";
+import { type Cursor, type Flag, type Mark, type PartJSON, type Selection, voiceKey } from "@studio/score-model";
 import type { Rect, ScoreRenderer } from "@studio/score-render";
 
 /** The two rectangles share some area; touching edges do not count. */
@@ -51,15 +51,45 @@ export function clearPieces(rect: Rect, reserved: readonly Rect[]): Rect[] {
 /** The size of the box a beat's text is typed in, and how far below the cursor it opens: an overlay as docs/spec/views.md, section 9, has them. */
 export const ENTRY_BOX = { width: 160, height: 28, gap: 4 };
 
+/** From where to where of the page is seen, from left to right. */
+export type Span = Pick<Rect, "x" | "width">;
+
 /**
- * Where the box of a beat's text opens: just below the cursor, at its own size, and below every
- * reserved area it would reach into. Moved, never cut as `clearOf` cuts: a box that is shorter
+ * Where the box of a beat's text opens: just below the cursor, at its own size, further left where
+ * it would reach past what is `seen`, and below every reserved area it would reach into. Moved, never cut as `clearOf` cuts: a box that is shorter
  * than its text cannot be typed in.
  */
-export function entryRect(cursor: Rect, reserved: readonly Rect[]): Rect {
-  let box: Rect = { x: cursor.x, y: cursor.y + cursor.height + ENTRY_BOX.gap, width: ENTRY_BOX.width, height: ENTRY_BOX.height };
+export function entryRect(cursor: Rect, reserved: readonly Rect[], seen: Span): Rect {
+  const x = Math.max(seen.x, Math.min(cursor.x, seen.x + seen.width - ENTRY_BOX.width));
+  let box: Rect = { x, y: cursor.y + cursor.height + ENTRY_BOX.gap, width: ENTRY_BOX.width, height: ENTRY_BOX.height };
   for (const area of reserved) if (overlaps(box, area)) box = { ...box, y: area.y + area.height };
   return box;
+}
+
+/** How far the box of the mark selected reaches around its ink: a tie, or a dot, is seen in it. */
+const MARK_MARGIN = 2;
+/** The width of its stroke, drawn inside it as a flag's box is. */
+export const MARK_STROKE = 1;
+
+/**
+ * Where the mark selected is drawn, shrunk by half its stroke: a box for each system and staff it
+ * is on, without what a reserved area covers of it; the box goes below one that covers all of it.
+ */
+export function markBoxesOf(renderer: Pick<ScoreRenderer, "boundsOfMark">, mark: Mark, reserved: readonly Rect[]): Rect[] {
+  return renderer.boundsOfMark(mark).flatMap((bounds) => {
+    const box = grow(bounds, MARK_MARGIN);
+    const pieces = clearPieces(box, reserved);
+    const left = pieces.filter((piece) => overlaps(piece, box));
+    return (left.length > 0 ? left : pieces).flatMap((piece) => shrink(piece, MARK_STROKE / 2) ?? []);
+  });
+}
+
+/** As much of a part as says where it is drawn: its id and its staves. */
+export type DrawnPart = Pick<PartJSON, "id" | "staves">;
+
+/** Bars of a part selected on all its staves, whichever staff was pointed at: what is done to a part's bars is drawn so. */
+export function barsOfPart({ id, staves }: DrawnPart, anchorBarId: string, focusBarId: string): Selection {
+  return { kind: "bars", anchorPartId: id, anchorVoice: voiceKey(0, 0), anchorBarId, focusPartId: id, focusVoice: voiceKey(staves.length - 1, 0), focusBarId };
 }
 
 /** A flag as drawn (docs/spec/flags.md, section 4): a box on a bar, or a mark on a note. */
@@ -88,29 +118,29 @@ function grow(rect: Rect, by: number): Rect {
 
 /**
  * Where the flags of the parts shown are drawn, each out of the reserved areas: a note's flag
- * (a dangling tie or link) is a mark around its head; one of a bar (underfull, overfull, invalid
- * content in a bar) a box on the bar of its part, or of every part shown when it is the bar's
+ * (a dangling tie or link) is a mark around its head; one of a bar (overfull, invalid content
+ * in a bar) a box on the bar of its part, or of every part shown when it is the bar's
  * own. Invalid content that has no bar is only counted, in the toolbar.
  */
 export function flagMarksOf(
   renderer: Pick<ScoreRenderer, "boundsOfSelection" | "noteHeadsOf">,
   flags: readonly Flag[],
-  partIds: readonly string[],
+  parts: readonly DrawnPart[],
   reserved: readonly Rect[],
 ): FlagMark[] {
   return flags.flatMap((flag): FlagMark[] => {
     const { kind, barId } = flag;
     if (barId === undefined) return [];
     if (kind === "danglingTie" || kind === "danglingLink") {
-      if (!partIds.includes(flag.partId)) return [];
+      if (!parts.some((part) => part.id === flag.partId)) return [];
       // The heads of every note of the beat: the line the cursor is given does not matter.
-      const head = renderer.noteHeadsOf({ partId: flag.partId, barId, voice: flag.voice, beatId: flag.beatId, at: "on", line: 1 }).find((each) => each.key === flag.noteKey);
+      const head = renderer.noteHeadsOf({ partId: flag.partId, barId, voice: flag.voice, at: flag.at, line: 1 }).find((each) => each.key === flag.noteKey);
       if (head === undefined) return [];
       return [{ kind, shape: "note", rect: clearOf(grow(head.rect, NOTE_MARGIN), reserved) }];
     }
-    const parts = flag.partId === undefined ? partIds : partIds.filter((id) => id === flag.partId);
-    return parts.flatMap((id) =>
-      renderer.boundsOfSelection({ kind: "bars", partId: id, anchorBarId: barId, focusBarId: barId }).flatMap((box) => {
+    const flagged = flag.partId === undefined ? parts : parts.filter((part) => part.id === flag.partId);
+    return flagged.flatMap((part) =>
+      renderer.boundsOfSelection(barsOfPart(part, barId, barId)).flatMap((box) => {
         const rect = shrink(clearOf(box, reserved), FLAG_STROKE / 2);
         return rect === null ? [] : [{ kind, shape: "box" as const, rect }];
       }),
@@ -123,13 +153,13 @@ export const STRUCTURE_STROKE = FLAG_STROKE;
 
 /**
  * The first and last bar a structural box is drawn over, to show that what is done there changes
- * every part (docs/spec/commands.md, sections 1 and 6): a bar range's always; while the panel of
- * the cursor's bar is open, a beat range's bar, else the cursor's. Null when none is drawn.
+ * every part (docs/spec/commands.md, sections 1 and 6): a bar range's always; while the member is
+ * in the bar's section of the properties panel, a beat range's bars, else the cursor's. Null when
+ * none is drawn.
  */
-export function structuralEnds(selection: Selection | null, cursor: Cursor | null, panelOpen: boolean): [anchor: string, focus: string] | null {
-  if (selection?.kind === "bars") return [selection.anchorBarId, selection.focusBarId];
-  if (!panelOpen) return null;
-  if (selection?.kind === "beats") return [selection.barId, selection.barId];
+export function structuralEnds(selection: Selection | null, cursor: Cursor | null, inBarSection: boolean): [anchor: string, focus: string] | null {
+  if (selection !== null && (selection.kind === "bars" || inBarSection)) return [selection.anchorBarId, selection.focusBarId];
+  if (!inBarSection) return null;
   return cursor === null ? null : [cursor.barId, cursor.barId];
 }
 

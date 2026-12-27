@@ -1,7 +1,7 @@
 // Importing a file as a new score (docs/spec/import-export.md, section 2; docs/spec/routes.md,
 // 3.3): the web app reads the file and sends the `ScoreJSON` it made; the server checks it with zod
 // and writes it into a new document as a participant, its sender the Owner.
-import { docToJson, jsonBytes, jsonToDoc, MAX_BARS, MAX_IMPORT_BYTES, MAX_VALUE_DEPTH, SCHEMA_VERSION, type ScoreJSON } from "@studio/score-model";
+import { type BeatJSON, docToJson, jsonBytes, jsonToDoc, MAX_BARS, MAX_IMPORT_BYTES, MAX_VALUE_DEPTH, positionKey, SCHEMA_VERSION, type ScoreJSON, UNITS } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
 import type { Sequelize } from "sequelize";
@@ -89,8 +89,8 @@ const BAND: ScoreJSON = docToJson(
         program: 27,
         staves: [{ clef: "tab" }],
         content: {
-          b1: { "0:0": [{ id: "g1", value: 4, dots: 1, stroke: "down", notes: { s1: { fret: 3, bend: { type: "bend", semitones: 2 } }, s2: { fret: 5, palmMute: true } } }] },
-          b3: { "0:0": [{ id: "g2", value: 2, dots: 0, dynamic: "mf", notes: { s6: { dead: true } } }] },
+          b1: { "0:0": [{ at: "0", value: 4, dots: 1, stroke: "down", notes: { s1: { fret: 3, bend: { type: "bend", semitones: 2 } }, s2: { fret: 5, palmMute: true } } }] },
+          b3: { "0:0": [{ at: "1/4", value: 2, dots: 0, dynamic: "mf", notes: { s6: { dead: true } } }] },
         },
       },
       {
@@ -101,7 +101,7 @@ const BAND: ScoreJSON = docToJson(
         capo: 0,
         program: 0,
         staves: [{ clef: "neutral" }],
-        content: { b2: { "0:0": [{ id: "d1", value: 8, dots: 0, notes: { p36: {}, p42: { ghost: true } } }] } },
+        content: { b2: { "0:0": [{ at: "0", value: 8, dots: 0, fermata: true, notes: { p36: {}, p42: { ghost: true } } }] } },
       },
       {
         id: "keys",
@@ -113,8 +113,8 @@ const BAND: ScoreJSON = docToJson(
         staves: [{ clef: "treble" }, { clef: "bass" }],
         content: {
           b1: {
-            "0:0": [{ id: "k1", value: 4, dots: 0, lyric: "啦", text: "rit.", notes: { n66: { spell: "F#" } } }],
-            "1:0": [{ id: "k2", value: 1, dots: 0, notes: { n38: {} } }],
+            "0:0": [{ at: "0", value: 4, dots: 0, lyric: "啦", text: "rit.", notes: { n66: { spell: "F#" } } }],
+            "1:0": [{ at: "0", value: 1, dots: 0, notes: { n38: {} } }],
           },
         },
       },
@@ -124,17 +124,18 @@ const BAND: ScoreJSON = docToJson(
 
 const [GUITAR, DRUMS, KEYS] = BAND.parts as [PartJSON, PartJSON, PartJSON];
 
-/** A score of one bar whose part holds `count` beats with text: some 220 bytes of JSON each. */
-function wordyScore(count: number): ScoreJSON {
-  const beats = Array.from({ length: count }, (_, index) => ({ id: `w${String(index).padStart(6, "0")}`, value: 64 as const, dots: 0 as const, notes: {}, text: "譜".repeat(64) }));
-  return { ...BAND, bars: [{ id: "b1", timeSig: COMMON }], parts: [{ ...KEYS, content: { b1: { "0:0": beats } } }] };
-}
-
-/** A score of `bytes` of JSON or a little more: as many beats as it takes. */
+/**
+ * A score of `bytes` of JSON or a little more, and less without its last beat: one bar whose part
+ * holds as many beats with text as it takes, most of them past its end, some 220 bytes each.
+ */
 function scoreOfAtLeast(bytes: number): ScoreJSON {
-  const one = jsonBytes(wordyScore(1));
-  const each = jsonBytes(wordyScore(2)) - one;
-  return wordyScore(1 + Math.ceil((bytes - one) / each));
+  const beats: BeatJSON[] = [];
+  const score: ScoreJSON = { ...BAND, bars: [{ id: "b1", timeSig: COMMON }], parts: [{ ...KEYS, content: { b1: { "0:0": beats } } }] };
+  // Every beat but the first brings a comma too.
+  for (let size = jsonBytes(score) - 1; size < bytes; size += jsonBytes(beats.at(-1)) + 1) {
+    beats.push({ at: positionKey((beats.length * UNITS) / 64), value: 64, dots: 0, notes: {}, text: "譜".repeat(64) });
+  }
+  return score;
 }
 
 test("a score imported by anyone logged in is made with their account as its Owner, its title and artist on its row, and listed as theirs", async () => {
@@ -215,7 +216,16 @@ test("a score zod refuses is refused with 400 and nothing is made: not legal, un
     // Content for a bar the score has not.
     { score: { ...BAND, parts: [{ ...GUITAR, content: { b9: { "0:0": [] } } }] } },
     // A note on a string the guitar has not.
-    { score: { ...BAND, parts: [{ ...GUITAR, content: { b1: { "0:0": [{ id: "x", value: 4, dots: 0, notes: { s7: { fret: 1 } } }] } } }] } },
+    { score: { ...BAND, parts: [{ ...GUITAR, content: { b1: { "0:0": [{ at: "0", value: 4, dots: 0, notes: { s7: { fret: 1 } } }] } } }] } },
+    // A place written otherwise than places are, two beats at one place, a beat as schema 1 had it.
+    ...[
+      [{ at: "2/8", value: 4, dots: 0, notes: {} }],
+      [
+        { at: "1/4", value: 4, dots: 0, notes: {} },
+        { at: "1/4", value: 8, dots: 0, notes: {} },
+      ],
+      [{ id: "x", value: 4, dots: 0, notes: {} }],
+    ].map((beats) => ({ score: { ...BAND, parts: [{ ...GUITAR, content: { b1: { "0:0": beats } } }] } })),
     // Two bars with the same id.
     { score: { ...BAND, bars: [...BAND.bars, BAND.bars[0]] } },
     // Nested past the depth of the document's values, in a field zod would not even read.

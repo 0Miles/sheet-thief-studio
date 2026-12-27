@@ -157,8 +157,7 @@ test("a tempo and a repeat set while it plays: playback goes on in the bar it wa
   await page.keyboard.press("Space");
   await untilShown(page, 3);
 
-  // The panel of the cursor's bar, the first: a tempo, then bar 1 played twice.
-  await page.keyboard.press("F2");
+  // The cursor's bar, the first, in the properties panel: a tempo, then bar 1 played twice.
   const panel = page.locator("[data-bar-panel]");
   await panel.locator('input[name="tempo"]').fill("150");
   await panel.locator('input[name="tempo"]').press("Enter");

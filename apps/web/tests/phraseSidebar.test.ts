@@ -49,7 +49,7 @@ describe("a phrase dragged over the score", () => {
       { id: "drums", ...DRUMS },
     ],
   } as unknown as ScoreJSON;
-  const at = (partId: string, barId: string): Cursor => ({ partId, barId, voice: "0:0", beatId: null, at: "after", line: 1 });
+  const at = (partId: string, barId: string): Cursor => ({ partId, barId, voice: "0:0", at: "0", line: 1 });
 
   test("goes on the bar under the pointer, over as many bars as it has", () => {
     expect(dropSpotOf(score, at("guitar", "b2"), { kind: "fretted", barCount: 2 })).toEqual({ partId: "guitar", barId: "b2", refused: false, last: "b3" });

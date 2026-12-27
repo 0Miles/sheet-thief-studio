@@ -1,13 +1,14 @@
 // The renderer and the player on alphaTab 1.9: one alphaTab instance draws the score and plays it.
 import * as alphaTab from "@coderline/alphatab";
-import type { Cursor, PartKind, ScoreJSON, Selection } from "@studio/score-model";
+import { type Cursor, type Mark, type PartKind, positionOf, type ScoreJSON, type Selection, selectionRange } from "@studio/score-model";
 
 import { channelMixOf, NEUTRAL_MIX, type PartMix } from "./channels";
-import { barRangeRects, cursorAtPoint, cursorRect, type DrawnExtent, noteHeads, type PartShape, playbackRect, reservedRects, selectionRects, type StaffMetrics } from "./geometry";
+import { barRangeRects, cursorRect, type DrawnExtent, hitAt, noteHeads, type PartShape, playbackRect, reservedRects, selectionRects, type StaffMetrics } from "./geometry";
+import { type DrawnMarks, drawnMarks, type LaidOut } from "./marks";
 import { playerUsable } from "./playerState";
-import { beatOf, type Projection, projectScore, replaceBars } from "./projection";
+import { type Projection, projectScore, replaceBars, ticksInto } from "./projection";
 import { barAtTick, placeAtTick, tickAtPlace } from "./ticks";
-import type { NoteHead, PlayedBar, PlayerPosition, PlayerSettings, PlayerState, PlayRange, Rect, RenderedEvent, RenderTimings, ScoreColors, ScorePlayer, ScoreRenderer, Unsubscribe } from "./types";
+import type { Hit, HitOptions, NoteHead, PlayedBar, PlayerPosition, PlayerSettings, PlayerState, PlayRange, Rect, RenderedEvent, RenderTimings, ScoreColors, ScorePlayer, ScoreRenderer, Unsubscribe } from "./types";
 
 export interface EngineOptions {
   /** Where the music font is served from, with a trailing slash. */
@@ -199,22 +200,27 @@ function fontSources(fontDirectory: string, attempt: number): alphaTab.Settings[
   return sources;
 }
 
+const makeWorker = (): Worker => new Worker(new URL("./alphaTab.worker.ts", import.meta.url), { type: "module" });
+
 /**
  * The workers made while `make` runs, in order. alphaTab 1.9 makes its own with `new Worker`
  * (alphaTab.mjs, `initializeMain`), from inside its API's constructor, and never listens for their
- * `error`: the global constructor is swapped, for that call only, for one that keeps them.
+ * `error`: the global constructor is swapped, for that call only, for one that makes ours
+ * (alphaTab.worker.ts) and keeps them.
  */
 function workersMadeBy<T>(make: () => T): { made: T; workers: Worker[] } {
   const scope = globalThis as unknown as { Worker?: typeof Worker };
   const Original = scope.Worker;
   if (typeof Original !== "function") return { made: make(), workers: [] };
   const workers: Worker[] = [];
-  scope.Worker = class extends Original {
-    constructor(...args: ConstructorParameters<typeof Worker>) {
-      super(...args);
-      workers.push(this);
-    }
-  };
+  const swapped = function () {
+    scope.Worker = Original;
+    const worker = makeWorker();
+    scope.Worker = swapped;
+    workers.push(worker);
+    return worker;
+  } as unknown as typeof Worker;
+  scope.Worker = swapped;
   try {
     return { made: make(), workers };
   } finally {
@@ -276,6 +282,8 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   private rebuilding = false;
   private projection: Projection | null = null;
   private parts = new Map<string, PartShape>();
+  /** The marks of the drawing on the page (`drawnMarks`), once asked for. */
+  private marks: DrawnMarks | null = null;
   /** Parts to show; null shows all of them. */
   private shown: readonly string[] | null = null;
   /**
@@ -605,10 +613,10 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     this.relayout();
   }
 
-  boundsOf(cursor: Cursor): Rect | null {
+  boundsOf(cursor: Cursor, { placing }: { placing?: boolean } = {}): Rect | null {
     const lookup = this.api.boundsLookup;
     if (lookup === null || this.projection === null) return null;
-    const rect = cursorRect(lookup, this.projection, this.parts, cursor, this.metrics());
+    const rect = cursorRect(lookup, this.projection, this.parts, cursor, this.metrics(), placing);
     return rect && this.fromSurface(rect);
   }
 
@@ -642,11 +650,29 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     return rect && this.fromSurface(rect);
   }
 
-  hitTest(x: number, y: number): Cursor | null {
+  hitTest(x: number, y: number, options: HitOptions = {}): Hit | null {
     const lookup = this.api.boundsLookup;
     if (lookup === null || this.projection === null) return null;
     const origin = this.surfaceOrigin();
-    return cursorAtPoint(lookup, this.projection, this.parts, x - origin.x, y - origin.y, this.metrics());
+    return hitAt(lookup, this.projection, this.parts, x - origin.x, y - origin.y, options, this.metrics());
+  }
+
+  markAt(x: number, y: number): Mark | null {
+    const origin = this.surfaceOrigin();
+    return this.marksDrawn()?.at(x - origin.x, y - origin.y) ?? null;
+  }
+
+  boundsOfMark(mark: Mark): Rect[] {
+    return (this.marksDrawn()?.boundsOf(mark) ?? []).map((rect) => this.fromSurface(rect));
+  }
+
+  /** The marks on the page; null when nothing is drawn, or a worker laid it out: the layout is there. */
+  private marksDrawn(): DrawnMarks | null {
+    // The API's own renderer has the one that draws in it: not in alphaTab's types.
+    const renderer = (this.api.renderer as unknown as { instance?: Partial<LaidOut> }).instance;
+    if (this.projection === null || this.api.boundsLookup === null || !renderer?.layout) return null;
+    this.marks ??= drawnMarks(renderer as LaidOut, this.projection, this.parts);
+    return this.marks;
   }
 
   reservedRects(): Rect[] {
@@ -673,6 +699,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   private handleRendered(): void {
     const running = this.running;
     this.running = null;
+    this.marks = null;
     const timings = running ? { ...running.timings, render: performance.now() - running.startedAt } : { ...NO_TIMINGS };
     this.tellRendered({ partial: running?.partial ?? false, timings });
     const waiting = this.waiting;
@@ -779,6 +806,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     this.waiting = null;
     this.layoutChanged = false;
     this.projection = null;
+    this.marks = null;
     this.soundStale = false;
     this.playerIsReady = false;
     this.intendsToPlay = false;
@@ -894,25 +922,17 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     const cache = this.api.tickCache;
     const projection = this.projection;
     if (cache === null || projection === null) return null;
-    const masterBarOf = (barId: string) => {
-      const index = projection.barIndex.get(barId);
-      return index === undefined ? undefined : projection.score.masterBars[index];
-    };
-    if (selection.kind === "bars") {
-      const ends = [masterBarOf(selection.anchorBarId), masterBarOf(selection.focusBarId)];
-      if (ends[0] === undefined || ends[1] === undefined) return null;
-      const [first, last] = ends[0].index <= ends[1].index ? [ends[0], ends[1]] : [ends[1], ends[0]];
+    const covered = selectionRange(projection.json, selection);
+    if (covered === null) return null;
+    /** A position of a bar in the sound, no further than the bar is played: a pickup is shorter than its time signature. */
+    const tickAt = ({ barId, at }: { barId: string; at: string }) => {
+      const masterBar = projection.score.masterBars[projection.barIndex.get(barId) ?? -1];
+      if (masterBar === undefined) return 0;
       // A bar the sound does not have yet is looked up as starting and ending at 0.
-      const range = { startTick: cache.getMasterBar(first).start, endTick: cache.getMasterBar(last).end };
-      return range.endTick > range.startTick ? range : null;
-    }
-    const masterBar = masterBarOf(selection.barId);
-    const anchor = beatOf(projection, selection.anchorBeatId);
-    const focus = beatOf(projection, selection.focusBeatId);
-    if (masterBar === undefined || anchor === null || focus === null) return null;
-    const start = cache.getMasterBar(masterBar).start;
-    const ticks = [this.beatTicks(cache, anchor), this.beatTicks(cache, focus)];
-    const range = { startTick: start + Math.min(...ticks.map((each) => each.startTick)), endTick: start + Math.max(...ticks.map((each) => each.endTick)) };
+      const { start, end } = cache.getMasterBar(masterBar);
+      return Math.min(start + ticksInto(positionOf(at) ?? 0), end);
+    };
+    const range = { startTick: tickAt(covered.from), endTick: tickAt(covered.to) };
     return range.endTick > range.startTick ? range : null;
   }
 
@@ -1043,6 +1063,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
    */
   private drawNothing(): void {
     this.projection = null;
+    this.marks = null;
     this.layoutChanged = false;
     const surface = this.element.querySelector<HTMLElement>(".at-surface");
     surface?.replaceChildren();

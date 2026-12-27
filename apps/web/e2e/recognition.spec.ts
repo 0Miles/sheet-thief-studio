@@ -18,7 +18,7 @@ const DEFAULT_NAME = new RegExp(`^${text.defaultName(String.raw`\d{4}-\d{2}-\d{2
 /** The fret on the cursor's string of the beat the cursor is on, in the editor. */
 async function fretAtCursor(page: Page): Promise<number | undefined> {
   const cursor = (await cursorOf(page))!;
-  const beat = beatsIn(await scoreOf(page), 0, 0).find((each) => each.id === cursor.beatId);
+  const beat = beatsIn(await scoreOf(page), 0, 0).find((each) => each.at === cursor.at);
   return beat?.notes[`s${cursor.line}`]?.fret;
 }
 

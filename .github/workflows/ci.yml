@@ -140,7 +140,8 @@ jobs:
           echo "version=$versions" >> "$GITHUB_OUTPUT"
 
   # The pages through a real browser, against the real server, Postgres and Redis: the whole suite
-  # in Chromium, smoke tests in Firefox and WebKit (docs/spec/testing.md, section 3). WebKit's
+  # in Chromium; in Firefox and WebKit smoke tests, the clipboard and the keys not tried in a window
+  # yet (docs/spec/testing.md, section 3). WebKit's
   # Playwright project logs in to a server of its own with the development cookie
   # (INSECURE_COOKIES=1, apps/web/playwright.config.ts); Chromium and Firefox keep `__Host-`.
   #
@@ -153,7 +154,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: playwright-version
     runs-on: ubuntu-latest
-    # The image pull and setup take a minute or two, the whole Chromium suite over 7 minutes and growing.
+    # The image pull and setup take a minute or two, the tests the rest: the
+    # whole Chromium suite is the longest, and grows with the pages.
     timeout-minutes: 30
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble

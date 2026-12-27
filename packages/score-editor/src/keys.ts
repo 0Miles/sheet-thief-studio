@@ -1,6 +1,9 @@
 // The platform layer of the keymap (docs/spec/keymap.md, 1.3): the keys are written as abstract
 // chords, which become the keys of Windows and Linux, or of macOS, here and nowhere else.
-import { KEY_BINDINGS, type KeyBinding, type KeyContext, type LyricEntryEffect, type PageEffect, type TextEntryEffect } from "./bindings";
+import type { PartKind } from "@studio/score-model";
+
+import type { EditorAction } from "./actions";
+import { KEY_BINDINGS, type KeyBinding, type KeyContext, type LyricEntryEffect, type NativeEffect, type PageEffect, type TextEntryEffect } from "./bindings";
 
 /** The keys of Windows and Linux (`"other"`), or of macOS and iPadOS (`"mac"`). */
 export type KeyPlatform = "mac" | "other";
@@ -105,17 +108,20 @@ const KEY_NAMES: Record<string, string | Record<KeyPlatform, string>> = {
   Backspace: { other: "Backspace", mac: "⌫" },
   Delete: { other: "Delete", mac: "⌦" },
   Escape: "Esc",
-  // The key the keymap calls `+`: = and, with Shift, +.
-  Equal: "+",
+  // With Shift it is `+` (`formatChord`).
+  Equal: "=",
   Minus: "-",
   Period: ".",
+  Semicolon: ";",
   Comma: ",",
+  Slash: "/",
   BracketLeft: "[",
   BracketRight: "]",
   Backquote: "`",
   NumpadAdd: "Num +",
   NumpadSubtract: "Num -",
   NumpadDecimal: "Num .",
+  NumpadEnter: "Num Enter",
 };
 
 function keyName(code: string, platform: KeyPlatform): string {
@@ -133,22 +139,36 @@ function keyName(code: string, platform: KeyPlatform): string {
  */
 export function formatChord(chord: Chord, platform: KeyPlatform): string {
   const combo = resolveChord(chord, platform);
-  // `+` is Shift and the key of =, and is named `+` with or without it: not `Shift++`.
-  const held = KEYBOARD_NAMES[platform].filter(([, flag]) => combo[flag] && !(flag === "shiftKey" && combo.code === "Equal"));
-  const key = keyName(combo.code, platform);
+  // `+` is Shift and the key of `=`: it is named for what it types, not `Shift++` or `Shift+=`.
+  const plus = combo.code === "Equal" && combo.shiftKey;
+  const held = KEYBOARD_NAMES[platform].filter(([, flag]) => combo[flag] && !(plus && flag === "shiftKey"));
+  const key = plus ? "+" : keyName(combo.code, platform);
   return platform === "mac" ? held.map(([, , symbol]) => symbol).join("") + key : [...held.map(([name]) => name), key].join("+");
 }
 
+/** An action as the keymap has it: accent and staccato are techniques as well as articulations, one and the same. */
+function inKeymap(action: EditorAction): EditorAction {
+  return action.effect === "accent" || action.effect === "staccato" ? { effect: "articulation", articulation: action.effect } : action;
+}
+
+/** Whether a row of the keymap does this. */
+function does(binding: KeyBinding, wanted: EditorAction | PageEffect | NativeEffect): boolean {
+  if (typeof wanted === "string") return binding.page === wanted || binding.native === wanted;
+  if (binding.action === undefined) return false;
+  const [own, other]: Record<string, unknown>[] = [{ ...binding.action }, { ...inKeymap(wanted) }];
+  const fields = Object.keys(own!);
+  return fields.length === Object.keys(other!).length && fields.every((field) => own![field] === other![field]);
+}
+
 /**
- * How the key of an effect is shown on this platform (`formatChord`), in a toolbar's hint or a
- * help text: the first key of its binding, `Ctrl+Z` or `⌘Z` for undo. A digit's binding is told
- * by the fret it writes. Throws for an effect no binding has: a mistake in the table.
+ * How the key of an action is shown on this platform (`formatChord`), in a toolbar's tooltip or a
+ * help text: `Ctrl+Z` or `⌘Z` for undo. The first key the action has on a part of this kind
+ * (`null`: on every kind); null for one without a key there, which only a button does.
  */
-export function keyNameOf(effect: KeyBinding["effect"], platform: KeyPlatform, fret?: number): string {
-  const binding = KEY_BINDINGS.find((each) => each.effect === effect && each.fret === fret);
+export function keyNameOf(action: EditorAction | PageEffect | NativeEffect, kind: PartKind | null, platform: KeyPlatform): string | null {
+  const binding = KEY_BINDINGS.find((each) => (each.context === "score" || each.context === kind) && does(each, action));
   const chord = binding && chordsOf(binding, platform)[0];
-  if (chord === undefined) throw new Error(`no key ${effect}${fret ?? ""} in the keymap`);
-  return formatChord(chord, platform);
+  return chord === undefined ? null : formatChord(chord, platform);
 }
 
 /**
@@ -184,6 +204,18 @@ export interface Key {
   /** The key goes to an input method. */
   isComposing?: boolean;
   keyCode?: number;
+  /** Asked for `AltGraph` only. */
+  getModifierState?(modifier: string): boolean;
+}
+
+/**
+ * Whether a key types the character AltGr has on it (`²` on a German keyboard): it is no key of the
+ * keymap, though Chrome tells of neither Ctrl nor Alt then, and it would pass for the bare key. A
+ * browser that does tell of them sends the same as for Ctrl+Alt, or for Option on a Mac: those are
+ * matched as any others.
+ */
+function withAltGr(key: Key): boolean {
+  return key.ctrlKey !== true && key.altKey !== true && key.getModifierState?.("AltGraph") === true;
 }
 
 /** The bindings by their keys, on each platform. */
@@ -214,7 +246,7 @@ function bindingsOn(platform: KeyPlatform): Map<string, KeyBinding[]> {
  * keydown whose `isComposing` is false and whose `keyCode` is 229.
  */
 export function matchKey(key: Key, platform: KeyPlatform, context: Exclude<KeyContext, "score"> | undefined): KeyBinding | undefined {
-  if (key.isComposing === true || key.keyCode === 229) return undefined;
+  if (key.isComposing === true || key.keyCode === 229 || withAltGr(key)) return undefined;
   const combo: KeyCombo = { code: key.code, ctrlKey: key.ctrlKey === true, altKey: key.altKey === true, shiftKey: key.shiftKey === true, metaKey: key.metaKey === true };
   const inBox = context === "textEntry" || context === "lyricEntry";
   return bindingsOn(platform)
@@ -224,11 +256,11 @@ export function matchKey(key: Key, platform: KeyPlatform, context: Exclude<KeyCo
 
 /**
  * What a key does that the page handles, not the session (which leaves it alone): null when it
- * is no such key. Matched as every key is (`matchKey`); these work on every kind of part.
+ * is no such key. Matched as every key is (`matchKey`); `kind` is that of the part the cursor is in,
+ * as the drum pads have a key on drums only.
  */
-export function pageEffectOf(key: Key, platform: KeyPlatform): PageEffect | null {
-  const binding = matchKey(key, platform, undefined);
-  return binding?.page ? binding.effect : null;
+export function pageEffectOf(key: Key, platform: KeyPlatform, kind?: PartKind | null): PageEffect | null {
+  return matchKey(key, platform, kind ?? undefined)?.page ?? null;
 }
 
 /**
@@ -238,7 +270,7 @@ export function pageEffectOf(key: Key, platform: KeyPlatform): PageEffect | null
  */
 export function textEntryEffectOf(key: Key, platform: KeyPlatform): TextEntryEffect | null {
   const binding = matchKey(key, platform, "textEntry");
-  return binding?.context === "textEntry" ? binding.effect : null;
+  return binding?.context === "textEntry" ? binding.entry : null;
 }
 
 /**
@@ -249,5 +281,5 @@ export function textEntryEffectOf(key: Key, platform: KeyPlatform): TextEntryEff
  */
 export function lyricEntryEffectOf(key: Key, platform: KeyPlatform): LyricEntryEffect | TextEntryEffect | null {
   const binding = matchKey(key, platform, "lyricEntry");
-  return binding?.context === "lyricEntry" ? binding.effect : textEntryEffectOf(key, platform);
+  return binding?.context === "lyricEntry" ? binding.entry : textEntryEffectOf(key, platform);
 }

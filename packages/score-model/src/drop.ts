@@ -1,14 +1,14 @@
 // Dropping a fragment of bars on a part (docs/spec/commands.md, 5.7): a phrase put in place, or a
 // fragment of bars pasted (5.6). It replaces, one command: from the bar dropped on, as many bars
-// of the part as the fragment has, every voice of them. A fragment of beats pasted (5.6) is
-// inserted instead, at the cursor.
+// of the part as the fragment has, every voice of them. A range pasted is written over what is at
+// the cursor instead (ranges.ts).
 import * as Y from "yjs";
 import type { z } from "zod";
 
+import { insertBars } from "./bars";
 import { beatToY } from "./build";
-import { type Cursor, insertBars, newId, placeFor } from "./commands";
 import { writableCopy } from "./depth";
-import { type BarsFragment, barsFragmentSchema, type BeatsFragment, beatsFragmentSchema, type BeatWithoutId } from "./phrases";
+import { type BarsFragment, barsFragmentSchema, type FragmentBeat, inPlace } from "./phrases";
 import {
   barsOf,
   contentMapOf,
@@ -25,7 +25,9 @@ import {
   staffCountOf,
   stringOfNoteKey,
   type YPart,
+  type YVoice,
 } from "./schema";
+import { dropLooseTies, looseningTies } from "./ties";
 
 /** Where a fragment is dropped: a part, and the bar its first bar goes in. */
 export interface DropTarget {
@@ -49,15 +51,15 @@ export interface Dropped {
   hints: DropHint[];
 }
 
-/** The highest string the beats have a note on; 0 when none. */
-function highestString(beats: Iterable<BeatWithoutId>): number {
+/** The highest string the beats have a note on, in a grace chord too; 0 when none. */
+function highestString(beats: Iterable<FragmentBeat>): number {
   let highest = 0;
-  for (const beat of beats) for (const key of Object.keys(beat.notes)) highest = Math.max(highest, stringOfNoteKey(key) ?? 0);
+  for (const { notes, grace } of beats) for (const key of Object.keys({ ...notes, ...grace?.notes })) highest = Math.max(highest, stringOfNoteKey(key) ?? 0);
   return highest;
 }
 
 /** Every beat of a fragment of bars, of every voice. */
-function* beatsOfBars(fragment: BarsFragment): Generator<BeatWithoutId> {
+function* beatsOfBars(fragment: BarsFragment): Generator<FragmentBeat> {
   for (const bar of fragment.bars) for (const beats of Object.values(bar.voices)) yield* beats;
 }
 
@@ -73,41 +75,44 @@ function stavesUsed(fragment: BarsFragment): number {
 const tuningSchema = partSchemas.fretted.shape.tuning;
 
 /**
- * Whether the strings a fretted fragment uses fit a part (docs/spec/commands.md, 5.7, points 6
- * and 7): false when it uses a string the part has not. When the tuning differs, or the part's
- * cannot be read (which says nothing of its strings, so any fits), `hints` is told so.
+ * A fragment that passes its schema, as the copy that is written (`writableCopy`, #102: what zod
+ * gives nests a few levels only, a bend of a note of a grace chord the deepest, so it always
+ * passes); none for one that does not.
  */
-function stringsFit(part: YPart, tuning: readonly number[], used: number, hints: DropHint[]): boolean {
-  const read = parsePlain(tuningSchema, part.get("tuning"));
-  if (read.success && used > read.data.length) return false;
-  if (!read.success || JSON.stringify(read.data) !== JSON.stringify(tuning)) hints.push("tuningDiffers");
-  return true;
-}
-
-/**
- * A fragment that passes its schema, as the copy that is written (`writableCopy`, #102: zod's
- * output nests two levels at most, so it always passes); none for one that does not.
- */
-function validCopy<Schema extends z.ZodType>(schema: Schema, given: unknown): z.output<Schema> | undefined {
+export function validCopy<Schema extends z.ZodType>(schema: Schema, given: unknown): z.output<Schema> | undefined {
   const valid = schema.safeParse(given);
   return valid.success ? writableCopy(valid.data) : undefined;
 }
 
+/** Why beats taken from a part do not go on another: it is of another kind, or has not a string they use. */
+export type MusicRefusal = "otherKind" | "tooManyStrings";
+
 /**
- * Why a fragment does not go on a part of `kind`, a drop and a paste alike: another kind, or a
- * string the part has not (`stringsFit`, which tells `hints` of a tuning that differs).
+ * How beats taken from a part of a kind, and of a tuning when fretted, go on a part of `kind`
+ * (docs/spec/commands.md, 5.7, points 1, 6 and 7), dropped and pasted alike: refused, fret for
+ * fret on another tuning, or as they are. A tuning that cannot be read says nothing of its
+ * strings: any go on it, and it counts as another.
  */
-function kindRefusal(part: YPart, kind: PartKind, fragment: BarsFragment | BeatsFragment, beats: Iterable<BeatWithoutId>, hints: DropHint[]): "otherKind" | "tooManyStrings" | undefined {
-  if (kind !== fragment.kind) return "otherKind";
-  if (fragment.kind === "fretted" && !stringsFit(part, fragment.tuning, highestString(beats), hints)) return "tooManyStrings";
-  return undefined;
+export function fitOn(part: YPart, kind: PartKind, from: { kind: PartKind; tuning?: readonly number[] }, beats: Iterable<FragmentBeat>): MusicRefusal | "tuningDiffers" | "asItIs" {
+  if (kind !== from.kind) return "otherKind";
+  if (from.tuning === undefined) return "asItIs";
+  const tuning = parsePlain(tuningSchema, part.get("tuning"));
+  if (tuning.success && highestString(beats) > tuning.data.length) return "tooManyStrings";
+  return tuning.success && JSON.stringify(tuning.data) === JSON.stringify(from.tuning) ? "asItIs" : "tuningDiffers";
+}
+
+/** Empty a voice and put beats in it, those of a fragment one after the other (`inPlace`), in the transaction of the drop. */
+function refill(voice: YVoice, beats: readonly FragmentBeat[]): void {
+  for (const key of [...voice.keys()]) voice.delete(key);
+  for (const beat of inPlace(beats)) voice.set(beat.at, beatToY(beat));
 }
 
 /**
  * Drop a fragment of bars on a part, from a bar on, one command (docs/spec/commands.md, 5.7). Every
  * voice the part reads in those bars is emptied and filled with the fragment's beats where it is,
- * not replaced, so that beats someone types there meanwhile are kept (and flagged overfull);
- * voices the fragment has nothing in stay empty. Every beat gets a new id. When the score has too
+ * not replaced, so that beats someone types there meanwhile are kept, but where one of the
+ * fragment's starts too: one of the two is left. Voices the fragment has nothing in stay empty.
+ * Beats that do not fit in a bar of the score stand past its end, flagged. When the score has too
  * few bars, those missing are appended to every part (`insertBars`: the time signature of the bar
  * before) in the same transaction. Time signatures stay as the score has them. Refused, and
  * nothing changed, for a part of another kind, a string or a staff the fragment uses and the part
@@ -123,60 +128,29 @@ export function dropFragment(doc: Y.Doc, target: DropTarget, given: BarsFragment
   const order = ordered(barsOf(doc));
   const start = order.indexOf(target.barId);
   if (part === undefined || kind === undefined || contentMapOf(part) === undefined || start < 0) return "gone";
-  const hints: DropHint[] = [];
-  const refused = kindRefusal(part, kind, fragment, beatsOfBars(fragment), hints);
-  if (refused !== undefined) return refused;
+  const fit = fitOn(part, kind, fragment, beatsOfBars(fragment));
+  if (fit === "otherKind" || fit === "tooManyStrings") return fit;
   if (stavesUsed(fragment) > staffCountOf(part)) return "otherStaves";
   const missing = Math.max(0, start + fragment.bars.length - order.length);
   if (order.length + missing > MAX_BARS) return "tooManyBars";
-  if (missing > 0) hints.push("barsAppended");
+  const hints: DropHint[] = [...(fit === "tuningDiffers" ? [fit] : []), ...(missing > 0 ? (["barsAppended"] as const) : [])];
 
   const barIds = order.slice(start, start + fragment.bars.length);
   doc.transact(() => {
     // insertBars joins this transaction: the bars appended go with the rest, one undo step.
     if (missing > 0) barIds.push(...insertBars(doc, { after: order.at(-1) as string, count: missing }));
     fragment.bars.forEach((bar, index) => {
+      const barId = barIds[index] as string;
       // The voices reading reads; one the document lacks is not made here (only the server fills, docs/spec/commands.md, section 9).
-      for (const [key, voice] of readableVoicesOf(part, barIds[index] as string)) {
-        const beats = bar.voices[key] ?? [];
-        if (voice.length > 0) voice.delete(0, voice.length);
-        if (beats.length > 0) voice.insert(0, beats.map((beat) => beatToY({ ...beat, id: newId() })));
+      for (const [key, voice] of readableVoicesOf(part, barId)) {
+        const fill = () => refill(voice, bar.voices[key] ?? []);
+        // What was tied to a note of the last bar written over, in the bar after it, is a note of its own now.
+        if (index === fragment.bars.length - 1) looseningTies(doc, { partId: target.partId, barId, voice: key }, Infinity, fill);
+        else fill();
       }
     });
+    // What its notes went on from where it was taken may not be before them here.
+    dropLooseTies(doc, readableVoicesOf(part, barIds[0]!).flatMap(([voice]) => barIds.map((barId) => ({ partId: target.partId, voice, barId, at: "0" }))));
   }, LOCAL);
   return { barIds, hints };
-}
-
-/** Why a paste of beats did nothing: the cursor's voice or beat is gone (or its part cannot be read), and as for a drop. */
-export type BeatsPasteRefusal = "gone" | "otherKind" | "tooManyStrings" | "invalid";
-
-/** Beats pasted: their new ids, in order, and what to tell the member. */
-export interface PastedBeats {
-  beatIds: string[];
-  hints: DropHint[];
-}
-
-/**
- * Paste a fragment of beats at the cursor, one command (docs/spec/commands.md, 5.6): inserted in
- * its voice where `insertBeat` puts a beat (`placeFor`: before its beat, or in the append slot
- * after the anchor), each with a new id. Refused,
- * nothing changed, for a part of another kind, a fragment using a string the part has not (the
- * tuning differing is told, as for a drop), or one that does not pass `beatsFragmentSchema`.
- */
-export function pasteBeats(doc: Y.Doc, cursor: Cursor, given: BeatsFragment): PastedBeats | BeatsPasteRefusal {
-  const fragment = validCopy(beatsFragmentSchema, given);
-  if (fragment === undefined) return "invalid";
-  const part = partsOf(doc).get(cursor.partId);
-  const kind = partKindOf(part);
-  // Only a voice reading reads: a beat put anywhere else would not be seen.
-  const readable = part !== undefined && readableVoicesOf(part, cursor.barId).some(([key]) => key === cursor.voice);
-  const place = readable ? placeFor(doc, cursor) : undefined;
-  if (part === undefined || kind === undefined || place === undefined) return "gone";
-  const { voice, index } = place;
-  const hints: DropHint[] = [];
-  const refused = kindRefusal(part, kind, fragment, fragment.beats, hints);
-  if (refused !== undefined) return refused;
-  const beatIds = fragment.beats.map(() => newId());
-  doc.transact(() => voice.insert(index, fragment.beats.map((beat, at) => beatToY({ ...beat, id: beatIds[at]! }))), LOCAL);
-  return { beatIds, hints };
 }

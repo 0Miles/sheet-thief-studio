@@ -28,6 +28,8 @@ const text = strings.recognition;
 const router = useRouter();
 /** Reviewed and saved here; else only looked at and played. */
 const editable = canType();
+/** How wide the column beside the result is at most, in CSS pixels: its 28rem. */
+const ASIDE_WIDTH = 448;
 
 const notFound = ref(false);
 /** What to say when the recognition could not be asked for; null while all is well. */
@@ -167,7 +169,7 @@ onBeforeUnmount(() => {
   <NotFoundView v-if="notFound" />
   <template v-else>
     <AppHeader />
-    <PhraseEditor ref="editor" :fragment="fragment" :editable="editable" :desktop-only="text.desktopOnly" :data-status="details?.status ?? 'loading'" @change="onChange">
+    <PhraseEditor ref="editor" :fragment="fragment" :editable="editable" :desktop-only="text.desktopOnly" :aside-width="ASIDE_WIDTH" :data-status="details?.status ?? 'loading'" @change="onChange">
       <template #lead>
         <RouterLink class="page-back" :to="{ name: 'phrases' }">{{ text.library }}</RouterLink>
         <h1 class="review__title">{{ text.title }}</h1>
@@ -292,6 +294,7 @@ onBeforeUnmount(() => {
   color: var(--warn-text);
 }
 .review__list {
+  box-sizing: border-box;
   margin: 0;
   padding-left: 1.25rem;
   width: 100%;
@@ -305,7 +308,10 @@ onBeforeUnmount(() => {
   display: grid;
   align-content: start;
   gap: var(--space-4);
+  box-sizing: border-box;
   width: min(28rem, 40%);
+  /* Narrower where the panels of the editor are open on a small window, but still to be read. */
+  min-width: 16rem;
   padding: var(--space-4);
   overflow: auto;
   border-left: 1px solid var(--border);
@@ -325,6 +331,7 @@ onBeforeUnmount(() => {
 @media (max-width: 767px) {
   .review__aside {
     width: auto;
+    min-width: 0;
     max-height: 45%;
     border-left: none;
     border-top: 1px solid var(--border);

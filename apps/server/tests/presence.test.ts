@@ -95,7 +95,7 @@ function stateOf(provider: HocuspocusProvider, clientId: number, check: (state: 
   });
 }
 
-const CURSOR = { partId: "p1", barId: "b1", voice: "0:0", beatId: null, at: "after", line: 1 };
+const CURSOR = { partId: "p1", barId: "b1", voice: "0:0", at: "3/8", line: 1 };
 
 test("a state with a forged identity reaches the others with the server's: the account, its display name and its colour", async () => {
   const { app, url, id, sessions } = await band();

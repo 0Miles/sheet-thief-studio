@@ -14,7 +14,7 @@ test.use({ deviceScaleFactor: 2, viewport: { width: 1280, height: 720 } });
 const centreOf = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
-/** Put the cursor on a beat of the first bar (-1: the append slot of the second bar's empty voice) and read where it and the note heads are drawn. */
+/** Put the cursor on a beat of the first bar (-1: the start of the second bar's empty voice) and read where it and the note heads are drawn. */
 async function measureAt(page: Page, part: number, beat: number, line: number, voice: string): Promise<{ rect: Rect; heads: NoteHead[] }> {
   await placeCursor(page, part, beat < 0 ? 1 : 0, beat, line, voice);
   const { rect, heads } = await page.evaluate(() => ({ rect: window.__studioMeasure!.cursorRect(), heads: window.__studioMeasure!.noteHeads() }));
@@ -56,7 +56,7 @@ test("M3: the cursor on both staves of a piano and in the second voice, against 
     }
   }
 
-  // The append slot of each empty voice of the second bar, on the middle line: on its own staff.
+  // The start of each empty voice of the second bar, on the middle line: on its own staff.
   const slots: { voice: string; rect: Rect }[] = [];
   for (const voice of ["0:0", "0:1", "1:0", "1:1"]) {
     const { rect } = await measureAt(page, 0, -1, 4, voice);
@@ -68,7 +68,7 @@ test("M3: the cursor on both staves of a piano and in the second voice, against 
   writeData("m3-cursor-geometry.json", { environment: await environment(page), summary, notes, empty, slots });
 
   // Screenshots: the second staff, the second voice, a space of the second staff with no note, the
-  // treble clef an octave down, and the append slot of an empty second voice.
+  // treble clef an octave down, and the start of an empty second voice.
   const top = (await page.locator("[data-scroller]").boundingBox())!.y;
   const shots: [name: string, part: number, beat: number, line: number, voice: string][] = [
     ["m3-second-staff", 0, 1, 9, "1:0"],
@@ -87,7 +87,7 @@ test("M3: the cursor on both staves of a piano and in the second voice, against 
   expect(summary.maxDx).toBeLessThanOrEqual(1);
   expect(summary.maxDy).toBeLessThanOrEqual(1);
   expect(summary.maxEmptyDy).toBeLessThanOrEqual(1);
-  // An empty second voice has its append slot where the first voice of its staff has it; the second staff's is below the first's.
+  // An empty second voice has its cursor where the first voice of its staff has it; the second staff's is below the first's.
   const [first, second, low, lowSecond] = slots.map((slot) => slot.rect) as [Rect, Rect, Rect, Rect];
   for (const [rect, same, voice] of [
     [second, first, "0:1"],

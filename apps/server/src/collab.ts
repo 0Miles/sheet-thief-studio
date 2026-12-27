@@ -9,7 +9,7 @@ import { type CloseEvent, Forbidden, ResetConnection, Unauthorized } from "@hocu
 import { type Connection, type ConnectionConfiguration, Hocuspocus, IncomingMessage, MessageType } from "@hocuspocus/server";
 import crossws from "crossws/adapters/node";
 import type { CollabNotice, ReadOnlyNotice } from "@studio/contracts";
-import { docToJson, dropTooDeep, fillMissingContent, isNewerSchema, migrateDoc, type Migration, MIGRATIONS, MissingMigration, readScore, updateWithinDepth } from "@studio/score-model";
+import { docToJson, dropTooDeep, fillMissingContent, isNewerSchema, metaOf, migrateDoc, type Migration, MIGRATIONS, MissingMigration, readScore, SCHEMA_VERSION, updateWithinDepth } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import { literal } from "sequelize";
 import * as Y from "yjs";
@@ -69,6 +69,19 @@ function withinDepth(docState: Uint8Array): { state: Uint8Array; taken: string[]
   } finally {
     copy.destroy();
   }
+}
+
+/**
+ * Say again that a document is of the current schema, when a change says it is of an older one: a
+ * tab of a build of before writes its own version with a restore, or with undoing one, and what it
+ * wrote while the server was being updated can win over what the migration wrote. Left so, that
+ * tab would take the score for one of its own (docs/spec/schema.md, section 9), and the next load
+ * would migrate it a second time. Only for a document that was brought to the current schema as it
+ * loaded (not a frozen one). Opens no transaction when there is nothing to say.
+ */
+function keepSchema(document: Y.Doc): void {
+  const version = metaOf(document).get("schemaVersion");
+  if (typeof version === "number" && version < SCHEMA_VERSION) metaOf(document).set("schemaVersion", SCHEMA_VERSION);
 }
 
 /** Why a document is frozen: read-only for every connection, neither migrated, filled in nor stored. */
@@ -488,8 +501,10 @@ export function attachCollab(app: FastifyInstance, { tickets, sessions, migratio
         app.log.error({ scoreId: documentName, error }, "storing what loading changed in a score failed");
       }
     },
-    async onChange({ documentName }) {
+    async onChange({ documentName, document }) {
       if (frozen.has(documentName)) return;
+      // At once, before any store: the fill, a second later, would come after the last member's.
+      keepSchema(document);
       cancelFill(documentName);
       fills.set(
         documentName,

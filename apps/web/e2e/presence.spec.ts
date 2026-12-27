@@ -64,7 +64,7 @@ test("a member sees another's cursor and name tag and follows it; two tabs of on
   for (const each of errors) expect(each).toEqual([]);
 });
 
-test("when one member deletes the beat, then the bar, another's cursor is on, its cursor lands on a reasonable place there too", async ({ browser }) => {
+test("when one member types over the beat, then deletes the bar, another's cursor is on, its cursor lands on a reasonable place there too", async ({ browser }) => {
   const id = seed("在場與刪除");
   const ben = await loggedIn(browser, ADMIN);
   const anna = await loggedIn(browser, EDITOR);
@@ -73,29 +73,37 @@ test("when one member deletes the beat, then the bar, another's cursor is on, it
   await openScore(anna, id);
   const barIds = (await scoreOf(ben)).bars.map((bar) => bar.id);
 
-  // Ben types three quarter beats in the first bar and goes back to the second.
+  // Ben types three quarters in the first bar and goes back to the second of them.
   for (const [index, fret] of [1, 2, 3].entries()) {
     if (index > 0) await ben.keyboard.press("ArrowRight");
     await ben.keyboard.press(String(fret));
   }
   await ben.keyboard.press("ArrowLeft");
   await synced(ben);
-  const typed = beatsIn(await scoreOf(ben), 0, 0).map((beat) => beat.id);
-  expect(typed).toHaveLength(3);
-  await expect(peerCursors(anna)).toHaveAttribute("data-beat", typed[1]!);
+  const places = async (page: Page) => beatsIn(await scoreOf(page), 0, 0).map((beat) => beat.at);
+  expect(await places(ben)).toEqual(["0", "1/4", "1/2"]);
+  await expect(peerCursors(anna)).toHaveAttribute("data-beat", "1/4");
 
-  // Anna deletes that beat: its note, then the rest left.
-  await expect.poll(async () => beatsIn(await scoreOf(anna), 0, 0).length).toBe(3);
+  // Anna deletes that beat, its note and then the rest left: the time is still there, and Ben's cursor in it.
+  await expect.poll(() => places(anna)).toHaveLength(3);
   await anna.keyboard.press("Home");
   await anna.keyboard.press("ArrowRight");
-  expect(await cursorOf(anna)).toMatchObject({ beatId: typed[1], at: "on" });
+  expect(await cursorOf(anna)).toMatchObject({ at: "1/4" });
   await anna.keyboard.press("Delete");
   await anna.keyboard.press("Delete");
-  expect(beatsIn(await scoreOf(anna), 0, 0).map((beat) => beat.id)).toEqual([typed[0], typed[2]]);
-  // On Anna's page Ben's cursor is on the beat that took its place, as it is on his.
+  expect(await places(anna)).toEqual(["0", "1/2"]);
+  await synced(anna);
   await expect(peerCursors(anna)).toHaveCount(1);
-  await expect(peerCursors(anna)).toHaveAttribute("data-beat", typed[2]!);
-  await expect.poll(() => cursorOf(ben)).toMatchObject({ beatId: typed[2] });
+  await expect(peerCursors(anna)).toHaveAttribute("data-beat", "1/4");
+  await expect.poll(() => places(ben)).toEqual(["0", "1/2"]);
+  expect(await cursorOf(ben)).toMatchObject({ at: "1/4" });
+
+  // Anna makes the first beat a half, over that time: Ben's cursor is on the beat that holds it now, on both pages.
+  await anna.keyboard.press("Home");
+  await anna.keyboard.press("w");
+  expect(beatsIn(await scoreOf(anna), 0, 0)[0]).toMatchObject({ at: "0", value: 2 });
+  await expect(peerCursors(anna)).toHaveAttribute("data-beat", "0");
+  await expect.poll(() => cursorOf(ben)).toMatchObject({ barId: barIds[0], at: "0" });
 
   // Anna deletes the bar: Ben's cursor goes to the start of the score, on both pages.
   await anna.keyboard.press("Control+Delete");
@@ -114,9 +122,9 @@ test("a Viewer's cursor is pale on their own page, and in read mode, pale, on th
   await openScore(dan, id);
   await expect(dan.locator("main")).toHaveAttribute("data-view", "readOnlyEdit");
   // Their own cursor: the read-only edit view's pale one (#19).
-  await expect(dan.locator("[data-cursor]")).toHaveClass(/score__cursor--read/);
+  await expect(dan.locator("[data-cursor]")).toHaveClass(/score-cursor--read/);
   // The Owner's own cursor is not.
-  await expect(ben.locator("[data-cursor]")).not.toHaveClass(/score__cursor--read/);
+  await expect(ben.locator("[data-cursor]")).not.toHaveClass(/score-cursor--read/);
 
   await expect(peerCursors(ben)).toHaveCount(1);
   await expect(peerCursors(ben)).toHaveAttribute("data-mode", "read");

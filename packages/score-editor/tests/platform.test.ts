@@ -1,14 +1,17 @@
 // The platform layer (docs/spec/keymap.md, 1.3): which keys a binding is on each platform, and
-// how they are named.
+// how they are named. What each key does, against the tables: keymap.test.ts.
+import type { PartKind } from "@studio/score-model";
 import { describe, expect, test } from "vitest";
 
-import { FORBIDDEN_KEYS, KEY_BINDINGS, type KeyBinding, type SessionBinding } from "../src/bindings";
+import type { EditorAction } from "../src/actions";
+import { FORBIDDEN_KEYS, KEY_BINDINGS, type KeyBinding, type NativeEffect, type PageEffect, type SessionBinding } from "../src/bindings";
 import {
   chordsOf,
   comboName,
   comboOf,
   detectKeyPlatform,
   formatChord,
+  type Key,
   type KeyCombo,
   keyNameOf,
   type KeyPlatform,
@@ -22,7 +25,10 @@ const MODIFIER_FLAGS: ModifierFlag[] = ["ctrlKey", "altKey", "shiftKey", "metaKe
 
 /** Each key of a binding on a platform. */
 const combosOf = (binding: KeyBinding, platform: KeyPlatform): KeyCombo[] => chordsOf(binding, platform).map((chord) => resolveChord(chord, platform));
-const nameOf = (binding: KeyBinding) => `${binding.effect}${binding.fret ?? ""}${binding.piece === undefined ? "" : ` ${binding.piece}`}${binding.letter ?? ""} (${binding.context})`;
+const nameOf = (binding: KeyBinding) => {
+  const does = binding.action === undefined ? (binding.native ?? binding.page ?? binding.entry) : Object.values(binding.action).join(" ");
+  return `${does} on ${binding.keys[0]} (${binding.context})`;
+};
 /** A box typed in over the score: the box of lyrics mode has a text box's keys too. */
 const inBox = (binding: KeyBinding) => binding.context === "textEntry" || binding.context === "lyricEntry";
 /** Two contexts that can be in force at once: the score's keys work on every kind of part, and none of them in a box. */
@@ -62,7 +68,8 @@ test.each([
   ["Shift+KeyL", "Shift+L", "⇧L"],
   ["Numpad5", "Num 5", "Num 5"],
   ["Minus", "-", "-"],
-  ["Equal", "+", "+"],
+  ["Equal", "=", "="],
+  ["Semicolon", ";", ";"],
   // + is Shift and the key of =: it is named once, not Shift++ or ⇧+.
   ["Shift+Equal", "+", "+"],
   ["Period", ".", "."],
@@ -73,45 +80,72 @@ test.each([
   expect(formatChord(chord, "mac")).toBe(mac);
 });
 
-test.each([
-  ["undo", undefined, "Ctrl+Z", "⌘Z"],
-  ["redo", undefined, "Ctrl+Y", "⇧⌘Z"],
-  ["nextBar", undefined, "Ctrl+→", "⌥→"],
-  ["previousStaff", undefined, "Ctrl+↑", "⌥↑"],
-  ["secondVoice", undefined, "Alt+2", "⌥2"],
-  ["insertBeat", undefined, "Insert", "⌥↩"],
-  ["delete", undefined, "Delete", "⌫"],
-  ["shorter", undefined, "+", "+"],
-  ["triplet", undefined, "Shift+T", "⇧T"],
-  ["dynamic", undefined, "Shift+F", "⇧F"],
-  ["text", undefined, "Enter", "↩"],
-  ["lyrics", undefined, "Shift+Enter", "⇧↩"],
-  ["joinSyllable", undefined, "-", "-"],
-  ["cancelEntry", undefined, "Esc", "Esc"],
-  ["fret", 7, "7", "7"],
-  ["copy", undefined, "Ctrl+C", "⌘C"],
-  ["playPause", undefined, "Space", "Space"],
-  ["insertBarBefore", undefined, "Ctrl+Insert", "⌘↩"],
-  ["insertBarAfter", undefined, "Ctrl+Shift+Insert", "⇧⌘↩"],
-  ["deleteBars", undefined, "Ctrl+Delete", "⌘⌫"],
-  ["barPanel", undefined, "F2", "F2"],
-  ["phraseSidebar", undefined, "F4", "F4"],
-] as const)("the key of %s %s is shown as %s on Windows and Linux, %s on a Mac", (effect, fret, other, mac) => {
-  expect(keyNameOf(effect, "other", fret)).toBe(other);
-  expect(keyNameOf(effect, "mac", fret)).toBe(mac);
+const NAMED: [EditorAction | PageEffect | NativeEffect, PartKind | null, other: string, mac: string][] = [
+  [{ effect: "undo" }, null, "Ctrl+Z", "⌘Z"],
+  [{ effect: "redo" }, null, "Ctrl+Y", "⇧⌘Z"],
+  [{ effect: "input" }, null, "N", "N"],
+  [{ effect: "escape" }, null, "Esc", "Esc"],
+  [{ effect: "nextBar" }, null, "Ctrl+→", "⌥→"],
+  [{ effect: "noteAbove" }, null, "Alt+↑", "⌥↑"],
+  [{ effect: "voice", voice: 1 }, null, "Ctrl+Alt+2", "⌥⌘2"],
+  [{ effect: "tuplet", actual: 3 }, null, "Ctrl+3", "⌘3"],
+  [{ effect: "delete" }, null, "Delete", "⌫"],
+  [{ effect: "deleteBars" }, null, "Ctrl+Delete", "⌘⌫"],
+  [{ effect: "insertBarBefore" }, null, "Insert", "⇧I"],
+  [{ effect: "text" }, null, "Enter", "↩"],
+  [{ effect: "articulation", articulation: "accent" }, null, "Shift+V", "⇧V"],
+  // The same mark as a technique of a note.
+  [{ effect: "accent" }, "fretted", "Shift+V", "⇧V"],
+  [{ effect: "staccato" }, "percussion", "Shift+S", "⇧S"],
+  // Two durations of the same value, on the keys of each kind of part.
+  [{ effect: "duration", value: 4 }, "pitched", "5", "5"],
+  [{ effect: "duration", value: 4 }, "percussion", "5", "5"],
+  [{ effect: "duration", value: 4 }, "fretted", "Shift+5", "⇧5"],
+  [{ effect: "rest" }, "pitched", "0", "0"],
+  [{ effect: "rest" }, "fretted", ";", ";"],
+  [{ effect: "ghost" }, "fretted", "Shift+G", "⇧G"],
+  [{ effect: "ghost" }, "percussion", "Shift+X", "⇧X"],
+  [{ effect: "accidental", accidental: "sharp" }, "pitched", "+", "+"],
+  [{ effect: "accidental", accidental: "natural" }, "pitched", "=", "="],
+  [{ effect: "pitch", letter: "C", chord: true }, "pitched", "Shift+C", "⇧C"],
+  [{ effect: "drum", piece: "snare", chord: false }, "percussion", "B", "B"],
+  [{ effect: "lyrics" }, "pitched", "Shift+Enter", "⇧↩"],
+  ["copy", null, "Ctrl+C", "⌘C"],
+  ["playPause", null, "Space", "Space"],
+  ["nextFlag", null, "Shift+F8", "⇧F8"],
+  ["phraseSidebar", null, "F4", "F4"],
+  ["drumPads", "percussion", "O", "O"],
+];
+
+test.each(NAMED)("the key of %o on a part of kind %s is shown as %s on Windows and Linux, %s on a Mac", (action, kind, other, mac) => {
+  expect(keyNameOf(action, kind, "other")).toBe(other);
+  expect(keyNameOf(action, kind, "mac")).toBe(mac);
 });
 
-test("a key that is not in the keymap has no name: a digit without its fret, or a fret no digit writes", () => {
-  expect(() => keyNameOf("fret", "other")).toThrow(/fret/);
-  expect(() => keyNameOf("fret", "other", 12)).toThrow(/fret12/);
+test("what only a button does has no name, nor has a key of another kind of part", () => {
+  for (const platform of PLATFORMS) {
+    expect(keyNameOf({ effect: "dots", dots: 2 }, "pitched", platform)).toBeNull();
+    expect(keyNameOf({ effect: "fermata" }, "pitched", platform)).toBeNull();
+    expect(keyNameOf({ effect: "removeTuplet" }, null, platform)).toBeNull();
+    expect(keyNameOf({ effect: "duration", value: 4 }, null, platform)).toBeNull();
+    expect(keyNameOf({ effect: "vibrato" }, "pitched", platform)).toBeNull();
+    expect(keyNameOf({ effect: "drum", piece: "cowbell", chord: false }, "percussion", platform)).toBeNull();
+    expect(keyNameOf("drumPads", "fretted", platform)).toBeNull();
+  }
 });
 
-test("each digit names the fret it writes, and a binding of the fret effect cannot be written without one", () => {
-  const digits = KEY_BINDINGS.filter((binding) => binding.effect === "fret");
-  expect(digits.map((binding) => [binding.fret, binding.keys])).toEqual([..."0123456789"].map((digit) => [Number(digit), [`Digit${digit}`, `Numpad${digit}`]]));
-  // @ts-expect-error: a fret key without its fret would write fret 0.
-  const missing: SessionBinding = { effect: "fret", context: "fretted", keys: ["Digit1"], keymap: { other: ["Digit1"], mac: ["Digit1"] } };
-  expect(missing.fret).toBeUndefined();
+test("a binding of an action that takes an argument cannot be written without one", () => {
+  // @ts-expect-error: a digit's key without its digit.
+  const missing: SessionBinding = { action: { effect: "fretDigit" }, context: "fretted", keys: ["Digit1"], keymap: { other: ["Digit1"], mac: ["Digit1"] } };
+  expect(missing.action.effect).toBe("fretDigit");
+});
+
+test("a character AltGr types is no key of the keymap, though Chrome tells of neither Ctrl nor Alt then; Ctrl+Alt itself is", () => {
+  const altGr = (key: Key): Key => ({ ...key, getModifierState: (modifier) => modifier === "AltGraph" });
+  expect(matchKey(altGr({ code: "Digit2" }), "other", "fretted")).toBeUndefined();
+  expect(matchKey(altGr({ code: "KeyE" }), "other", "pitched")).toBeUndefined();
+  expect(matchKey({ code: "KeyE", getModifierState: () => false }, "other", "pitched")?.action).toEqual({ effect: "pitch", letter: "E", chord: false });
+  expect(matchKey(altGr({ code: "Digit2", ctrlKey: true, altKey: true }), "other", "pitched")?.action).toEqual({ effect: "voice", voice: 1 });
 });
 
 test("a chord with a modifier the layer does not know is a mistake in the table", () => {
@@ -120,7 +154,7 @@ test("a chord with a modifier the layer does not know is a mistake in the table"
 });
 
 describe.each(PLATFORMS)("on %s", (platform) => {
-  test.each(KEY_BINDINGS.map((binding) => [nameOf(binding), binding] as const))("%s is on the keys keymap.md gives it", (_, binding) => {
+  test.each(KEY_BINDINGS.map((binding) => [nameOf(binding), binding] as const))("%s is on the keys its row says, written as the keyboard has them", (_, binding) => {
     const keys = combosOf(binding, platform).map((combo) => comboName(combo, platform));
     const documented = binding.keymap[platform].map((text) => comboName(comboOf(text, platform), platform));
     expect(keys.sort()).toEqual(documented.sort());
@@ -130,7 +164,7 @@ describe.each(PLATFORMS)("on %s", (platform) => {
     const forbidden = FORBIDDEN_KEYS[platform].map((text) => comboOf(text, platform));
     for (const combo of combosOf(binding, platform)) {
       const name = comboName(combo, platform);
-      const taken = forbidden.find((entry) => (entry.code === "*" ? MODIFIER_FLAGS.every((flag) => !entry[flag] || combo[flag]) : comboName(entry, platform) === name));
+      const taken = forbidden.find((entry) => comboName(entry, platform) === name);
       expect(taken && `${name} is kept by the platform (${comboName(taken, platform)})`).toBeUndefined();
     }
   });

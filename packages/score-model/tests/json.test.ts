@@ -61,17 +61,22 @@ test("the document keeps the ids of the score, its order, and a place for every 
     ],
     parts: [
       { id: "keys", name: "Keys", kind: "pitched", tuning: [], capo: 0, program: 0, staves: [{ clef: "treble" }, { clef: "bass" }], content: {} },
-      { id: "drums", name: "Drums", kind: "percussion", tuning: [], capo: 0, program: 0, staves: [{ clef: "neutral" }], content: { b1: { "0:1": [{ id: "k", value: 4, dots: 0, notes: { p36: {} } }] } } },
+      { id: "drums", name: "Drums", kind: "percussion", tuning: [], capo: 0, program: 0, staves: [{ clef: "neutral" }], content: { b1: { "0:1": [{ at: "1/2", value: 4, dots: 0, notes: { p36: {} } }] } } },
     ],
   };
   const doc = jsonToDoc(json);
   const read = docToJson(doc);
   expect(read.bars.map((bar) => bar.id)).toEqual(["b2", "b1"]);
   expect(read.parts.map((part) => part.id)).toEqual(["keys", "drums"]);
-  expect(read.parts[1]!.content.b1).toEqual({ "0:0": [], "0:1": [{ id: "k", value: 4, dots: 0, notes: { p36: {} } }] });
+  expect(read.parts[1]!.content.b1).toEqual({ "0:0": [], "0:1": [{ at: "1/2", value: 4, dots: 0, notes: { p36: {} } }] });
   const voices = (partId: string, barId: string) => [...contentOf(partsOf(doc).get(partId)!).get(barId)!.keys()].sort();
   expect(voices("keys", "b1")).toEqual(["0:0", "0:1", "1:0", "1:1"]);
   expect(voices("drums", "b2")).toEqual(["0:0", "0:1"]);
+  // A beat is stored under its position, which it does not hold again; an empty voice is there to write in.
+  const drums = contentOf(partsOf(doc).get("drums")!).get("b1")!;
+  expect([...drums.get("0:1")!.keys()]).toEqual(["1/2"]);
+  expect(drums.get("0:1")!.get("1/2")!.has("at")).toBe(false);
+  expect(drums.get("0:0")).toBeInstanceOf(Y.Map);
 });
 
 test("a score written into a document that held one takes its place, title, bars and parts", () => {

@@ -18,18 +18,18 @@ const props = defineProps<{
   maxLength: number;
   label: string;
 }>();
-/** Closed: with what is typed, saved, or with null, left without saving. */
-const emit = defineEmits<{ close: [text: string | null] }>();
+/** Closed: with what is typed, saved, or with null, left without saving; `left`: for another field or button, which has the keyboard now. */
+const emit = defineEmits<{ close: [text: string | null, left: boolean] }>();
 
 const input = ref<HTMLInputElement>();
 const value = ref(props.initial);
 /** Saved or left: a blur that follows is not another way out. */
 let closed = false;
 
-function close(text: string | null): void {
+function close(text: string | null, left = false): void {
   if (closed) return;
   closed = true;
-  emit("close", text);
+  emit("close", text, left);
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -59,7 +59,7 @@ onMounted(() => {
     :style="{ left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` }"
     @keydown="onKey"
     @pointerdown.stop
-    @blur="close(null)"
+    @blur="close(null, $event.relatedTarget !== null)"
   />
 </template>
 
@@ -77,5 +77,7 @@ onMounted(() => {
   color: var(--text);
   font: inherit;
   font-size: 0.875rem;
+  /* Unlike the score under it. */
+  user-select: text;
 }
 </style>

@@ -14,7 +14,7 @@ const text = strings.score;
 const BAR = 3;
 
 
-/** From where the edit view starts (the first string of the first bar), to the append slot of the empty fourth bar. */
+/** From where the edit view starts (the first string of the first bar), to the empty fourth bar. */
 async function goToBar(page: Page): Promise<void> {
   for (let bar = 0; bar < BAR; bar++) await page.keyboard.press("ArrowRight");
 }
@@ -178,10 +178,10 @@ test("a Viewer made an Editor gets the score anew, to type in; an Owner who hand
   await expect(owner.getByRole("status").filter({ hasText: text.roleChanged(strings.home.roles.editor) })).toBeVisible({ timeout: 15_000 });
   await expect(owner.locator('[data-view="editable"]')).toBeVisible();
   await expect(owner.locator('[data-sync="synced"]')).toBeVisible();
-  // Past the beat the Viewer typed, to the append slot after it.
+  // Past the sixteenth the Viewer typed, to the rest after it.
   await goToBar(owner);
   await owner.keyboard.press("ArrowRight");
-  expect(await cursorOf(owner)).toMatchObject({ at: "after" });
+  expect(await cursorOf(owner)).toMatchObject({ at: "1/16" });
   await typeBeats(owner, [6]);
   await expect.poll(() => fretsOf(viewer), { timeout: 15_000 }).toEqual([1, 6]);
   expect(errors.flat()).toEqual([]);

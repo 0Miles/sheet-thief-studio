@@ -3,23 +3,25 @@ import {
   addPart,
   type BeatJSON,
   changeBeatAt,
+  changeLengthAt,
   createScore,
-  type Cursor,
   cursorAt,
   docToJson,
   DRUM_PIECES,
   durationStep,
   DYNAMICS,
   dynamicCycle,
+  extendSelection,
   flagsOf,
   insertBars,
-  insertBeat,
   type NoteJSON,
   type NoteValue,
+  placesOf,
+  positionKey,
   setFret,
   setKeySig,
   setLyric,
-  setNote,
+  addNotes,
   setRepeat,
   setSection,
   setText,
@@ -27,23 +29,17 @@ import {
   slapPopCycle,
   strokeCycle,
   toggleAnacrusis,
+  UNITS,
+  writeBeat,
 } from "@studio/score-model";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
-import { beatIdOf, beatOf, type Projection, projectScore, replaceBars, restsFilling } from "../src/projection";
+import { addressOf, beatOf, placeOf, type Projection, projectScore, replaceBars, timeOf } from "../src/projection";
+import { onBeat, write } from "./writing";
 
 const settings = new alphaTab.Settings();
 const { AccentuationType, BrushType, Duration, DynamicValue, KeySignatureType, NoteAccidentalMode, VibratoType } = alphaTab.model;
-
-function write(doc: Y.Doc, partId: string, barId: string, beats: [NoteValue, Record<string, NoteJSON>][]): Cursor {
-  let cursor = cursorAt(doc, partId, barId);
-  for (const [value, notes] of beats) {
-    cursor = insertBeat(doc, { ...cursor, at: "after" }, { value });
-    for (const [key, note] of Object.entries(notes)) setNote(doc, cursor, key, note);
-  }
-  return cursor;
-}
 
 /** Three bars (the last in 3/4) for a guitar, drums and keys; only the first bar has music. */
 function band() {
@@ -124,15 +120,15 @@ test("each staff of a part has the clef its `staves` give it: treble G2, bass F4
 test("a beat written on the second staff of a part, or in a second voice, is in its place there: the voice key decides the staff and the voice (#47)", () => {
   const { doc, barIds } = band();
   const piano = addPart(doc, { name: "Piano", kind: "pitched", staves: [{ clef: "treble" }, { clef: "bass" }] });
-  const low = setNote(doc, insertBeat(doc, { ...cursorAt(doc, piano, barIds[0]!), voice: "1:0" }, { value: 2 }), "n48", {});
-  const upper = setNote(doc, insertBeat(doc, { ...cursorAt(doc, piano, barIds[0]!), voice: "0:1" }, { value: 4 }), "n67", {});
+  const low = write(doc, piano, barIds[0]!, [[2, { n48: {} }]], "1:0");
+  const upper = write(doc, piano, barIds[0]!, [[4, { n67: {} }]], "0:1");
   const projection = projectScore(docToJson(doc), settings);
   const track = projection.score.tracks[3]!;
   expect(track.staves).toHaveLength(2);
-  expect(projection.addresses.get(low.beatId!)).toEqual({ track: 3, staff: 1, bar: 0, voice: 0, beat: 0 });
-  expect(projection.addresses.get(upper.beatId!)).toEqual({ track: 3, staff: 0, bar: 0, voice: 1, beat: 0 });
-  expect(beatOf(projection, low.beatId!)!.notes[0]!.realValue).toBe(48);
-  expect(beatOf(projection, upper.beatId!)!.notes[0]!.realValue).toBe(67);
+  expect(addressOf(projection, low)).toEqual({ track: 3, staff: 1, bar: 0, voice: 0, beat: 0 });
+  expect(addressOf(projection, upper)).toEqual({ track: 3, staff: 0, bar: 0, voice: 1, beat: 0 });
+  expect(beatOf(projection, low)!.notes[0]!.realValue).toBe(48);
+  expect(beatOf(projection, upper)!.notes[0]!.realValue).toBe(67);
   // The second voice of the first staff; the second staff has one voice only.
   expect(track.staves.map((staff) => staff.bars[0]!.voices.length)).toEqual([2, 1]);
 });
@@ -142,8 +138,8 @@ test("a bar replaced on a bass staff, or on a staff an octave down, keeps its cl
   const piano = addPart(doc, { name: "Piano", kind: "pitched", staves: [{ clef: "treble" }, { clef: "bass" }] });
   const guitar = addPart(doc, { name: "Guitar 8vb", kind: "pitched", staves: [{ clef: "treble-8vb" }] });
   const projection = projectScore(docToJson(doc), settings);
-  setNote(doc, insertBeat(doc, { ...cursorAt(doc, piano, barIds[1]!), voice: "1:0" }, { value: 4 }), "n43", {});
-  setNote(doc, insertBeat(doc, cursorAt(doc, guitar, barIds[1]!), { value: 4 }), "n52", {});
+  write(doc, piano, barIds[1]!, [[4, { n43: {} }]], "1:0");
+  write(doc, guitar, barIds[1]!, [[4, { n52: {} }]]);
   const json = docToJson(doc);
   expect(replaceBars(projection, json, [barIds[1]!], settings)).toBe(1);
   const whole = projectScore(json, settings);
@@ -186,38 +182,88 @@ test("strings count from the highest, drum pieces are articulation ids, pitches 
   expect(flat!.notes.find((note) => note.realValue === 72)!.accidentalMode).toBe(NoteAccidentalMode.ForceNatural);
 });
 
-test("an empty bar is a whole-bar rest and a short voice is completed with rests, in the projection only", () => {
+test("an empty bar is a whole-bar rest, and rests stand wherever nothing is written, in the projection only", () => {
   const { doc, barIds, guitar } = band();
+  // A quarter, an eighth rest, then nothing up to a note on the fourth quarter.
+  writeBeat(doc, { ...cursorAt(doc, guitar, barIds[0]!), at: "3/4" }, { value: 4 }, { s1: { fret: 1 } });
   const before = docToJson(doc);
   const projection = projectScore(before, settings);
   expect(voiceOf(projection, 0, 1)).toEqual([{ duration: Duration.Whole, dots: 0, rest: true, notes: [] }]);
-  // A quarter and an eighth rest are written; the eighth and the half that follow are filling.
   expect(voiceOf(projection, 0, 0).map((beat) => [beat.duration, beat.rest])).toEqual([
     [Duration.Quarter, false],
     [Duration.Eighth, true],
     [Duration.Eighth, true],
-    [Duration.Half, true],
+    [Duration.Quarter, true],
+    [Duration.Quarter, false],
   ]);
   expect(docToJson(doc)).toEqual(before);
-
-  // Only the beats of the score have an id; the filling has none.
-  const written = before.parts[0]!.content[barIds[0]!]!["0:0"]!;
-  const beats = projection.score.tracks[0]!.staves[0]!.bars[0]!.voices[0]!.beats;
-  expect(beats.map((beat) => beatIdOf(projection, beat))).toEqual([written[0]!.id, written[1]!.id, null, null]);
-  expect(beatOf(projection, written[1]!.id)).toBe(beats[1]);
-  expect(beatOf(projection, "gone")).toBeNull();
-  expect(projection.addresses.get(written[0]!.id)).toEqual({ track: 0, staff: 0, bar: 0, voice: 0, beat: 0 });
-  expect(guitar).toBe(projection.partIds[0]);
 });
 
-test("rests fill a voice with the longest values that may start where they stand", () => {
-  expect(restsFilling(0, 3840)).toEqual([1]);
-  expect(restsFilling(960, 3840)).toEqual([4, 2]);
-  expect(restsFilling(480, 3840)).toEqual([8, 4, 2]);
-  expect(restsFilling(1440, 2880)).toEqual([8, 4]);
-  expect(restsFilling(3840, 3840)).toEqual([]);
-  // After two notes of a triplet no plain rest fits: the voice is left short.
-  expect(restsFilling(640, 3840)).toEqual([]);
+test("every place of a voice, a rest nobody wrote too, has the beat that starts there, and each beat its place", () => {
+  const { doc, barIds, guitar } = band();
+  const projection = projectScore(docToJson(doc), settings);
+  const beats = projection.score.tracks[0]!.staves[0]!.bars[0]!.voices[0]!.beats;
+  const address = { partId: guitar, barId: barIds[0]!, voice: "0:0" };
+  const places = placesOf(doc, address);
+  expect(places).toEqual(["0", "1/4", "3/8", "1/2"]);
+  expect(places.map((at) => beatOf(projection, { ...address, at }))).toEqual(beats);
+  places.forEach((at, index) => {
+    expect(addressOf(projection, { ...address, at })).toEqual({ track: 0, staff: 0, bar: 0, voice: 0, beat: index });
+    expect(placeOf(projection, beats[index]!)).toEqual({ ...address, at });
+  });
+  // An empty bar: its one rest. No beat starts elsewhere, nor in a bar or a part that is not there.
+  expect(beatOf(projection, { ...address, barId: barIds[1]!, at: "0" })).toBe(projection.score.tracks[0]!.staves[0]!.bars[1]!.voices[0]!.beats[0]);
+  expect(beatOf(projection, { ...address, at: "1/8" })).toBeNull();
+  expect(beatOf(projection, { ...address, barId: "gone", at: "0" })).toBeNull();
+  expect(beatOf(projection, { ...address, partId: "gone", at: "0" })).toBeNull();
+});
+
+test("a second voice with nothing written in it has the places of the first voice of its staff, and what fills it none", () => {
+  const { doc, barIds, keys } = band();
+  // The second voice is there, for a note in the second bar.
+  write(doc, keys, barIds[1]!, [[4, { n67: {} }]], "0:1");
+  const projection = projectScore(docToJson(doc), settings);
+  const voices = projection.score.tracks[2]!.staves[0]!.bars[0]!.voices;
+  const second = { partId: keys, barId: barIds[0]!, voice: "0:1" };
+  expect(placesOf(doc, second)).toEqual(["0", "1/2"]);
+  expect(addressOf(projection, { ...second, at: "1/2" })).toEqual({ track: 2, staff: 0, bar: 0, voice: 0, beat: 1 });
+  expect(beatOf(projection, { ...second, at: "1/2" })).toBe(voices[0]!.beats[1]);
+  expect([voices[1]!.beats[0]!.isEmpty, placeOf(projection, voices[1]!.beats[0]!)]).toEqual([true, null]);
+});
+
+test("beats written one over another, as two members leave them, keep what comes after at its own time, drawn and played", () => {
+  const { doc, barIds } = band();
+  const json = docToJson(doc);
+  // A half over a quarter in the middle of it; the quarter after the half's end is on time.
+  json.parts[2]!.content[barIds[0]!] = {
+    "0:0": [
+      { at: "0", value: 2, dots: 0, notes: { n60: {} } },
+      { at: "1/4", value: 4, dots: 0, notes: { n62: {} } },
+      { at: "3/4", value: 4, dots: 0, notes: { n64: {} } },
+    ],
+  };
+  const beats = projectScore(json, settings).score.tracks[2]!.staves[0]!.bars[0]!.voices[0]!.beats;
+  const noted = beats.filter((beat) => !beat.isRest);
+  expect(noted.map((beat) => [beat.playbackStart, beat.displayStart])).toEqual([
+    [0, 0],
+    [960, 960],
+    [2880, 2880],
+  ]);
+  // The half is a half still, and sounds as one.
+  expect([noted[0]!.duration, noted[0]!.playbackDuration]).toEqual([Duration.Half, 1920]);
+});
+
+test("the beats of a septuplet start where its sevenths do, and fill it, though alphaTab's own come out some ticks short", () => {
+  const { doc, barIds } = band();
+  const json = docToJson(doc);
+  json.parts[2]!.content[barIds[0]!] = {
+    "0:0": Array.from({ length: 7 }, (_, index) => ({ at: positionKey((UNITS / 28) * index), value: 16, dots: 0, tuplet: { actual: 7, normal: 4, start: "0", end: "1/4" }, notes: { n60: {} } }) as const),
+  };
+  const projection = projectScore(json, settings);
+  const beats = projection.score.tracks[2]!.staves[0]!.bars[0]!.voices[0]!.beats;
+  expect(beats.slice(0, 8).map((beat) => beat.playbackStart)).toEqual([0, 137, 274, 411, 549, 686, 823, 960]);
+  for (const [index, beat] of beats.entries()) if (beats[index + 1]) expect(beat.playbackStart + beat.playbackDuration).toBe(beats[index + 1]!.playbackStart);
+  expect(beats.map((beat) => timeOf(projection, beat)?.tuplet ?? false).slice(0, 8)).toEqual([true, true, true, true, true, true, true, false]);
 });
 
 test("replacing the changed bars leaves the same model as projecting the whole score again", () => {
@@ -230,7 +276,7 @@ test("replacing the changed bars leaves the same model as projecting the whole s
     [8, { s2: { fret: 7 } }],
   ]);
   write(doc, drums, barIds[1]!, [[4, { p38: {} }]]);
-  changeBeatAt(doc, cursorAt(doc, keys, barIds[0]!), durationStep(1));
+  changeLengthAt(doc, cursorAt(doc, keys, barIds[0]!), durationStep(1));
   const json = docToJson(doc);
 
   expect(replaceBars(projection, json, [barIds[1]!, barIds[0]!], settings)).toBe(0);
@@ -238,8 +284,9 @@ test("replacing the changed bars leaves the same model as projecting the whole s
   for (const track of [0, 1, 2]) {
     for (const bar of [0, 1, 2]) expect(voiceOf(projection, track, bar)).toEqual(voiceOf(whole, track, bar));
   }
-  expect([...projection.addresses.entries()].sort()).toEqual([...whole.addresses.entries()].sort());
-  expect(beatOf(projection, end.beatId!)!.notes[0]!.fret).toBe(7);
+  expect([...projection.times.entries()].sort()).toEqual([...whole.times.entries()].sort());
+  expect(projection.json).toBe(json);
+  expect(beatOf(projection, end)!.notes[0]!.fret).toBe(7);
   // The other bars are the same objects, and the chain of beats runs through the new bar.
   expect(projection.score.tracks[0]!.staves[0]!.bars[2]).toBe(untouched);
   const replaced = projection.score.tracks[0]!.staves[0]!.bars[1]!;
@@ -316,10 +363,7 @@ test("the markings of a beat become its alphaTab fields: stroke the brush, slap,
     [8, chord],
     [8, chord],
   ]);
-  const on = (index: number) => {
-    const beatId = docToJson(doc).parts[0]!.content[barId!]!["0:0"]![index]!.id;
-    return { ...cursorAt(doc, guitar, barId!), beatId };
-  };
+  const on = (index: number) => onBeat(doc, cursorAt(doc, guitar, barId!), index);
   changeBeatAt(doc, on(1), strokeCycle);
   changeBeatAt(doc, on(2), strokeCycle);
   changeBeatAt(doc, on(2), strokeCycle);
@@ -359,8 +403,7 @@ test("a syllable becomes the beat's one line of lyrics, its - kept; an empty one
     [4, { n64: {} }],
     [4, { n65: {} }],
   ]);
-  const beatIds = docToJson(doc).parts[2]!.content[barIds[1]!]!["0:0"]!.map((beat) => beat.id);
-  const on = (index: number): Cursor => ({ ...cursorAt(doc, keys, barIds[1]!), beatId: beatIds[index]!, at: "on" });
+  const on = (index: number) => onBeat(doc, cursorAt(doc, keys, barIds[1]!), index);
   setLyric(doc, on(0), "Hel-");
   setLyric(doc, on(1), "lo");
   setLyric(doc, on(2), "");
@@ -477,11 +520,10 @@ test("rebuilding bars one change at a time draws the dynamics, and plays them, a
   let seed = 7919;
   const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
-  let ids = 0;
   /** Up to four quarters, most of them rests, some with a dynamic. */
   const beats = (): BeatJSON[] =>
-    Array.from({ length: Math.floor(random() * 5) }, () => {
-      const beat: BeatJSON = { id: `b${ids++}`, value: 4, dots: 0, notes: random() < 0.8 ? {} : { s3: { fret: 3 } } };
+    Array.from({ length: Math.floor(random() * 5) }, (_, index) => {
+      const beat: BeatJSON = { at: positionKey((UNITS / 4) * index), value: 4, dots: 0, notes: random() < 0.8 ? {} : { s3: { fret: 3 } } };
       if (random() < 0.3) beat.dynamic = pick(DYNAMICS);
       return beat;
     });
@@ -605,21 +647,20 @@ test("replacing a bar a link goes into, or out of, across a bar line, rebuilds t
     expect(linksIn(projection)).toEqual(linksIn(projectScore(json, settings)));
   };
   // A new fret where the link from the first bar lands: the first bar is rebuilt to go on to it.
-  setNote(doc, cursorAt(doc, guitar, barIds[1]!), "s3", { fret: 0, slideOut: "legato" });
+  addNotes(doc, cursorAt(doc, guitar, barIds[1]!), { s3: { fret: 0, slideOut: "legato" } });
   check(1, 0);
   expect(noteOf(projection, 0, 3)!.hammerPullDestination).toBe(noteOf(projection, 1, 0));
   // The note the second bar's slide goes on to is taken away, then put back: the second bar is
   // rebuilt each time, and so the first, whose link goes into it.
   const third = cursorAt(doc, guitar, barIds[2]!, 3);
-  setNote(doc, third, "s3", null);
+  setFret(doc, { ...third, line: 3 }, null);
   check(2, 0);
   expect(noteOf(projection, 1, 3)!.slideOutType).toBe(alphaTab.model.SlideOutType.None);
-  setNote(doc, third, "s3", { fret: 2 });
+  addNotes(doc, third, { s3: { fret: 2 } });
   check(2, 0);
   expect(noteOf(projection, 1, 3)!.slideTarget).toBe(noteOf(projection, 2, 0));
   // A link taken away: the bar it went into no longer goes on from it.
-  const beatId = docToJson(doc).parts[0]!.content[barIds[0]!]!["0:0"]![3]!.id;
-  setNote(doc, { ...cursorAt(doc, guitar, barIds[0]!, 3), beatId }, "s3", { fret: 4 });
+  addNotes(doc, onBeat(doc, cursorAt(doc, guitar, barIds[0]!, 3), 3), { s3: { fret: 4 } });
   check(0, 0);
   expect(noteOf(projection, 1, 0)!.hammerPullOrigin).toBeNull();
   // The last bar, which no link reaches, was never rebuilt.
@@ -692,7 +733,7 @@ test("the marks of the bars become their master bar fields: section, repeat star
   const at = (bar: number) => cursorAt(doc, guitar, barIds[bar]!);
   setSection(doc, at(0), "前奏");
   toggleAnacrusis(doc, at(0));
-  setRepeat(doc, at(1), { kind: "bars", partId: guitar, anchorBarId: barIds[1]!, focusBarId: barIds[2]! }, { times: 3 });
+  setRepeat(doc, at(1), extendSelection(null, at(1), at(2), "bar"), { times: 3 });
   setVoltas(doc, at(1), null, [1, 3]);
   setVoltas(doc, at(2), null, [2]);
   const { score } = projectScore(docToJson(doc), settings);
@@ -793,8 +834,8 @@ test("a change of the length of a pickup bar is not a replacement: where the bar
   const { doc, barIds, keys } = band();
   toggleAnacrusis(doc, cursorAt(doc, keys, barIds[0]!));
   const projection = projectScore(docToJson(doc), settings);
-  // The keys' first half becomes a quarter: the longest voice, and the bar, a quarter shorter.
-  changeBeatAt(doc, cursorAt(doc, keys, barIds[0]!), durationStep(1));
+  // The keys' second half becomes a quarter: the longest voice, and the bar, a quarter shorter.
+  changeLengthAt(doc, onBeat(doc, cursorAt(doc, keys, barIds[0]!), 1), durationStep(1));
   expect(replaceBars(projection, docToJson(doc), [barIds[0]!], settings)).toBeNull();
   // Projected again, any bar after it is replaced as before.
   write(doc, keys, barIds[1]!, [[4, { n60: {} }]]);

@@ -1,7 +1,7 @@
 // The phrases API (docs/spec/routes.md, 3.7; docs/spec/phrases.md, sections 4 and 5.1): my
 // library listed, filtered and searched; the revision every write counts; the 1 MB limit; and
 // nobody but the owner reaching a phrase.
-import { type BarsFragment, blankFragment, jsonBytes, MAX_FRAGMENT_BYTES, PART_PRESETS } from "@studio/score-model";
+import { type BarsFragment, barsFragmentSchema, blankFragment, fragmentToScore, jsonBytes, MAX_FRAGMENT_BYTES, PART_PRESETS } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
 import type { Sequelize } from "sequelize";
@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { createAccount } from "../src/accounts";
 import { buildApp } from "../src/app";
+import { Phrase } from "../src/db/models";
 import { COOKIE, fragmentOfAtLeast, freshDatabase, freshRedis, ORIGIN, sessionOf, testConfig } from "./support";
 
 const PASSWORD = "a password long enough";
@@ -104,6 +105,30 @@ test("a new phrase is read back as it was written, its revision 1, and is listed
       { id: expect.any(String), name: "鍵盤", kind: "pitched", stringCount: null, staffCount: 2, barCount: 1, updatedAt: expect.any(String), revision: 1 },
     ]),
   });
+});
+
+test("a phrase saved before bars were always full, as schema 1 let it, is read with its tuplets told, copied and saved as it was, and opens as a score", async () => {
+  const told: BarsFragment = {
+    kind: "fretted",
+    tuning: [...PART_PRESETS.guitar6.tuning],
+    bars: [
+      // Too short, its triplet not whole; then too long.
+      { timeSig: { numerator: 4, denominator: 4 }, voices: { "0:0": [{ value: 8, dots: 0, tuplet: { actual: 3, normal: 2, start: "0", end: "1/4" }, notes: { s1: { fret: 3 } } }, { value: 4, dots: 0, notes: { s2: { fret: 5, accent: true } } }] } },
+      { timeSig: { numerator: 2, denominator: 4 }, voices: { "0:0": [{ value: 2, dots: 0, notes: {} }, { value: 4, dots: 1, dynamic: "mf", notes: { s6: { fret: 0 } } }] } },
+    ],
+  };
+  // Its tuplet said its ratio only.
+  const fragment = JSON.parse(JSON.stringify(told), (key, value) => (key === "tuplet" ? { actual: 3, normal: 2 } : value)) as BarsFragment;
+  const { ownerId } = (await Phrase.findByPk(await createPhrase(anna, "別的")))!;
+  const { id } = await Phrase.create({ ownerId, name: "舊的", content: fragment, revision: 1, kind: "fretted", stringCount: 6, staffCount: null, barCount: 2 });
+
+  const read = await call("GET", `/api/phrases/${id}`, anna);
+  expect([read.statusCode, read.json().fragment]).toEqual([200, told]);
+  const score = fragmentToScore(barsFragmentSchema.parse(read.json().fragment));
+  expect(score.bars.map((bar) => score.parts[0]!.content[bar.id]!["0:0"]!.map(({ at }) => at))).toEqual([["0", "1/12"], ["0", "1/2"]]);
+
+  expect((await call("POST", `/api/phrases/${id}/duplicate`, anna)).statusCode).toBe(201);
+  expect((await call("PUT", `/api/phrases/${id}`, anna, { fragment, baseRevision: 1 })).json()).toEqual({ revision: 2 });
 });
 
 test("saving writes the whole fragment over the phrase and counts one more revision; a save or rename made from another revision is refused with 409", async () => {

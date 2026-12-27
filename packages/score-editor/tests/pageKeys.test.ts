@@ -1,49 +1,55 @@
-// The keys the page handles rather than the session: Space plays and pauses, F8 goes to the next
-// flag (docs/spec/keymap.md, section 2; docs/spec/playback.md, section 4; docs/spec/flags.md,
-// section 4).
-import { expect, test } from "vitest";
+// The keys the page handles rather than the session (docs/spec/keymap.md, sections 2 and 5):
+// Space plays and pauses, F7 to F10 open the panels, Shift+F8 goes to the next flag, F4 the
+// phrases, and on drums O the pads.
+import { describe, expect, test } from "vitest";
 
-import { type KeyPlatform, pageEffectOf } from "../src/index";
-import { keyOf, sessionOn } from "./support";
+import { type PageEffect, pageEffectOf } from "../src/index";
+import { INSTRUMENTS, keyOf, kindOf, member, PLATFORMS } from "./support";
 
-test.each<KeyPlatform>(["other", "mac"])("on %s, Space plays and pauses, whatever the part, and with a modifier it does not", (platform) => {
-  expect(pageEffectOf(keyOf("Space"), platform)).toBe("playPause");
-  expect(pageEffectOf(keyOf("Space", { shiftKey: true }), platform)).toBeNull();
-  expect(pageEffectOf(keyOf("Space", { ctrlKey: true }), platform)).toBeNull();
-  expect(pageEffectOf(keyOf("ArrowRight"), platform)).toBeNull();
-  expect(pageEffectOf(keyOf("5"), platform)).toBeNull();
+const PAGE_KEYS: [key: string, effect: PageEffect][] = [
+  ["Space", "playPause"],
+  ["F7", "partsPanel"],
+  ["F8", "properties"],
+  ["F9", "palette"],
+  ["F10", "mixer"],
+  ["Shift+F8", "nextFlag"],
+  ["F4", "phraseSidebar"],
+];
+
+describe.each(PLATFORMS)("on %s", (platform) => {
+  test.each(PAGE_KEYS)("%s is the page's %s on every kind of part and on none, and the session leaves it alone in both modes", (key, effect) => {
+    expect(pageEffectOf(keyOf(key, platform), platform)).toBe(effect);
+    for (const instrument of INSTRUMENTS) {
+      expect(pageEffectOf(keyOf(key, platform), platform, kindOf(instrument))).toBe(effect);
+      const { press, type, place, mode, shown } = member({ parts: [instrument], platform });
+      for (const before of ["Esc", "N"]) {
+        type(before);
+        const was = [place(), mode(), shown()];
+        expect(press(key)).toBe(false);
+        expect([place(), mode(), shown()]).toEqual(was);
+      }
+    }
+  });
+
+  test("O is the drum pads' where the cursor is on drums, and no key elsewhere", () => {
+    expect(pageEffectOf(keyOf("O", platform), platform, "percussion")).toBe("drumPads");
+    for (const kind of ["fretted", "pitched", null] as const) expect(pageEffectOf(keyOf("O", platform), platform, kind)).toBeNull();
+    expect(pageEffectOf(keyOf("O", platform), platform)).toBeNull();
+    for (const instrument of INSTRUMENTS) expect(member({ parts: [instrument], platform }).press("O")).toBe(false);
+  });
+
+  test("with another modifier they are not the page's, nor is a key of the score", () => {
+    for (const [key] of PAGE_KEYS.filter(([each]) => each !== "Shift+F8")) {
+      const plain = keyOf(key, platform);
+      if (key !== "F8") expect(pageEffectOf({ ...plain, shiftKey: true }, platform), key).toBeNull();
+      expect(pageEffectOf({ ...plain, ctrlKey: true }, platform), key).toBeNull();
+      expect(pageEffectOf({ ...plain, altKey: true }, platform), key).toBeNull();
+    }
+    for (const key of ["→", "5", "N", "Delete"]) expect(pageEffectOf(keyOf(key, platform), platform)).toBeNull();
+  });
 });
 
 test("the Space that ends a composition plays nothing", () => {
-  expect(pageEffectOf(keyOf("Space", { isComposing: true }), "other")).toBeNull();
-  expect(pageEffectOf(keyOf("Space", { keyCode: 229 }), "mac")).toBeNull();
-});
-
-test.each(["fretted", "percussion", "pitched"] as const)("the session leaves Space to the page on a %s part, and the cursor stays", (kind) => {
-  const { session, press } = sessionOn(kind);
-  const before = session.cursor;
-  expect(press("Space")).toBe(false);
-  expect(session.cursor).toEqual(before);
-});
-
-test.each<KeyPlatform>(["other", "mac"])("on %s, F8 goes to the next flag, with no modifier only, and the session leaves it to the page", (platform) => {
-  expect(pageEffectOf(keyOf("F8"), platform)).toBe("nextFlag");
-  expect(pageEffectOf(keyOf("F8", { shiftKey: true }), platform)).toBeNull();
-  for (const kind of ["fretted", "percussion", "pitched"] as const) {
-    const { session, press } = sessionOn(kind);
-    const before = session.cursor;
-    expect(press("F8")).toBe(false);
-    expect(session.cursor).toEqual(before);
-  }
-});
-
-test.each<KeyPlatform>(["other", "mac"])("on %s, F4 opens and closes the phrase sidebar, with no modifier only, and the session leaves it to the page", (platform) => {
-  expect(pageEffectOf(keyOf("F4"), platform)).toBe("phraseSidebar");
-  expect(pageEffectOf(keyOf("F4", { shiftKey: true }), platform)).toBeNull();
-  for (const kind of ["fretted", "percussion", "pitched"] as const) {
-    const { session, press } = sessionOn(kind);
-    const before = session.cursor;
-    expect(press("F4")).toBe(false);
-    expect(session.cursor).toEqual(before);
-  }
+  expect(pageEffectOf({ ...keyOf("Space"), isComposing: true }, "other")).toBeNull();
+  expect(pageEffectOf({ ...keyOf("Space"), keyCode: 229 }, "mac")).toBeNull();
 });

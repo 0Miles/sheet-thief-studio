@@ -1,10 +1,11 @@
 // Where alphaTab draws a dynamic (docs/spec/schema.md, section 8): only where the score writes one.
 import * as alphaTab from "@coderline/alphatab";
-import { addPart, changeBeatAt, createScore, type Cursor, cursorAt, docToJson, DYNAMICS, dynamicCycle, insertBars, insertBeat, type ScoreJSON, setFret } from "@studio/score-model";
+import { addPart, changeBeatAt, createScore, type Cursor, docToJson, dynamicCycle, DYNAMICS, insertBars, type ScoreJSON } from "@studio/score-model";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
 import { projectScore } from "../src/projection";
+import { write } from "./writing";
 
 /** alphaTab's dynamics glyphs (`DynamicsGlyph`) as its SVG writes them: the SMuFL code points 58656 to 58685, as entities. */
 const DYNAMIC_GLYPHS = /&#(?:5865[6-9]|586[67]\d|5868[0-5]);/g;
@@ -47,14 +48,7 @@ function guitar(marked: (doc: Y.Doc, beats: Cursor[]) => void = () => {}): Score
   createScore(doc, "Dynamics");
   const barIds = insertBars(doc, { after: null, count: 2 });
   const partId = addPart(doc, { name: "Guitar", kind: "fretted" });
-  const beats = barIds.flatMap((barId) => {
-    let cursor = cursorAt(doc, partId, barId);
-    return [0, 1, 2, 3].map(() => {
-      cursor = insertBeat(doc, { ...cursor, at: "after" }, { value: 4 });
-      setFret(doc, cursor, 3);
-      return cursor;
-    });
-  });
+  const beats = barIds.flatMap((barId) => [0, 1, 2, 3].map(() => write(doc, partId, barId, [[4, { s1: { fret: 3 } }]])));
   marked(doc, beats);
   return docToJson(doc);
 }
@@ -82,11 +76,9 @@ function written(parts: Record<string, string[]>[]): ScoreJSON {
     const partId = addPart(doc, { name: `Guitar ${index + 1}`, kind: "fretted" });
     for (const [voice, bars] of Object.entries(voices)) {
       bars.forEach((bar, barIndex) => {
-        let cursor: Cursor = { ...cursorAt(doc, partId, barIds[barIndex]!), voice, beatId: null, at: "after" };
         for (const token of bar.split(" ").filter(Boolean)) {
           const [, dynamic, kind] = /^([a-z]*)([x-])$/.exec(token)!;
-          cursor = insertBeat(doc, { ...cursor, at: "after" }, { value: 4 });
-          if (kind === "x") setFret(doc, cursor, 3);
+          const cursor = write(doc, partId, barIds[barIndex]!, [[4, kind === "x" ? { s1: { fret: 3 } } : {}]], voice);
           for (let step = (DYNAMICS as readonly string[]).indexOf(dynamic!); step >= 0; step--) changeBeatAt(doc, cursor, dynamicCycle);
         }
       });

@@ -36,7 +36,7 @@ const text = strings.versions;
 const path = `/api/scores/${props.id}/versions`;
 const MAX_NAME = versionLimits.name.max;
 /** The key that undoes a restore, back on the score. */
-const undoKey = keyNameOf("undo", keyPlatform());
+const undoKey = keyNameOf({ effect: "undo" }, null, keyPlatform());
 
 const details = ref<ScoreDetails | null>(null);
 const notFound = ref(false);
