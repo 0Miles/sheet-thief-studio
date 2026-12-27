@@ -7,7 +7,7 @@ Flag 是團譜裡不合規則、但系統不會自動修改的地方：只提醒
 | `kind` | 條件 | 適用的聲部 |
 |---|---|---|
 | `overfull` | 一條聲線裡有兩個拍點重疊（一個在前一個結束之前就開始），或有拍點超出小節結尾（弱起小節也照拍號）。一條聲線在一個小節裡最多一個 | 全部 |
-| `danglingTie` | 音符帶 `tie`，但「前一個音」不存在，或不是同一個音：fretted 看同一條弦、格號要相同；pitched 看同一個音高 | fretted、pitched（percussion 沒有 tie） |
+| `danglingTie` | 音符帶 `tie`，但「前一個音」不存在，或不是同一個音：fretted 看同一條弦、格號要相同；pitched 看同一個音高；percussion 看同一個鼓件 | 全部 |
 | `danglingLink` | 音符帶 `legato`，或 `slideOut` 是 `legato`、`shift`，但同一條弦上沒有「下一個音」 | fretted |
 | `invalidContent` | 讀不懂的節點，見 [`schema.md`](schema.md) 第 11 節 | 全部 |
 

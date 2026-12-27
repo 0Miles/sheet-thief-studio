@@ -14,7 +14,7 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { AppButton, AppConfirmDialog } from "@karyl-chan/ui";
 import { type ClosedNotice, type CollabTicket, type PhraseSummary, type Role, scoreDetails } from "@studio/contracts";
-import { createEditorSession, decideView, type EditorSession, textEntryEffectOf, type View } from "@studio/score-editor";
+import { createEditorSession, decideView, type EditorSession, type SessionHint, textEntryEffectOf, type View } from "@studio/score-editor";
 import {
   barsWithContent,
   canAddPart,
@@ -239,7 +239,7 @@ const flagMarks = shallowRef<FlagMark[]>([]);
 /** Where the next flag's key or button last took the cursor, while it is still there. */
 const flagStop = shallowRef<FlagStop | null>(null);
 /** What the session tells, and what the toolbar, the panels and the keys do with it. */
-const { presence, target, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents } = useEditorState({
+const { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents } = useEditorState({
   session: () => session,
   score,
   platform: keyPlatform(),
@@ -296,10 +296,10 @@ const reserved = shallowRef<Rect[]>([]);
 const editSession = (): EditorSession | undefined => (editing.value ? session : undefined);
 /** One's own cursor and selection over the score, and the boxes typed in over it. */
 const overlay = useEditorOverlay({ session: editSession, renderer: () => engine?.renderer, reserved: () => reserved.value, scroller, tell: say, focusScore });
-const { cursorRect, staffRect, selectionRects, structureRects, textEntry, onPropertiesFocus, closeText, lyrics } = overlay;
+const { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, onPropertiesFocus, closeText, lyrics } = overlay;
 const { request: lyricRequest, turn: lyricTurn, rect: lyricRect } = lyrics;
 /** The mouse on the score: a click selects, or in input mode writes the note shown under the pointer. */
-const { preview, onPointerdown, onPointermove, hidePreview, updatePreview } = useScorePointer({
+const { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePreview } = useScorePointer({
   session: editSession,
   renderer: () => engine?.renderer,
   score,
@@ -393,7 +393,7 @@ watch(propertiesOpen, (open) => {
 watch(
   drumPadsOpen,
   (open) => {
-    if (open && !isFollowing()) reveal(cursorRect.value);
+    if (open && !isFollowing()) reveal(overlay.shownRect());
   },
   { flush: "post" },
 );
@@ -821,6 +821,11 @@ function goToNextFlag(): void {
   session.moveTo(stop.cursor);
 }
 
+/** Tell the member why a command did nothing, or not all of it. */
+function tellHint(hint: SessionHint): void {
+  notice.value = text.hints[hint];
+}
+
 function startEditing(json: ScoreJSON): void {
   session = createEditorSession(doc, { platform: keyPlatform(), cursor: firstCursor(json, shown.value[0]), hidden: partsHidden(), readOnly: view.value === "readOnlyEdit" });
   follow(session);
@@ -830,7 +835,7 @@ function startEditing(json: ScoreJSON): void {
     placeCursor();
     cursorMoved();
     // While playback is followed, the page stays with it (a click moves the cursor where the member looks).
-    if (!isFollowing()) reveal(cursorRect.value);
+    if (!isFollowing()) reveal(overlay.shownRect());
   });
   session.onInput(() => {
     overlay.place();
@@ -840,9 +845,7 @@ function startEditing(json: ScoreJSON): void {
     const why = whyRefused(readOnlyBecause, mayChange());
     notice.value = why === "viewer" ? text.viewerCannotEdit : text.readOnly[why];
   });
-  session.onHint((hint) => {
-    notice.value = text.hints[hint];
-  });
+  session.onHint(tellHint);
   session.onEditText(overlay.openText);
   session.onEditLyric(lyrics.open);
   tellPresence();
@@ -862,7 +865,10 @@ function start(): void {
   }
   // The Read view of an Owner or an Editor (a device that cannot be typed on): a session with no
   // cursor, for a version restored here to be undone and done again by key (docs/spec/collab.md, 8.5).
-  if (mayChange() && readOnlyBecause === null) session = createEditorSession(doc, { platform: keyPlatform(), cursorless: true });
+  if (mayChange() && readOnlyBecause === null) {
+    session = createEditorSession(doc, { platform: keyPlatform(), cursorless: true });
+    session.onHint(tellHint);
+  }
   // Space plays and pauses in the Read view too.
   focusScore();
 }
@@ -1333,6 +1339,7 @@ onBeforeUnmount(() => {
         :aria-label="text.label"
         @keydown="onKey"
         @pointerdown="onPointerdown"
+        @dblclick="onDblclick"
         @pointermove="onPointermove"
         @pointerleave="hidePreview"
         @scroll.passive="onScoreScroll"
@@ -1426,7 +1433,7 @@ onBeforeUnmount(() => {
               :width="box.width"
               :height="box.height"
             />
-            <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :read-only="view === 'readOnlyEdit'" :preview="preview" />
+            <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :marks="markRects" :kind="mark?.kind" :read-only="view === 'readOnlyEdit'" :preview="preview" />
           </svg>
           <!-- The names are what members typed: text only, never markup. -->
           <template v-for="mark in peerMarks" :key="`tag-${mark.clientId}`">
@@ -1482,6 +1489,7 @@ onBeforeUnmount(() => {
         :platform="keyPlatform()"
         :selected="selected"
         :cursor="target"
+        :mark="mark"
         :bar="bar"
         editable
         :key-of="keyOf"

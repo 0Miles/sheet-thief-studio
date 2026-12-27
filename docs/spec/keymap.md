@@ -15,7 +15,7 @@
 - 修飾鍵要完全相符：組合裡沒有的修飾鍵，按著時不觸發。這也包括 Windows、Linux 的 `metaKey`（Windows 鍵）與 macOS 的 `ctrlKey`。`+` 就是 `Shift` 加 `=` 那個鍵，和 `=` 是兩個不同的鍵（升、還原）。
 - `event.isComposing` 為真的事件一律忽略。**補充**：`keyCode` 是 229 的事件也忽略。理由：Safari 在結束組字的那一次 keydown（例如用 `Enter` 或 `Space` 選字）送出的 `isComposing` 是 false、`keyCode` 是 229；不忽略的話，用注音打歌詞時，選字的 `Space` 會同時存入音節並跳到下一拍。這條也適用於第 6 節的文字輸入模式。
 - **AltGr**：歐系鍵盤用 `AltGr` 打出字元的鍵（`getModifierState("AltGraph")` 為真，而事件不帶 `ctrlKey` 與 `altKey`）不算快捷鍵。送出 `Ctrl+Alt` 的瀏覽器分不出來，照 `Ctrl+Alt` 比對；受影響的只有 `Ctrl+Alt+1`、`Ctrl+Alt+2`（第 2 節標待實測）。
-- 按住不放的自動重複（`event.repeat`），只有逐級的動作再做一次：移動與延伸選取、`↑` `↓`、`Alt+Shift+↑` `Alt+Shift+↓`、`Q` `W` 與加 `Shift` 的（`bindings.ts` 的 `repeat`）。其他的忽略，避免一次灌進一串音。
+- 按住不放的自動重複（`event.repeat`），只有逐級的動作再做一次：移動與延伸選取、`[` `]`、`↑` `↓`、`Alt+Shift+↑` `Alt+Shift+↓`、`Q` `W` 與加 `Shift` 的（`bindings.ts` 的 `repeat`）。其他的忽略，避免一次灌進一串音。
 - 焦點在文字輸入框（歌詞、`text`、面板的欄位）時，按鍵屬於輸入框，不是快捷鍵（`Esc`、`Enter` 等模式鍵除外，見第 6 節）。
 - **補充**（#197）：焦點在譜面捲動區裡的按鈕或其他互動元素（`button`、`a[href]`、`input`、`select`、`textarea`，或它們裡面的元素）上時，按鍵屬於那個元素，打譜的鍵、`Space` 與 `O` 都不處理：`Space`、`Enter` 觸發那個按鈕（「加小節」、譜面載入失敗時的「重試」），不播放、不開文字輸入框。功能鍵在整頁都有效（第 5 節）。按鈕做完事後焦點回到譜面，接著的鍵照常。編輯視圖與樂句編輯器共用同一個判斷（`apps/web/src/ownKeys.ts` 的 `hasOwnKeys`）。
 - 處理了的按鍵呼叫 `preventDefault()`。**例外**：`Mod+C`、`Mod+X`、`Mod+V` 不攔，讓瀏覽器觸發 `copy`、`cut`、`paste` 事件，剪貼簿的工作在那些事件裡做（[`phrases.md`](phrases.md)）。Windows 的舊組合 `Shift+Insert`（貼上）、`Shift+Delete`（剪下）也會觸發同樣的事件，照同樣的規則處理（補充）；Mac 沒有這兩個。
@@ -107,13 +107,14 @@
 | `Ctrl+Home` `Ctrl+End` | 譜的開頭、結尾 | | `Cmd+Home` `Cmd+End` |
 | `Home` `End` | 小節的頭、尾 | MuseScore 是頁首、頁尾 | 同左 |
 | `Alt+↑` `Alt+↓` | 和弦裡上一個、下一個音，再到相鄰的譜表 | | `Option+↑` `Option+↓` |
+| `[` `]` | 選取前一個、後一個記號：這一拍的音之後是它的記號，再到下一拍 | MuseScore 是 `Alt+←`、`Alt+→`：那是瀏覽器的上一頁、下一頁，macOS 上又是換小節 | 同左 |
 | `Shift+←` `Shift+→` | 延伸選取一個位置 | | 同左 |
 | `Ctrl+Shift+←` `Ctrl+Shift+→` | 延伸選取一個小節 | macOS 是 `Option+Shift` | `Option+Shift+←` `Option+Shift+→` |
 | `Shift+↑` `Shift+↓` | 延伸選取到上、下一個譜表 | | 同左 |
 | `Shift+Home` `Shift+End` | 延伸選取到小節的頭、尾 | MuseScore 是一行的頭、尾 | 同左 |
 | `Ctrl+Shift+Home` `Ctrl+Shift+End` | 延伸選取到譜的開頭、結尾 | | `Cmd+Shift+Home` `Cmd+Shift+End` |
 | `Ctrl+A` | 選取整份譜 | | `Cmd+A` |
-| `Delete` `Backspace` | 變成休止 | | 同左 |
+| `Delete` `Backspace` | 變成休止；選著記號時只拿掉那個記號 | | 同左 |
 | `Ctrl+Delete` `Ctrl+Backspace` | 刪除選取的小節 | 只刪整小節；MuseScore 還能刪掉小節的一部分 | `Cmd+Delete` `Cmd+Backspace` |
 | `Insert` | 在前面插入小節 | macOS：`Shift+I` | `Shift+I` |
 | `Ctrl+B` | 在譜尾加小節 | 待實測：Firefox 的書籤。備援：「＋小節」按鈕 | `Cmd+B` |
@@ -142,7 +143,7 @@
 
 ## 3. 記號與技巧
 
-有選取時，這些鍵作用在整個選取範圍（[`commands.md`](commands.md) 5.4）。三種聲部都有的 `Shift+S`（staccato）、`Shift+V`（accent）、`Shift+O`（marcato）、`S`（圓滑線）、`Shift+,` `Shift+.`（漸強、漸弱）、`/`（短倚音）、`Ctrl+D`（力度）、`T`（連結線）在第 2 節；鼓沒有 staccato 與連結線，按了不動。鼓的 ghost 在 4.2。
+有選取時，這些鍵作用在整個選取範圍（[`commands.md`](commands.md) 5.4）。三種聲部都有的 `Shift+S`（staccato）、`Shift+V`（accent）、`Shift+O`（marcato）、`S`（圓滑線）、`Shift+,` `Shift+.`（漸強、漸弱）、`/`（短倚音）、`Ctrl+D`（力度）、`T`（連結線）在第 2 節；鼓沒有 staccato，按了不動。鼓的 ghost 在 4.2。
 
 下面是弦樂聲部的技巧。MuseScore 沒有給大部分技巧預設鍵，用 `Shift`＋好記的字母：
 
@@ -271,7 +272,7 @@ Mac 上的 `Enter` 是 `Return`，`Delete` 是 `Fn+delete`（標著 `delete` 的
 - 音符工具列（`NoteToolbar.vue`，只在可編輯視圖）：輸入模式、時值、附點與雙附點、休止、連結線、升降還原、連音、聲線、復原、重做。
 - 記號面板、屬性面板與鼓墊（[`views.md`](views.md) 3.2）有所有的記號與技巧。
 - **沒有鍵、只有按鈕的**：雙附點、取消連音、fermata、短倚音以外的裝飾音、推弦的半音數、弦樂 TAB 的 tenuto、在游標小節之後插入小節、其餘 10 個鼓件，以及小節欄位（[`commands.md`](commands.md) 第 6 節）。
-- **沒有按鈕、只有鍵的**：移動游標與延伸選取的鍵（可以用滑鼠）、`Esc`、`Shift+Q` 與 `Shift+W`（可以用時值與附點的按鈕）、`R`（可以複製再貼上）、`Alt+2`–`Alt+9`（可以用 `Shift`＋音名）、`Alt+Shift+↑` 與 `Alt+Shift+↓`、`Ctrl+K` 與 `Enter`、`Ctrl+L` 與 `Shift+Enter`（文字與歌詞也能在屬性面板改）、音名與格號（可以用滑鼠放）、鼓的 `↑` `↓`，以及剪貼簿的鍵（瀏覽器選單）。
+- **沒有按鈕、只有鍵的**：移動游標與延伸選取的鍵（可以用滑鼠）、`[` 與 `]`（可以點記號）、`Esc`、`Shift+Q` 與 `Shift+W`（可以用時值與附點的按鈕）、`R`（可以複製再貼上）、`Alt+2`–`Alt+9`（可以用 `Shift`＋音名）、`Alt+Shift+↑` 與 `Alt+Shift+↓`、`Ctrl+K` 與 `Enter`、`Ctrl+L` 與 `Shift+Enter`（文字與歌詞也能在屬性面板改）、音名與格號（可以用滑鼠放）、鼓的 `↑` `↓`，以及剪貼簿的鍵（瀏覽器選單）。
 - 按鈕的提示顯示這個平台的鍵，由第 1.3 節的 `keyNameOf` 產生，例如刪除小節在 Windows、Linux 是 `Ctrl+Delete`，在 Mac 是 `⌘⌫`。
 - 按鈕執行的是和鍵同一個動作（`EditorSession.run`），所以按下去的效果完全相同。
 - 譜尾：「＋小節」按鈕（同 `Ctrl+B`）。

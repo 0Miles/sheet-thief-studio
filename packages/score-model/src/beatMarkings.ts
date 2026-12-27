@@ -22,6 +22,7 @@ import {
   type NoteJSON,
   type PartKind,
   stringOfNoteKey,
+  type VoiceAddress,
 } from "./schema";
 import { placedIn, selectedVoices } from "./selected";
 import { nextOf, writable } from "./values";
@@ -122,6 +123,16 @@ export function changeBeatAt<D>(doc: Y.Doc, cursor: Cursor, change: BeatChange<D
   const after = drawn.after(placed.bar, placed.slot.at);
   writeBeats(doc, [{ placed, joined: !isRest(placed) && after !== undefined && !isRest(after) }], change);
   return cursor;
+}
+
+/** Change the beats at some places, one command, decided once from all of them: those a mark is on, so a slur can go on from each. */
+export function changeBeatsAt<D>(doc: Y.Doc, places: readonly (VoiceAddress & { at: string })[], change: BeatChange<D>): void {
+  const drawn = readDrawn(doc);
+  writeBeats(
+    doc,
+    places.flatMap((place) => drawn.at(place) ?? []).map((placed) => ({ placed, joined: true })),
+    change,
+  );
 }
 
 /**

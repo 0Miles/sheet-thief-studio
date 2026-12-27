@@ -104,7 +104,7 @@ test("a field reading does not know, nested as deep as a value may be, is ignore
     notesOf(doc, "0").set("s6", JSON.parse(`{"fret":3,"later":${nested(63)}}`));
     // A beat's field is a value of its own: 64 levels.
     beatOf(doc, "1/4").set("later", JSON.parse(nested(64)));
-    beatOf(doc, "1/4").set("tuplet", JSON.parse(`{"actual":3,"normal":2,"later":${nested(63)}}`));
+    beatOf(doc, "1/4").set("tuplet", JSON.parse(`{"actual":3,"normal":2,"start":"1/4","end":"3/4","later":${nested(63)}}`));
     barsOf(doc).get("b1")!.set("timeSig", JSON.parse(`{"numerator":3,"denominator":4,"later":${nested(63)}}`));
     partsOf(doc).get("gtr")!.set("staves", JSON.parse(`[{"clef":"tab","later":${nested(62)}}]`));
   });
@@ -113,7 +113,7 @@ test("a field reading does not know, nested as deep as a value may be, is ignore
   expect(score.bars[0]!.timeSig).toEqual({ numerator: 3, denominator: 4 });
   expect(score.parts[0]!.content.b1!["0:0"]).toEqual([
     { at: "0", value: 4, dots: 0, notes: { s6: { fret: 3 } } },
-    { at: "1/4", value: 4, dots: 0, tuplet: { actual: 3, normal: 2 }, notes: { s5: { fret: 5 } } },
+    { at: "1/4", value: 4, dots: 0, tuplet: { actual: 3, normal: 2, start: "1/4", end: "3/4" }, notes: { s5: { fret: 5 } } },
   ]);
   expect(JSON.stringify(notesOf(sides[1]!, "0").get("s6"))).toBe(`{"fret":3,"later":${nested(63)}}`);
 });
@@ -146,7 +146,7 @@ test("a value nested so deep that following it down would overflow the stack doe
   const deep = nested(20000);
   const doc = jsonToDoc(band());
   notesOf(doc, "1/4").set("s5", JSON.parse(`{"fret":5,"later":${deep}}`));
-  beatOf(doc, "0").set("tuplet", JSON.parse(`{"actual":3,"normal":2,"later":${deep}}`));
+  beatOf(doc, "0").set("tuplet", JSON.parse(`{"actual":3,"normal":2,"start":"0","end":"1/2","later":${deep}}`));
   partsOf(doc).get("gtr")!.set("staves", JSON.parse(`[${deep}]`));
   const { score, invalid } = readScore(doc);
   expect(score.parts[0]!.content.b1!["0:0"]).toEqual([{ at: "1/4", value: 4, dots: 0, notes: {} }]);

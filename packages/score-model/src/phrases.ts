@@ -5,8 +5,9 @@
 // score. Neither carries what the bars of a score share (tempo, key, repeats, sections) nor the capo.
 import { z } from "zod";
 
+import { grouped } from "./grouping";
 import { newId } from "./order";
-import { isPlain, lengthOf, positionKey, positionOf } from "./positions";
+import { barLength, isPlain, lengthOf, positionKey, positionOf } from "./positions";
 import {
   beatSchema,
   type BeatJSON,
@@ -23,12 +24,11 @@ import {
   SCHEMA_VERSION,
   type ScoreJSON,
   timeSigSchema,
+  tupletRatioSchema,
   voiceKey,
   voiceKeys,
 } from "./schema";
 import { beatsInTurn } from "./stretches";
-
-export { withoutPosition } from "./stretches";
 
 /** The largest fragment, serialized as JSON in UTF-8 (docs/spec/schema.md, section 13). */
 export const MAX_FRAGMENT_BYTES = 1024 * 1024;
@@ -38,8 +38,12 @@ function none<const Fields extends readonly string[]>(fields: Fields): { [Field 
   return Object.fromEntries(fields.map((field) => [field, z.never().optional()])) as { [Field in Fields[number]]: z.ZodOptional<z.ZodNever> };
 }
 
+/** A tuplet as a fragment may come: a phrase or a clipboard of an earlier version, and what the recognizer gives, say no more than the ratio. */
+const looseTupletSchema = tupletRatioSchema.and(z.object({ start: positionSchema.optional(), end: positionSchema.optional() }));
+
 /** A beat as a fragment holds it: anything a beat of a score has but its position, which it must not have, nor an id. */
-const fragmentBeatSchema = beatSchema.omit({ at: true }).extend(none(["id", "at"]));
+const fragmentBeatSchema = beatSchema.omit({ at: true }).extend({ ...none(["id", "at"]), tuplet: looseTupletSchema.optional() });
+/** The time of its tuplet counts from the start of its bar in a fragment of bars, from the start of the range in a range. */
 export type FragmentBeat = Omit<BeatJSON, "at">;
 
 /** A bar of a fragment: its time signature and its voices ("staff:voice" to beats); none of what the bars of a score share. */
@@ -82,7 +86,11 @@ export const barsFragmentSchema = z
       }
     });
   })
-  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`);
+  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`)
+  .transform((fragment) => ({
+    ...fragment,
+    bars: fragment.bars.map((bar) => ({ ...bar, voices: Object.fromEntries(Object.entries(bar.voices).map(([voice, beats]) => [voice, grouped(beats, barLength(bar.timeSig))])) })),
+  }));
 export type BarsFragment = z.infer<typeof barsFragmentSchema>;
 
 /**
@@ -100,7 +108,7 @@ const notOfRangeStaff = none(["id", "capo", "staves"]);
  * can start. A tuplet cut short, as old scores have them, may be among them: what comes after it is
  * there up to where it is made up for.
  */
-function timeOfVoice(beats: readonly FragmentBeat[]): number | undefined {
+function timeOfVoice(beats: readonly Parameters<typeof lengthOf>[0][]): number | undefined {
   const time = beats.reduce((sum, beat) => sum + lengthOf(beat), 0);
   return isPlain(time) ? time : undefined;
 }
@@ -141,7 +149,8 @@ export const rangeFragmentSchema = z
       });
     });
   })
-  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`);
+  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`)
+  .transform((fragment) => ({ ...fragment, staves: fragment.staves.map((staff) => ({ ...staff, voices: staff.voices.map((beats) => grouped(beats)) })) }));
 export type RangeFragment = z.infer<typeof rangeFragmentSchema>;
 
 /** What the clipboard may hold: either fragment, told apart by `kind`. */

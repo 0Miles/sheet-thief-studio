@@ -6,6 +6,8 @@
 
 片段不帶任何 id，也不帶拍點的位置：拍點依演奏的順序一個接一個，放進團譜時才算出位置（`phrases.ts` 的 `inPlace`）。拍點的形狀同 [`schema.md`](schema.md) 第 6 節，只是沒有 `at`。
 
+連音的 `start`、`end` 從這段的開頭算起：小節段是那個小節的開頭，時間段是整段的開頭。讀進來的片段只有比例時（schema 1 時存的樂句、舊版本的剪貼簿、辨識的結果），zod schema 驗證後順便推出哪些拍點是一組（`grouped`），所以讀過的片段一律有 `start`、`end`；資料庫裡既有的樂句不必改寫。
+
 ### 1.1 小節段（樂句的內容，也是剪貼簿的一種）
 
 ```ts
@@ -22,7 +24,7 @@ interface BarsFragment {
 
 - 不帶 tempo、反覆、段落、capo、調號。
 - **沒寫東西的時間**：拍點之間的空白寫成休止拍點，否則後面的拍點會往前移；最後一個拍點之後的空白不寫（`stretches.ts` 的 `beatsInTurn`；遠在小節之外的拍點先拉近，見 [`schema.md`](schema.md) 第 1 節）。整條聲線沒寫過就是空陣列。重疊的拍點（overfull）一個接一個排，全部留著，放回去時超出小節。
-- 這個形狀和 schema 1 時相同，所以樂句庫裡既有的樂句不必遷移；拍點不滿一個小節的舊樂句照樣打得開，不足的部分就是休止。
+- schema 1 時存的樂句只差在連音沒有 `start`、`end`（上面），所以樂句庫裡既有的樂句不必遷移；拍點不滿一個小節的舊樂句照樣打得開，不足的部分就是休止。
 - **補充**：`bars` 至少 1 個；聲線鍵的範圍規則同 [`schema.md`](schema.md) 第 5 節；percussion 不帶 `tuning` 也不帶 `staves`。
 - **補充**（#53）：片段帶了不該有的欄位就驗證失敗，不是略過：片段的 `id`、`capo`、別的種類才有的 `tuning` 或 `staves`、時間段才有的 `length`；小節的 `id`、`tempo`、`keySig`、`repeatStart`、`repeatEnd`、`voltas`、`section`、`anacrusis`；拍點的 `id`、`at`。其他不認得的欄位照 [`schema.md`](schema.md) 第 9 節的規則忽略（解析後不保留），讓加法的改動不必升剪貼簿的版本。
 - **補充**（#53）：zod schema 是 `score-model` 的 `barsFragmentSchema`、`rangeFragmentSchema`、`fragmentSchema`（`src/phrases.ts`），1 MB 的上限也在裡面檢查。

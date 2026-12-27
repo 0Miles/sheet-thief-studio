@@ -8,6 +8,7 @@ import {
   clipboardText,
   type Cursor,
   cursorAt,
+  cursorOfMark,
   deletePart,
   type DropRefusal,
   type Dropped,
@@ -24,6 +25,8 @@ import {
   type KeySignature,
   LOCAL,
   lyricAt,
+  type Mark,
+  markNow,
   movePart,
   onNote,
   type PartPresetId,
@@ -55,6 +58,7 @@ import {
   settleCursor,
   settleSelection,
   setVoltas,
+  startLine,
   startOfScore,
   sungBeatFrom,
   type TimeSignature,
@@ -135,6 +139,13 @@ export interface EditorSession {
    */
   readonly selection: Selection | null;
   /**
+   * The mark this member selected (`selectMark`), the cursor on its first beat; null for none
+   * (docs/spec/commands.md, 4.1). What Delete takes away. It ends with a move, Esc, a click elsewhere,
+   * input mode, or a command that does not work on it, and once it is gone, whoever took it. The
+   * others are not told of it.
+   */
+  readonly mark: Mark | null;
+  /**
    * What a mark, a panel or the text of a beat works on while nothing is selected, and so what a
    * page is to show of it (docs/spec/commands.md, section 1): in input mode the beat just written,
    * though the cursor went on from it; else the cursor. Null without one.
@@ -162,7 +173,7 @@ export interface EditorSession {
   /** Called each time either changes. */
   onHistory(listener: (state: HistoryState) => void): () => void;
   presence(): LocalPresence;
-  /** Called with the presence each time the cursor or the selection changes, or `target` alone. */
+  /** Called with the presence each time the cursor or the selection changes, or `target` or `mark` alone. */
   onPresence(listener: (presence: LocalPresence) => void): () => void;
   /**
    * Handle a key at the cursor. True when it is one of the session's keys: the shell then calls
@@ -182,6 +193,8 @@ export interface EditorSession {
    * Selecting leaves input mode. Never changes the score; never a cursor in a `cursorless` session.
    */
   moveTo(cursor: Cursor | null, options?: { extend?: boolean; bar?: boolean }): void;
+  /** Select a mark of the score (a click on one), ending the selection and input mode. False, nothing done, when it is not there. Never changes the score. */
+  selectMark(mark: Mark): boolean;
   /**
    * Put a note with the mouse in input mode, one command: on the string of `cursor.line` the fret
    * typed last (0 before any), on a staff the note of that line in the key or with the accidental
@@ -239,7 +252,7 @@ export interface EditorSession {
    * The clipboard (docs/spec/commands.md, 5.6; docs/spec/phrases.md, section 2): the shell calls
    * these from the DOM's copy, cut and paste events and writes or reads their `text/plain`.
    */
-  /** The clipboard's text of the selection (a fragment of its beats or bars), without one of the note the cursor is on, or that was just written; null where there is none. Changes nothing, read-only too. */
+  /** The clipboard's text of the selection (a fragment of its beats or bars), without one of the note the cursor is on, or that was just written; null where there is none, and with a mark selected. Changes nothing, read-only too. */
   copy(): string | null;
   /**
    * Copy, and take away what was copied as Delete does, one command, one undo step; the selection stays.
@@ -353,6 +366,12 @@ function listeners<Told extends unknown[]>() {
   };
 }
 
+/** What changes notes, adds some or writes others: with a mark selected their keys do nothing. A button says what it is for. */
+const OF_NOTES: ReadonlySet<EditorAction["effect"]> = new Set([
+  ...(["duration", "dots", "shorter", "longer", "shorterDotted", "longerDotted", "tuplet", "voice", "rest", "repeat"] as const),
+  ...(["fretDigit", "pitch", "drum", "interval", "up", "down", "octaveUp", "octaveDown", "stepUp", "stepDown", "stringUp", "stringDown", "respell", "accidental"] as const),
+]);
+
 /** What is typed next where nothing is selected. */
 const FIRST_INPUT: InputState = { mode: "normal", value: 4, dots: 0, accidental: null };
 
@@ -362,6 +381,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
   const start = cursorless ? null : from && onNote(doc, from);
   let cursor = start;
   let selection: Selection | null = null;
+  let mark: Mark | null = null;
   let input: InputState = { ...FIRST_INPUT, ...(start && durationAt(doc, start)) };
   let typed: Typed | null = null;
   let lastDigit: TypedDigit | null = null;
@@ -421,10 +441,14 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
 
   /** Put the cursor, the selection and the mode there, and tell of what changed. */
   function putAt(next: Outcome): void {
-    const at = cursorless || next.cursor === null ? null : onPage(next.cursor);
+    let at = cursorless || next.cursor === null ? null : onPage(next.cursor);
     const selected = cursorless || next.selection === null || at !== next.cursor ? null : selectionOnPage(next.selection);
     const held = { ...input, ...next.input };
     if (at === null || selected !== null) held.mode = "normal";
+    // A mark in a part the page does not show has gone from it, as the cursor has.
+    const there = next.mark != null && at !== null && at === next.cursor && selected === null && held.mode === "normal" ? markNow(docToJson(doc), next.mark) : null;
+    // One that starts elsewhere now (a slur another member made longer) takes the cursor there.
+    if (there !== null && at !== null && !samePlace(there, at)) at = cursorOfMark(doc, there, at.line);
     // In normal mode the place is what is selected: the next note is as long as that.
     if (held.mode === "normal") Object.assign(held, { accidental: null }, at && durationAt(doc, at));
     const kept = next.typed === undefined ? typed : next.typed;
@@ -435,10 +459,11 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
       stranded = false;
       lines.set(at.partId, at.line);
     } else if (cursor !== null) stranded = true;
-    const left = !same(at, cursor) || !same(selected, selection);
+    const left = !same(at, cursor) || !same(selected, selection) || !same(there, mark);
     const turned = !same(held, input);
     cursor = at;
     selection = selected;
+    mark = there;
     if (turned) input = held;
     const target = targetNow();
     const moved = !same(target, targeted);
@@ -463,7 +488,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     if (running) return;
     const at = restored(cursor);
     const kept = apart && at !== null && isApart(at);
-    putAt({ cursor: at && input.mode === "normal" && !kept ? onNote(doc, at) : at, selection: selection && settleSelection(doc, selection) });
+    putAt({ cursor: at && input.mode === "normal" && !kept ? onNote(doc, at) : at, selection: selection && settleSelection(doc, selection), mark });
     apart = kept;
   };
   doc.on("afterTransaction", settle);
@@ -477,15 +502,15 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
   /** A structural command that changes bars where they are (a time signature, a tempo, a key, a repeat…): the cursor and the selection stay. */
   const onBars =
     (change: (at: Cursor, selected: Selection | null) => boolean) =>
-    ({ cursor: at, selection: selected }: Here): Command => ({
+    ({ cursor: at, selection: selected, mark: on }: Here): Command => ({
       changes: true,
-      run: () => (change(at, selected) ? { cursor: at, selection: selected && settleSelection(doc, selected) } : { cursor: at, selection: selected, done: false }),
+      run: () => (change(at, selected) ? { cursor: at, selection: selected && settleSelection(doc, selected), mark: on } : { cursor: at, selection: selected, mark: on, done: false }),
     });
 
   /**
    * A setting of a part or of the score (docs/spec/commands.md, section 7): it needs no cursor.
-   * The cursor settles where it is, at the start of the score once its part is deleted; the
-   * selection ends. Refused, the member is told why when there is something to tell.
+   * The cursor settles where it is, at the start of the score once its part is deleted, with the
+   * mark selected; the selection ends. Refused, the member is told why when there is something to tell.
    */
   const setting = (change: () => boolean | string | null): boolean =>
     execute({
@@ -496,8 +521,8 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
         if (refusal) hinted.tell(result);
         const at = restored(cursor);
         // Anything but a refusal or a value out of range is done: `addPresetPart` gives the new part's id.
-        if (refusal || result === false || result === null) return { cursor: at, selection: selection && settleSelection(doc, selection), done: false };
-        return { cursor: at, selection: null };
+        if (refusal || result === false || result === null) return { cursor: at, selection: selection && settleSelection(doc, selection), mark, done: false };
+        return { cursor: at, selection: null, mark };
       },
     });
 
@@ -510,8 +535,8 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
       refuse();
       return false;
     }
-    const before = cursor && { cursor, typed };
-    let next: Outcome = { cursor, selection };
+    const before = cursor && { cursor, typed, mark };
+    let next: Outcome = { cursor, selection, mark };
     const run = (): void => {
       running = true;
       try {
@@ -528,7 +553,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
         if (before === null || cursor === null) return null;
         // A step that began input mode, or was typed in it, is one typing goes back to, on both sides of it.
         const typing = input.mode === "input";
-        return { before: { ...before, typing }, after: { cursor, typed, typing } };
+        return { before: { ...before, typing }, after: { cursor, typed, mark, typing } };
       });
     }
     if (next.digit !== undefined && cursor !== null) lastDigit = { digit: next.digit, at: now(), cursor, selection };
@@ -545,7 +570,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
 
   /** Run a command chosen by where typing is; none without a cursor. */
   function runHere(choose: (here: Here) => Command): boolean {
-    return execute(cursor && choose({ cursor, selection, input, typed, digit: pendingDigit() }));
+    return execute(cursor && choose({ cursor, selection, mark, input, typed, digit: pendingDigit() }));
   }
 
   /** What an action does now, by its key and by its button. */
@@ -566,7 +591,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
       run: () => {
         const given = command(here.cursor);
         result = given;
-        return typeof given === "string" ? { cursor: here.cursor, selection: here.selection, done: false } : after(here.cursor, given as Exclude<T, string>);
+        return typeof given === "string" ? { cursor: here.cursor, selection: here.selection, mark: here.mark, done: false } : after(here.cursor, given as Exclude<T, string>);
       },
     }));
     return result;
@@ -580,8 +605,9 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     );
   }
 
-  /** What a copy takes: the selection, else the note Delete would take (`targetOf`). */
+  /** What a copy takes: the selection, else the note Delete would take (`targetOf`); not a mark by itself, which has no place in a score without its beat. */
   function taken(): Fragment | undefined {
+    if (mark !== null) return undefined;
     if (selection !== null) return fragmentOfSelection(doc, selection);
     return cursor === null ? undefined : fragmentOfNote(doc, targetBeats(doc, cursor, typed, input));
   }
@@ -593,11 +619,14 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     get selection() {
       return selection;
     },
+    get mark() {
+      return mark;
+    },
     get target() {
       return targetNow();
     },
     get tied() {
-      return cursor !== null && input.mode === "normal" && isTied(doc, cursor, selection);
+      return mark?.kind === "tie" || (cursor !== null && input.mode === "normal" && isTied(doc, cursor, selection));
     },
     hide(partIds) {
       if (partIds.join() === hidden.join()) return;
@@ -626,6 +655,8 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
       const { action } = binding;
       // Without a cursor, only what can bring one back runs (undo, redo, a bar added): any other key is left alone.
       if (cursor === null && (commands.withoutCursor(action) === null || (cursorless && action.effect === "appendBar"))) return false;
+      // With a mark selected no key changes its note, which is not what is shown as selected.
+      if (mark !== null && OF_NOTES.has(action.effect)) return true;
       // Held down, only what goes step by step runs again; the repeats of the others are still not the browser's.
       if (key.repeat !== true || binding.repeat) run(action);
       return true;
@@ -644,6 +675,14 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
       const extended = extend && from !== null ? extendSelection(selection, from, to, bar ? "bar" : "beat") : null;
       putAt({ cursor: to, selection: extended ?? (bar ? selectBars(to) : null), typed: null });
     },
+    selectMark(next) {
+      lastDigit = null;
+      const there = markNow(docToJson(doc), next);
+      const at = there && cursorOfMark(doc, there, lines.get(there.partId) ?? startLine(kindAt(doc, there)));
+      if (at === null) return false;
+      putAt({ cursor: at, selection: null, mark: there, typed: null, input: { mode: "normal" } });
+      return mark !== null;
+    },
     placeNote(cursorThere, options = {}) {
       if (readOnly) refuse();
       if (input.mode === "normal") return false;
@@ -661,7 +700,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
       // Not a key: a digit typed before it waits for no second one.
       lastDigit = null;
       if (!setText(doc, at, text)) return false;
-      putAt({ cursor, selection: selection && settleSelection(doc, selection) });
+      putAt({ cursor, selection: selection && settleSelection(doc, selection), mark });
       return true;
     },
     setLyric(at, lyric) {
@@ -672,7 +711,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
       // Not a key: a digit typed before it waits for no second one.
       lastDigit = null;
       if (!setLyric(doc, at, lyric)) return false;
-      putAt({ cursor, selection: selection && settleSelection(doc, selection) });
+      putAt({ cursor, selection: selection && settleSelection(doc, selection), mark });
       return true;
     },
     onEditLyric: lyricAsked.add,

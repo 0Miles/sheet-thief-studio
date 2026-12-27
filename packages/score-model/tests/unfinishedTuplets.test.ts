@@ -2,30 +2,35 @@
 // came after it then started between the positions plain beats have (docs/adr/0007). Old scores and
 // old phrases hold such bars; members editing at once leave some too. What is not in the tuplet is
 // never lost with it, and nothing goes past the bar for its sake.
+import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 
 import {
   changeLengthAt,
   changeLengths,
   type Cursor,
+  deleteSelection,
   docToJson,
   flagsOf,
   fragmentOfBars,
   fragmentOfRange,
   fragmentToScore,
+  lengthTo,
   makeTupletAt,
   migrateDoc,
   moveByBeat,
   pasteRange,
   placesOf,
+  readScore,
   removeTuplet,
   repeatAt,
+  scaleLengths,
   setFret,
   writeBeat,
   writeTied,
 } from "../src/index";
-import { EIGHTH, editing, fret, HALF, over, QUARTER, typeNotes } from "./editing";
+import { EIGHTH, editing, fret, HALF, over, QUARTER, typeNotes, WHOLE } from "./editing";
 import { docV1, guitarV1 } from "./fixtures/scoreV1";
 import { accepted, beatsOf, drawn, transactionsOf } from "./support";
 
@@ -96,10 +101,10 @@ describe("removing a tuplet", () => {
     const { doc, at, stored, shown } = editing({ bars: 1 });
     typeNotes(doc, at("0"), [fret(1), fret(2), fret(3), fret(4)]);
     makeTupletAt(doc, at("0"), QUARTER, 3);
-    stored().get("0")!.set("value", 2);
-    stored().delete("1/4");
+    // One made its first beat longer, over the second, which the other wrote on.
+    stored().get("0")!.set("value", 4);
     expect(removeTuplet(doc, at("0"))).toBe(true);
-    expect(shown()).toBe("s1=1/2 s1=3/4 s1=4/4");
+    expect(shown()).toBe("s1=1/4 s1=2/4 s1=3/4 s1=4/4");
   });
 });
 
@@ -210,3 +215,53 @@ describe("copying", () => {
   });
 });
 
+
+describe("beats that say a tuplet they cannot be of", () => {
+  /** A bar of triplet eighths, each where it says and of the time it says, from `start` to `end`. */
+  function saying(...beats: [at: string, start: string, end: string][]) {
+    const made = editing();
+    beats.forEach(([position, start, end], index) => {
+      const fields = { value: 8, dots: 0, tuplet: { ...TRIPLET, start, end }, notes: new Y.Map(Object.entries(fret(index))) };
+      made.stored().set(position, new Y.Map<unknown>(Object.entries(fields)));
+    });
+    return made;
+  }
+
+  test.each<[string, Parameters<typeof saying>, drawn: string]>([
+    ["that starts where no plain beat can", [["0", "1/12", "1/3"], ["1/12", "1/12", "1/3"], ["1/6", "1/12", "1/3"]], "s1=0/8t s1=1/8t s1=2/8t _/4 _/2"],
+    ["that is over before it", [["1/4", "0", "1/4"], ["1/3", "0", "1/4"], ["5/12", "0", "1/4"]], "_/4 s1=0/8t s1=1/8t s1=2/8t _/2"],
+    ["that ends where it starts, or before", [["0", "0", "0"], ["1/12", "1/4", "0"], ["1/6", "1/4", "0"]], "s1=0/8t s1=1/8t s1=2/8t _/4 _/2"],
+  ])("one %s: each is read as it stands, unflagged, and written over as any other", (_, beats, shown) => {
+    const made = saying(...beats);
+    expect(made.shown()).toBe(`${shown} | `);
+    expect(readScore(made.doc)).toMatchObject({ invalid: [] });
+    writeBeat(made.doc, made.at("0"), WHOLE, fret(9));
+    expect(made.shown()).toBe("s1=9/1 | ");
+  });
+
+  test("whatever they say, no command and nothing that reads them throws", () => {
+    const place = fc.constantFrom("0", "1/12", "1/8", "1/6", "1/4", "1/3", "5/12", "1/2", "2/3", "7/8", "1", "9/4");
+    fc.assert(
+      fc.property(fc.uniqueArray(fc.tuple(place, place, place), { minLength: 1, maxLength: 5, selector: ([at]) => at }), place, (beats, where) => {
+        const { doc, at } = saying(...beats);
+        const everything = over(at("0"), at("0", { bar: 1 }));
+        for (const change of [
+          () => writeBeat(doc, at(where), EIGHTH, fret(9)),
+          () => removeTuplet(doc, at(where)),
+          () => makeTupletAt(doc, at(where), QUARTER, 3),
+          () => changeLengthAt(doc, at(where), HALF),
+          () => repeatAt(doc, at(where), null),
+          () => fragmentOfRange(docToJson(doc), everything),
+          () => scaleLengths(doc, everything, lengthTo(QUARTER)),
+          () => deleteSelection(doc, everything, at(where)),
+        ]) {
+          change();
+          flagsOf(docToJson(doc));
+          drawn(doc, at("0"));
+          moveByBeat(doc, at(where), 1);
+        }
+      }),
+      { numRuns: 200 },
+    );
+  }, 60_000);
+});

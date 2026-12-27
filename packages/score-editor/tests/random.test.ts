@@ -3,8 +3,8 @@
 // reads with every bar as long as it is to be, the cursor and the selection stand on places that
 // are there, those listening were told, and undo goes back through what was done one command at a
 // time. The seeds are fixed: a run that failed fails again.
-import { barLength, docToJson, drawnBeatAt, filledBeats, flagsOf, lengthOf, MAX_FRET, placesOf, positionOf, readScore, scoreSchema, settleCursor, settleSelection } from "@studio/score-model";
-import { expect, test } from "vitest";
+import { barLength, cursorAt, docToJson, drawnBeatAt, filledBeats, fillMissingContent, flagsOf, isPlain, lengthOf, MAX_FRET, newId, placesOf, positionOf, readMarks, readScore, sameTuplet, type ScoreJSON, scoreSchema, settleCursor, settleSelection } from "@studio/score-model";
+import { expect, test, vi } from "vitest";
 import type * as Y from "yjs";
 
 import { type EditorAction, type InputState, KEY_BINDINGS, type LocalPresence, TWO_DIGIT_WINDOW } from "../src/index";
@@ -76,14 +76,32 @@ function expectSound(doc: Y.Doc, { short = false } = {}): void {
   }
 }
 
-/** The cursor and the selection stand where there is something, and normal mode says what is selected. */
+/** Every tuplet has the time it says to itself, between two positions plain beats start at: so one command takes it away. */
+function expectWholeTuplets({ parts }: ScoreJSON): void {
+  for (const beats of parts.flatMap(({ content }) => Object.values(content).flatMap((voices) => Object.values(voices)))) {
+    const spans = beats.map((beat) => ({ tuplet: beat.tuplet, at: positionOf(beat.at)!, end: positionOf(beat.at)! + lengthOf(beat) }));
+    for (const { tuplet } of spans) {
+      if (tuplet === undefined) continue;
+      const [from, to] = [positionOf(tuplet.start)!, positionOf(tuplet.end)!];
+      const ofIt = ({ tuplet: its, at, end }: (typeof spans)[number]) => sameTuplet(its, tuplet) && at >= from && end <= to;
+      expect([isPlain(from), isPlain(to), spans.filter(({ at, end }) => at < to && end > from).every(ofIt), spans.every((span) => !sameTuplet(span.tuplet, tuplet) || ofIt(span))], JSON.stringify(beats)).toEqual([true, true, true, true]);
+    }
+  }
+}
+
+/** The cursor, the selection and the mark selected stand where there is something, and normal mode says what is selected. */
 function expectSettled({ doc, session }: Member): void {
-  const { cursor, selection, input } = session;
+  const { cursor, selection, mark, input } = session;
   expect(cursor).not.toBeNull();
   expect(settleCursor(doc, cursor!)).toEqual(cursor);
   if (selection !== null) {
     expect(settleSelection(doc, selection)).toEqual(selection);
     expect(input.mode).toBe("normal");
+  }
+  if (mark !== null) {
+    expect(readMarks(docToJson(doc)).now(mark)).toEqual(mark);
+    expect([selection, input.mode]).toEqual([null, "normal"]);
+    expect(cursor).toMatchObject({ partId: mark.partId, barId: mark.barId, voice: mark.voice, at: mark.at });
   }
   if (input.mode === "normal") {
     expect(input.accidental).toBeNull();
@@ -94,7 +112,7 @@ function expectSettled({ doc, session }: Member): void {
 
 /** A member who does one thing after another at random; `did` is told what each was, after it. */
 function wander(mine: Member, random: () => number, steps: number, did: (what: string) => void): void {
-  const { session, doc, clock, at, parts } = mine;
+  const { session, doc, clock } = mine;
   const pick = <T>(all: readonly T[]): T => all[Math.floor(random() * all.length)]!;
   let clipboard: string | null = null;
   const contextOf = () => {
@@ -115,7 +133,7 @@ function wander(mine: Member, random: () => number, steps: number, did: (what: s
       session.run(action);
       did(JSON.stringify(action));
     } else if (chance < 0.93) {
-      const { barId, voice, partId, line } = random() < 0.3 ? { ...at("0", { part: Math.floor(random() * parts.length) }), barId: session.cursor!.barId } : session.cursor!;
+      const { barId, voice, partId, line } = random() < 0.3 ? cursorAt(doc, pick(mine.json().parts).id, session.cursor!.barId) : session.cursor!;
       session.moveTo({ partId, barId, voice, line, at: pick(placesOf(doc, { partId, barId, voice })) }, { extend: random() < 0.4, bar: random() < 0.2 });
       did("click");
     } else if (chance < 0.97) {
@@ -135,9 +153,24 @@ function wander(mine: Member, random: () => number, steps: number, did: (what: s
   }
 }
 
+/** What ids are made with, here and on a page. */
+declare const crypto: { getRandomValues(into: ArrayBufferView): ArrayBufferView };
+
+/** Ids, and with them where ordering keys fall, the same for the same seed too: they are made of random bytes, drawn many at a time. */
+function seedIds(random: () => number): void {
+  let drawn = false;
+  vi.spyOn(crypto, "getRandomValues").mockImplementation((into) => {
+    new Uint8Array(into.buffer, into.byteOffset, into.byteLength).forEach((_, index, all) => (all[index] = Math.floor(random() * 256)));
+    drawn = true;
+    return into;
+  });
+  while (!drawn) newId();
+}
+
 /** Run it, and say with which seed and after what it failed. */
 function tracked(seed: number, run: (trail: string[]) => void): void {
   const trail: string[] = [];
+  seedIds(randomOf(seed));
   try {
     run(trail);
   } catch (error) {
@@ -209,6 +242,7 @@ test.each(Object.entries(SCORES))("on %s, whatever is done leaves a score that r
 
         expect({ canUndo: session.canUndo, canRedo: session.canRedo }).toEqual({ canUndo: before.length > 0, canRedo: after.length > 0 });
         expectSound(doc);
+        expectWholeTuplets(mine.json());
         expectSettled(mine);
         expect(presence).toEqual(session.presence());
         expect(input).toEqual(session.input);
@@ -227,6 +261,8 @@ test.each(Object.entries(SCORES))("on %s, whatever is done leaves a score that r
       for (let step = 0; step < steps + after.length; step++) session.run({ effect: "redo" });
       expect(read()).toBe(end);
       expect(session.canRedo).toBe(false);
+      // There is no other member.
+      expect(mine.hints).not.toContain("othersWrote");
     });
   }
 }, 120_000);
@@ -260,6 +296,17 @@ test("two members typing and undoing at once in one score end with the same one,
   }
 }, 120_000);
 
+/** Undone and done again with nothing written in between, it is the same score. */
+function expectThereAndBack({ session, json }: Member, random: () => number): void {
+  const before = json();
+  for (let back = Math.ceil(random() * 5); back > 0; back--) session.run({ effect: "undo" });
+  for (let step = 0; session.canRedo; step++) {
+    expect(step).toBeLessThan(10);
+    session.run({ effect: "redo" });
+  }
+  expect(json()).toEqual(before);
+}
+
 test("two members taking turns, each seeing what the other did, leave every bar just full, whatever they undo and do again", () => {
   for (const [name, options] of Object.entries(SCORES)) {
     for (let seed = 1; seed <= RUNS; seed++) {
@@ -278,17 +325,10 @@ test("two members taking turns, each seeing what the other did, leave every bar 
           expect(theirs.json()).toEqual(mine.json());
           expectSound(mine.doc, { short: true });
           for (const one of [mine, theirs]) expectSettled(one);
-          // Undone and done again with nothing written in between, it is the same score.
           if (random() < 0.1 && !each.session.canRedo) {
-            const before = mine.json();
-            for (let back = Math.ceil(random() * 5); back > 0; back--) each.session.run({ effect: "undo" });
-            for (let step = 0; each.session.canRedo; step++) {
-              expect(step).toBeLessThan(10);
-              each.session.run({ effect: "redo" });
-            }
             trail.push(`${name}: ${who} undo and redo`);
+            expectThereAndBack(each, random);
             theirs.sync();
-            expect(mine.json()).toEqual(before);
           }
         }
         // Nothing they took from one another stands in the way of the steps before it.
@@ -303,4 +343,134 @@ test("two members taking turns, each seeing what the other did, leave every bar 
       });
     }
   }
+}, 120_000);
+
+/** What says how notes go together, not what is written; and the pickup, which only the first bar is read as. */
+const NOT_WRITTEN: readonly string[] = ["anacrusis", "value", "dots", "tuplet", "slur", "hairpin", "grace"];
+
+/**
+ * What is written in a score, each thing under where it is: the fields of its bars and parts, the
+ * notes, and the marks on beats. A note tied on to goes with the one before it: `tiedOn` gives those,
+ * without their ties.
+ */
+function writtenIn({ bars, parts }: ScoreJSON, tiedOn = false): Map<string, string> {
+  const written = new Map<string, string>();
+  const put = (where: string, fields: object) => {
+    for (const [name, value] of Object.entries(fields)) if (!NOT_WRITTEN.includes(name)) written.set(`${where}/${name}`, JSON.stringify(value));
+  };
+  for (const { id, ...fields } of bars) if (!tiedOn) put(id, fields);
+  for (const { id, content, ...fields } of parts) {
+    if (!tiedOn) put(id, fields);
+    for (const [barId, voices] of Object.entries(content)) {
+      for (const [voice, beats] of Object.entries(voices)) {
+        for (const { at, notes, ...marks } of beats) {
+          if (!tiedOn) put([id, barId, voice, at].join("/"), marks);
+          put([id, barId, voice, at, "notes"].join("/"), Object.fromEntries(Object.entries(notes).flatMap(([key, { tie, ...note }]) => (Boolean(tie) === tiedOn ? [[key, note]] : []))));
+        }
+      }
+    }
+  }
+  return written;
+}
+
+const idsIn = ({ bars, parts }: ScoreJSON): Set<string> => new Set([...bars, ...parts].map(({ id }) => id));
+
+/** A command on the bars or the parts as a whole, at random; the versions are of this score, earlier on. */
+function restructure({ session, json }: Member, random: () => number, versions: ScoreJSON[]): string {
+  const pick = <T>(all: readonly T[]): T => all[Math.floor(random() * all.length)]!;
+  // One's part undone after the other deleted the rest: there is none.
+  if (json().parts.length === 0) return String(session.addPart("vocals"));
+  const { id, kind } = pick(json().parts);
+  const commands: Record<string, () => unknown> = {
+    "add part": () => session.addPart(pick(["guitar6", "vocals", "keys", "drums"])),
+    "delete part": () => session.deletePart(id),
+    "move part": () => session.movePart(id, null),
+    "name part": () => session.setPartName(id, pick(["甲", "乙", "丙"])),
+    capo: () => kind === "fretted" && session.setCapo(id, pick([1, 2, 3])),
+    "insert bar": () => session.insertBar(pick(["before", "after"])),
+    "append bar": () => session.appendBar(),
+    "delete bars": () => session.deleteBars(),
+    tempo: () => session.setTempo(pick([90, 100, 110])),
+    section: () => session.setSection(pick(["A", "B", null])),
+    pickup: () => session.toggleAnacrusis(),
+    version: () => session.replaceScore(pick(versions)),
+  };
+  const name = pick(Object.keys(commands));
+  commands[name]!();
+  return name;
+}
+
+test("two members taking turns, who add, delete and restore bars and parts too: undo never removes what the other wrote last", () => {
+  let stayed = 0;
+  for (let seed = 1; seed <= 2 * RUNS; seed++) {
+    tracked(seed, (trail) => {
+      const mine = member({ bars: 3, parts: ["pitched", "fretted"], given: "C5/4 E5+G5/8. D5/16 F5/2" });
+      const theirs = another(mine);
+      const server = another(mine);
+      [mine, theirs, server].forEach(({ doc }, index) => (doc.clientID = index + 1));
+      const random = randomOf(seed + 3000);
+      const versions = [mine.json()];
+      /** Who wrote each thing, by a command of their own and not by undoing one. */
+      const writers = new Map<string, Set<Member>>();
+      /** What each took away by such a command, or what came since with a bar or a part brought back, whoever wrote it: done again, it goes again. */
+      const tookAway = new Map<Member, Set<string>>([mine, theirs].map((each) => [each, new Set()]));
+      for (let turn = 0; turn < 80; turn++) {
+        const [each, other, who] = random() < 0.5 ? ([mine, theirs, "mine"] as const) : ([theirs, mine, "theirs"] as const);
+        let before = writtenIn(each.json());
+        let tiedOn = writtenIn(each.json(), true);
+        let ids = idsIn(each.json());
+        /** After each command of the member: nothing the other wrote went with an undo, and what they wrote is theirs. */
+        const did = (what: string): void => {
+          trail.push(`${who} ${what}`);
+          const [idsThen, after] = [ids, writtenIn(each.json())];
+          // A note is that of whoever wrote it with a tie too: one that lost it to what was put before it reads the same.
+          const tiedAfter = writtenIn(each.json(), true);
+          const newIn = (now: Map<string, string>, then: Map<string, string>) => [...now].filter(([where, value]) => then.get(where) !== value).map((thing) => thing.join("="));
+          const [allBefore, allAfter] = [new Map([...before, ...tiedOn]), new Map([...after, ...tiedAfter])];
+          const [came, taken, gone] = [newIn(allAfter, allBefore), newIn(allBefore, allAfter), newIn(before, allAfter)];
+          /** Whether its part or its bar was not in the score before. */
+          const isWithNew = (thing: string): boolean => {
+            const [id, barId, voice] = thing.split("/");
+            return !idsThen.has(id!) || (voice !== undefined && !idsThen.has(barId!));
+          };
+          before = after;
+          tiedOn = tiedAfter;
+          ids = idsIn(each.json());
+          const redone = what === "Ctrl+KeyY" || what === "Ctrl+Shift+KeyZ";
+          if (redone || what === "Ctrl+KeyZ") {
+            const isTheOthers = (thing: string) => writers.get(thing)?.has(other) && !writers.get(thing)!.has(each) && !(redone && tookAway.get(each)!.has(thing));
+            expect(gone.filter(isTheOthers)).toEqual([]);
+            for (const thing of came.filter(isWithNew)) for (const again of tookAway.values()) again.add(thing);
+          } else {
+            for (const thing of came) writers.set(thing, (writers.get(thing) ?? new Set()).add(each));
+            for (const thing of taken) tookAway.get(each)!.add(thing);
+          }
+        };
+        // Where the other is, mostly: what one adds, the other writes in.
+        if (random() < 0.5 && other.session.cursor !== null) each.session.moveTo(other.session.cursor);
+        const chance = random();
+        if (chance < 0.4) {
+          const combo = chance < 0.3 ? "Ctrl+KeyZ" : "Ctrl+KeyY";
+          pressCombo(each, combo);
+          did(combo);
+        } else if (chance < 0.65) did(restructure(each, random, versions));
+        else if (each.session.cursor !== null) wander(each, random, 2, did);
+        if (random() < 0.1 && !each.session.canRedo) {
+          trail.push(`${who} undo and redo`);
+          expectThereAndBack(each, random);
+        }
+        theirs.sync();
+        server.receive();
+        fillMissingContent(server.doc);
+        server.send();
+        theirs.receive();
+        expect(theirs.json()).toEqual(mine.json());
+        expect(readScore(mine.doc).invalid).toEqual([]);
+        if (random() < 0.1) versions.push(mine.json());
+      }
+      stayed += [mine, theirs].flatMap(({ hints }) => hints).filter((hint) => hint === "othersWrote").length;
+    });
+  }
+  // The seeds come to it often enough.
+  expect(stayed).toBeGreaterThan(20);
 }, 120_000);

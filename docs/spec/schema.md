@@ -123,7 +123,7 @@ Y.Doc
 | `at` | 位置（第 1 節） | 全部；是聲線 `Y.Map` 的鍵，不另存成欄位 |
 | `value` | `1 \| 2 \| 4 \| 8 \| 16 \| 32 \| 64`（全音符的幾分之一） | 全部 |
 | `dots` | `0 \| 1 \| 2` | 全部 |
-| `tuplet?` | `{ actual, normal }`：`actual` 個音占 `normal` 個音的時間 | 全部 |
+| `tuplet?` | `{ actual, normal, start, end }`：`actual` 個音占 `normal` 個音的時間；這組連音在小節裡從 `start` 到 `end` 之前 | 全部 |
 | `notes` | `Y.Map<音符鍵, NoteJSON>`；空的表示休止 | 全部 |
 | `stroke?` | `"down" \| "up"` | fretted |
 | `slap?`、`pop?` | `true` | fretted |
@@ -135,8 +135,11 @@ Y.Doc
 | `slur?` | `true`：圓滑線從這個拍點連到同一條聲線的下一個拍點 | 全部 |
 | `grace?` | `{ type: "acciaccatura" \| "appoggiatura", notes }`：拍點前的一個裝飾和弦，至少一個音 | 全部 |
 
-- `tuplet`：`actual` integer 2–12、`normal` integer 1–12、兩者不相等（補充）。介面提供 2 到 9 連音，`normal` 由要分的時間算出（[`commands.md`](commands.md) 5.3）。
-- **連音沒有群組欄位**：每個拍點只有自己的 `tuplet`，一組從哪裡到哪裡由 `timedVoice.ts` 的 `tupletsIn` 推出。同一比例的拍點一個接一個，加起來等於 `actual` 個同一種音值時就是一組；長度都相同的要滿 `actual` 個：三個八分的 3:2 是一組，六個十六分的 6:4 也是一組，不是兩組；長短不一的到第一個這樣的長度為止：6:4 的四分、八分、四分、八分是兩組。前幾個先湊成較短的一組、但剩下的不成一組時，繼續到整組完整（[`commands.md`](commands.md) 5.3）。被截斷的一組（舊團譜或同時修改留下的），後面沒有別的東西時以休止補到它的結尾；補不成時只算它有的那幾個拍點。
+- `tuplet`：`actual` integer 2–12、`normal` integer 1–12、兩者不相等（補充）。`start`、`end` 是位置（第 1 節）。介面提供 2 到 9 連音，`normal` 由要分的時間算出（[`commands.md`](commands.md) 5.3）。
+- **一組連音由它的拍點各自記著**：`tuplet` 四個值都相同的相鄰拍點是同一組（`timedVoice.ts` 的 `sameTuplet`、`tupletsIn`），不從時值推測。所以兩組相鄰、比例相同的連音分得開，第一個拍點被改寫、或兩人同時寫同一組的不同位置時，剩下的拍點仍然知道自己的組。沒寫的時間照組的 `start`、`end` 補休止。
+  - 存起點與終點，不存單位音值：終點不必換算，整組可以是任何長度，例如加上附點的三連音占 3/8。
+  - 沒有記組的資料只有四種來源：schema 1（第 10 節）、匯入的檔案（[`import-export.md`](import-export.md) 2.2）、辨識的片段、舊的樂句與剪貼簿（[`phrases.md`](phrases.md) 1.1）。它們進來時由 `grouping.ts` 的 `grouped` 推出一次、寫進每個拍點，之後不再推測。
+  - 推測的規則：同一比例的拍點一個接一個，從不需要連音就到得了的位置開始，加起來等於 `normal` 個同一種音值時是一組。長度都相同的要滿 `actual` 個：六個十六分的 6:4 是一組，不是兩組；長短不一的到第一個這樣的長度為止。前幾個先湊成較短的一組、但剩下的不成一組時，繼續到整組完整。被截斷的一組，補到它該有的長度，最多到小節結尾。
 - 長度的單位是第 1 節的 `UNITS`（`positions.ts` 的 `lengthOf`、`barLength`）；附點倍數 1、1.5、1.75，連音乘 `normal / actual`。換成 alphaTab 的 tick（四分音符 960）只在 `score-render` 裡（`projection.ts` 的 `ticksInto`）。
 - **補上的休止**（`timedVoice.ts` 的 `filledBeats`）：畫、發聲、匯出、游標站的地方都用它。
   - 沒有任何拍點的聲線保持是空的：第一條聲線是整小節休止，第二條什麼都不畫。
@@ -198,7 +201,7 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 |---|---|---|---|
 | `fret?` | integer 0–36 | fretted；只有 `dead` 時可以省略 | `Note.fret`、`Note.string`（alphaTab 從最低弦數起：`弦數 − 弦 + 1`） |
 | `dead?` | `true` | fretted | `isDead` |
-| `tie?` | `true` | fretted、pitched | `isTieDestination` |
+| `tie?` | `true` | 全部 | `isTieDestination`；鼓連到前面同一個鼓件的音 |
 | `ghost?` | `true` | fretted、percussion | `isGhost` |
 | `accent?` | `true` | 全部 | `accentuated`：`Normal` |
 | `marcato?` | `true` | 全部 | `accentuated`：`Heavy` |
@@ -292,9 +295,10 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 - **測試**（M1a）：一份假的舊版 fixture（`schemaVersion: 0`）與一個只在測試裡註冊的 0 → 1 遷移，兩面都要測：`Y.Doc` 從舊狀態遷移後的 `docToJson`，等於 JSON 遷移後的結果。正式的遷移清單的測試在 `migrations.test.ts`，用一份 schema 1 的 fixture（`tests/fixtures/`）。
 - **目前的清單**（`migrations.ts` 的 `MIGRATIONS`）只有一步：
   - **1 → 2 `listsToPositions`**（`toPositions.ts`）：每條聲線的 `Y.Array` 換成 `Y.Map`，每個拍點的位置是它前面所有拍點的長度加起來。休止全部留著，超出小節的拍點留在超出的位置，畫面與聲音和遷移前相同。
+  - schema 1 的連音只有比例：哪些拍點是一組在這裡推出一次（第 6 節的 `grouped`），寫成 `start`、`end`，兩面相同。
   - schema 1 的規則在遷移裡另寫一份，不引用現在的 zod schema，之後改 schema 不影響它。
   - schema 1 讀取時略過的拍點不佔時間，也不帶過來。拍點裡讀不懂的音符照樣帶過來，因為改調弦可能讓它們又讀得懂。schema 1 的聲線若存成 `Y.Map`（當時讀不懂），換成空的聲線。
-  - 拍點的 `id` 去掉。schema 1 不認得、schema 2 有意義的欄位名（拍點的 `at`、`fermata`、`hairpin`、`slur`、`grace`，音符的 `tenuto`、`marcato`）不帶過來。
+  - 拍點的 `id` 去掉。schema 1 不認得、schema 2 有意義的欄位名（拍點的 `at`、`fermata`、`hairpin`、`slur`、`grace`，音符的 `tenuto`、`marcato`）不帶過來。鼓的 `tie` 也是 schema 2 才有意義，但 schema 1 的介面與匯入都不會寫出它，所以不另外處理。
   - 遷移當下還離線的舊分頁，重新連上後看到較新的版本就鎖住；它離線期間寫進舊 `Y.Array` 的拍點不帶過來（ADR 0007 的取捨），標題、小節這些欄位的修改照樣合併。舊分頁把 `schemaVersion` 改回 1 時怎麼辦，見 [`collab.md`](collab.md) 2.2。
 
 ## 11. 讀取時容錯
@@ -315,6 +319,7 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 - 聲線鍵超出範圍：該聲線略過，並標記。
 - 聲線的值不是 `Y.Map`（schema 2 文件裡的 `Y.Array` 也是）：該聲線略過，並標記 `voice`；伺服器之後把 `Y.Array` 換成 `Y.Map`（1.1）。
 - 拍點讀不懂，或它的鍵不是位置：略過該拍點（其他拍點照常讀），並標記 `beat`，Flag 的 `at` 是那個鍵。音符讀不懂：略過該音符，並標記。裝飾和弦的音符讀不懂：略過那個音，並標記 `beat.grace`；一個都讀不懂時整個裝飾和弦略過。
+- 連音的 `tuplet` 形狀對、但不成一組時，不略過也不標記：`start` 或 `end` 不是不需要連音就到得了的位置、拍點在這段時間之外、`end` 不在 `start` 之後，或這段時間裡有別的拍點（兩人同時寫，或其中一人復原時才會這樣）。這時只把記著相同 `tuplet` 的相鄰拍點自己的時間當成一組（`TupletGroup.whole` 是 false），不替它補休止到 `end`；時值仍照比例算。
 - 不認得的欄位：忽略，不標記（第 9 節）。
 - **補充**（#78）：文件裡的 JSON 值（音符、`tuplet`、`timeSig`、`keySig`、`staves`、`tuning` 等）只讀它自己的欄位，名為 `__proto__` 的欄位一律不算。理由：寫入者手上它是一個普通的鍵，其他成員經 lib0 `readAny` 解碼後它卻成了那個值的 prototype，zod 會讀到繼承來的欄位，各成員讀到的就不一樣。做法是所有讀取都經過 score-model 的 `parsePlain(schema, value)`（`docToJson`、`durationOf`、`staffCountOf`、`stringCountOf`、游標量小節長度都一樣）：先把值複製成只有自有欄位的物件，再交給 zod。
 - **補充**（#102，取代 #78 原本「更深的值落在不認得的欄位下照樣忽略」的寫法）：巢狀超過 `MAX_VALUE_DEPTH`（64 層，第 13 節）的值讀不懂，不論深度落在認得或不認得的欄位下，照上面各條標記（音符、拍點、`timeSig` 等）。`parsePlain` 的複製每一層都去掉 `__proto__`，最多走 65 層，所以巢狀再深（實測 20000 層）也不丟例外。拍點的欄位（`readBeatFields`、`durationOf`）各自是一個值，各自算深度（`parsePlainFields`：收集欄位那一層不算）；任一欄位超過上限，整個拍點讀不懂。上限內的不認得欄位照樣忽略、不標記、原樣保留。理由：lib0 的 `readAny` 解碼時每一層遞迴一次，幾千層的值寫入者讀得到，其他成員的 `Y.applyUpdate` 卻丟 `RangeError`，而且門檻隨瀏覽器的 stack 大小而不同；上限讓所有成員對「讀得懂」的判斷一致，伺服器也不放行、不送出這樣的值（[`collab.md`](collab.md) 第 2、9 節）。
@@ -370,7 +375,7 @@ interface BeatJSON {
   at: string; // 位置（第 1 節）
   value: 1 | 2 | 4 | 8 | 16 | 32 | 64;
   dots: 0 | 1 | 2;
-  tuplet?: { actual: number; normal: number };
+  tuplet?: { actual: number; normal: number; start: string; end: string };
   notes: Record<string, NoteJSON>;
   stroke?: "down" | "up";
   slap?: true;

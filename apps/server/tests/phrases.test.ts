@@ -107,22 +107,23 @@ test("a new phrase is read back as it was written, its revision 1, and is listed
   });
 });
 
-test("a phrase saved before bars were always full, as schema 1 let it, is read, copied and saved as it was, and opens as a score", async () => {
-  const triplet = { actual: 3, normal: 2 };
-  const fragment: BarsFragment = {
+test("a phrase saved before bars were always full, as schema 1 let it, is read with its tuplets told, copied and saved as it was, and opens as a score", async () => {
+  const told: BarsFragment = {
     kind: "fretted",
     tuning: [...PART_PRESETS.guitar6.tuning],
     bars: [
       // Too short, its triplet not whole; then too long.
-      { timeSig: { numerator: 4, denominator: 4 }, voices: { "0:0": [{ value: 8, dots: 0, tuplet: triplet, notes: { s1: { fret: 3 } } }, { value: 4, dots: 0, notes: { s2: { fret: 5, accent: true } } }] } },
+      { timeSig: { numerator: 4, denominator: 4 }, voices: { "0:0": [{ value: 8, dots: 0, tuplet: { actual: 3, normal: 2, start: "0", end: "1/4" }, notes: { s1: { fret: 3 } } }, { value: 4, dots: 0, notes: { s2: { fret: 5, accent: true } } }] } },
       { timeSig: { numerator: 2, denominator: 4 }, voices: { "0:0": [{ value: 2, dots: 0, notes: {} }, { value: 4, dots: 1, dynamic: "mf", notes: { s6: { fret: 0 } } }] } },
     ],
   };
+  // Its tuplet said its ratio only.
+  const fragment = JSON.parse(JSON.stringify(told), (key, value) => (key === "tuplet" ? { actual: 3, normal: 2 } : value)) as BarsFragment;
   const { ownerId } = (await Phrase.findByPk(await createPhrase(anna, "別的")))!;
   const { id } = await Phrase.create({ ownerId, name: "舊的", content: fragment, revision: 1, kind: "fretted", stringCount: 6, staffCount: null, barCount: 2 });
 
   const read = await call("GET", `/api/phrases/${id}`, anna);
-  expect([read.statusCode, read.json().fragment]).toEqual([200, fragment]);
+  expect([read.statusCode, read.json().fragment]).toEqual([200, told]);
   const score = fragmentToScore(barsFragmentSchema.parse(read.json().fragment));
   expect(score.bars.map((bar) => score.parts[0]!.content[bar.id]!["0:0"]!.map(({ at }) => at))).toEqual([["0", "1/12"], ["0", "1/2"]]);
 

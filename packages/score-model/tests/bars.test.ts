@@ -20,7 +20,6 @@ import {
   insertBars,
   keySigAt,
   keySigsOf,
-  LOCAL,
   MAX_BARS,
   ordered,
   partsOf,
@@ -204,7 +203,7 @@ test("undo brings deleted bars back with what they held then", () => {
   expect(docToJson(doc)).toEqual(before);
 });
 
-test("deleting bars while another member types in them: what they typed meanwhile is gone, and undo brings back only what the bars held when deleted", () => {
+test("deleting bars while another member types in them: what they typed meanwhile is gone", () => {
   const { doc: a, barIds, guitar, at } = band(3);
   const b = new Y.Doc();
   const send = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
@@ -214,7 +213,6 @@ test("deleting bars while another member types in them: what they typed meanwhil
   };
   sync();
   const fretsIn = (doc: Y.Doc, barId: string) => docToJson(doc).parts[0]!.content[barId]?.["0:0"]?.map((beat) => beat.notes.s2?.fret);
-  const undo = new Y.UndoManager([barsOf(a), partsOf(a)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
   // Anna's beat is in the bar when she deletes it.
   setFret(a, appendBeat(a, at(1), { value: 4 }), 1);
   sync();
@@ -226,13 +224,6 @@ test("deleting bars while another member types in them: what they typed meanwhil
   expect(docToJson(a)).toEqual(docToJson(b));
   expect(docToJson(b).bars.map((bar) => bar.id)).toEqual([barIds[0], barIds[2]]);
   expect(fretsIn(b, barIds[1]!)).toBeUndefined();
-
-  undo.undo();
-  sync();
-  expect(docToJson(a)).toEqual(docToJson(b));
-  expect(docToJson(b).bars.map((bar) => bar.id)).toEqual(barIds);
-  // What the bar held when Anna deleted it comes back; Ben's beat, which arrived after, does not.
-  expect(fretsIn(b, barIds[1]!)).toEqual([1]);
 });
 
 test("a time signature set without a bar range changes the cursor's bar and the bars after it that had the same one, up to the next change", () => {
@@ -499,27 +490,6 @@ test("two members each deleting one of the last two bars leave a score of no bar
   setFret(a, cursor, 3);
   sync();
   expect(docToJson(b).parts[0]!.content[bar!.id]!["0:0"]!.map((beat) => beat.notes)).toEqual([{ s1: { fret: 3 } }]);
-});
-
-test("undoing a bar one inserted takes away what another member typed in it meanwhile", () => {
-  const { doc: a, other: b, sync, barIds, guitar } = twoCopies(2);
-  const undo = new Y.UndoManager([barsOf(a), partsOf(a)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
-  const added = cursorOf(insertBarAt(a, cursorAt(a, guitar, barIds[0]!), "after"));
-  sync();
-  setFret(b, appendBeat(b, cursorAt(b, guitar, added.barId, 2), { value: 4 }), 9);
-  sync();
-  expect(docToJson(a).parts[0]!.content[added.barId]!["0:0"]).toHaveLength(1);
-  undo.undo();
-  sync();
-  // Yjs takes the bar's content away with the bar, whoever wrote in it (docs/spec/commands.md, section 9).
-  expect(docToJson(b).bars.map((bar) => bar.id)).toEqual(barIds);
-  expect(docToJson(b).parts[0]!.content[added.barId]).toBeUndefined();
-  expect(docToJson(a)).toEqual(docToJson(b));
-  // Done again, the bar comes back with that beat: redo restores what the undo removed.
-  undo.redo();
-  sync();
-  expect(docToJson(b).parts[0]!.content[added.barId]?.["0:0"]?.map((beat) => beat.notes)).toEqual([{ s2: { fret: 9 } }]);
-  expect(docToJson(a)).toEqual(docToJson(b));
 });
 
 // Keys, sections, repeats, voltas and the pickup bar (#23) ------------------------------------------

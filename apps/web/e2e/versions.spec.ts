@@ -9,7 +9,7 @@ import type { ScoreJSON } from "@studio/score-model";
 
 import { strings } from "../src/strings";
 import { ADMIN, EDITOR, OUTSIDER, VIEWER } from "./environment";
-import { cursorOf, drawn, firstStringFrets, loggedIn, openScore, pageErrors, scoreOf, seedScore, synced, TABLET, typeBeats } from "./pages";
+import { cursorOf, drawn, firstStringFrets, loggedIn, openScore, pageErrors, press, scoreOf, seedScore, synced, TABLET, typeBeats } from "./pages";
 import { expect, test } from "./test";
 
 const text = strings.versions;
@@ -204,6 +204,36 @@ test("an Editor on a device that cannot be typed on restores in the Read view, a
   expect(await cursorOf(tablet)).toBeNull();
   await tablet.keyboard.press("Control+y");
   await expect.poll(async () => fretsOf(await scoreOf(tablet))).toEqual([4]);
+  await synced(tablet);
+  expect(errors).toEqual([]);
+});
+
+test("a bar only the restored version has stays when the restore is undone in the Read view, once another member wrote in it, and the page says why", async ({ browser }) => {
+  const id = seedScore({ title: "平板提示", owner: ADMIN.username, members: [{ username: EDITOR.username, role: "editor" }] });
+  const owner = await loggedIn(browser, ADMIN);
+  await typeAndLeave(owner, id, [4], 0);
+  await openScore(owner, id);
+  const { bars } = await scoreOf(owner);
+  await press(owner, "Control+End", "Control+Delete");
+  await synced(owner);
+
+  const tablet = await loggedIn(browser, EDITOR, TABLET);
+  const errors = pageErrors(tablet);
+  await openScore(tablet, id);
+  expect((await scoreOf(tablet)).bars).toHaveLength(bars.length - 1);
+  await toVersions(tablet, id);
+  await tablet.locator("[data-version]").last().locator("[data-restore]").click();
+  await tablet.getByRole("dialog", { name: text.restore.title }).getByRole("button", { name: text.restore.confirm }).click();
+  await expect(tablet).toHaveURL(`/scores/${id}`);
+  await expect.poll(async () => (await scoreOf(owner)).bars.length).toBe(bars.length);
+
+  await press(owner, "Control+End", "7");
+  await synced(owner);
+  const last = async () => firstStringFrets(await scoreOf(tablet), 0, bars.length - 1);
+  await expect.poll(last).toEqual([7]);
+  await tablet.keyboard.press("Control+z");
+  await expect(tablet.locator(".score__notice")).toContainText(strings.score.hints.othersWrote);
+  expect(await last()).toEqual([7]);
   await synced(tablet);
   expect(errors).toEqual([]);
 });

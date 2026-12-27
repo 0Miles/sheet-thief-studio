@@ -106,11 +106,12 @@ test("with nothing selected it shows the length the next note would get", () => 
 
 test("what a kind of part has not is greyed out in its place, says why, and runs nothing", () => {
   const drums = mounted({ kind: "percussion" });
-  expect(drums.ids("[aria-disabled=true]")).toEqual(["tie", "sharp", "flat", "natural"]);
-  expect(drums.button("tie").title).toBe("連結線：鼓沒有連結線");
-  drums.button("tie").click();
+  expect(drums.ids("[aria-disabled=true]")).toEqual(["sharp", "flat", "natural"]);
+  expect(drums.button("sharp").title).toMatch(/：只有五線譜聲部能用$/);
   drums.button("sharp").click();
   expect(drums.ran).toEqual([]);
+  drums.button("tie").click();
+  expect(drums.ran).toEqual([{ effect: "tie" }]);
 
   const guitar = mounted({ kind: "fretted" });
   expect(guitar.ids("[aria-disabled=true]")).toEqual(["sharp", "flat", "natural", "voice-2"]);

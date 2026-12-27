@@ -29,10 +29,10 @@ describe("writing over what is there", () => {
     undoEach(session, shown, ["C5/2 C5/4 _/4 | "]);
   });
 
-  test("drums have no ties: what goes on past the barline is a rest", () => {
+  test("so is a piece of drums, tied to the same piece", () => {
     const { type, shown, place } = member({ parts: ["percussion"], given: "kick/2 kick/4" });
     type("N End 6 B");
-    expect(shown()).toBe("kick/2 kick/4 snare/4 | r/4 _/4 _/2");
+    expect(shown()).toBe("kick/2 kick/4 snare/4 | ~snare/4 _/4 _/2");
     expect(place()).toMatch(/^1:1\/4 /);
   });
 
@@ -267,6 +267,29 @@ describe("a length changed", () => {
     expect(shown()).toBe(was.replace("E5/8 _/2", "_/8 _/2"));
   });
 
+  test("a tuplet a dot longer is one of that length, which one command takes away again", () => {
+    const { type, shown, session, json, barIds } = staff();
+    type("N 5 Ctrl+3 C D E Esc Home Shift+→ Shift+→ Shift+W");
+    expect(shown()).toBe("C5/8.t3 D5/8.t3 E5/8.t3 _/8 _/2 | ");
+    expect(json().parts[0]!.content[barIds[0]!]!["0:0"]!.map(({ tuplet }) => tuplet)).toEqual(Array(3).fill({ actual: 3, normal: 2, start: "0", end: "3/8" }));
+    session.run({ effect: "removeTuplet" });
+    expect(shown()).toBe("C5/4. _/8 _/2 | ");
+  });
+
+  test.each<[string, Instrument, given: string, notes: string]>([
+    ["a staff", "pitched", "C5/4 D5/4 E5/2", "D E"],
+    ["drums", "percussion", "snare/4 snare/4 crash/2", "B B"],
+  ])("on %s a tuplet that would end where no plain beat starts stays as it is, and can be taken away", (_, part, given, notes) => {
+    const { type, shown, session } = member({ parts: [part], given });
+    type(`Ctrl+3 N 4 . ${notes} Esc Home Shift+→`);
+    const was = shown();
+    expect(was).toMatch(/^\S+\/8\.t3 \S+\/8\.t3 \S+\/4 /);
+    type("Shift+W Shift+Q");
+    expect(shown()).toBe(was);
+    session.run({ effect: "removeTuplet" });
+    expect(shown()).not.toContain("t3");
+  });
+
   test("every voice of the selection keeps in step", () => {
     const { type, shown, session, at } = member({ parts: ["grand"], given: (score) => { score.write("C5/4 D5/4 E5/2"); score.write("C4/8 D4/8 E4/4 F4/2", { voice: "1:0" }); } });
     session.moveTo(at("0"));
@@ -319,7 +342,7 @@ describe("tuplets", () => {
     const { type, shown, json, barIds } = staff();
     type("N 5 . Ctrl+2 C D");
     expect(shown()).toBe("C5/8t2 D5/8t2 _/8 _/2 | ");
-    expect(json().parts[0]!.content[barIds[0]!]!["0:0"]![0]!.tuplet).toEqual({ actual: 2, normal: 3 });
+    expect(json().parts[0]!.content[barIds[0]!]!["0:0"]![0]!.tuplet).toEqual({ actual: 2, normal: 3, start: "0", end: "3/8" });
   });
 
   test("in normal mode the beat selected is divided, its note the first of the tuplet; each of a selection", () => {
@@ -485,7 +508,7 @@ describe("R", () => {
   });
 });
 
-describe("a tuplet whose first beats last as long as a shorter one goes on until all of it is there", () => {
+describe("a tuplet is one from its start to its end, whatever its beats and whatever is beside it", () => {
   test.each<[Instrument, what: string, keys: string, filled: string, removed: string]>([
     ["pitched", "a quarter triplet of 8 16 16 4 4", "N 6 Ctrl+3 4 C 3 D E 5 F G", "C5/8t3 D5/16t3 E5/16t3 F5/4t3 G5/4t3", "C5/2"],
     ["pitched", "an eighth triplet of 16 32 32 8 8", "N 5 Ctrl+3 3 C 2 D E 4 F G", "C5/16t3 D5/32t3 E5/32t3 F5/8t3 G5/8t3", "C5/4"],
@@ -505,17 +528,18 @@ describe("a tuplet whose first beats last as long as a shorter one goes on until
     expect(mine.shown().startsWith(`${removed} _`)).toBe(true);
   });
 
-  test("beats that can be two whole tuplets are two", () => {
+  test("one whose beats could be two shorter ones too", () => {
     const mine = member({ parts: ["pitched"] });
     mine.type("N 5 Ctrl+3 4 C 3 D E 4 F Esc Home");
     expect(mine.shown()).toBe("C5/8t3 D5/16t3 E5/16t3 F5/8t3 _/4 _/2 | ");
     expect(mine.session.run({ effect: "removeTuplet" })).toBe(true);
-    expect(mine.shown()).toBe("C5/8 E5/16t3 F5/8t3 _/4 _/2 | ");
+    expect(mine.shown()).toBe("C5/4 _/4 _/2 | ");
   });
 
-  // Of unlike beats, the first length a tuplet can have is all of one: the member sees two brackets.
   describe.each<[string, MemberOptions["timeSig"], keys: string, filled: string, removed: string]>([
     ["two sextuplets of a quarter and an eighth", undefined, "N 5 Ctrl+6 5 C 4 C 5 Ctrl+6 5 D 4 D", "C5/4t6 C5/8t6 D5/4t6 D5/8t6", "C5/4 D5/4t6 D5/8t6"],
+    ["a sextuplet of a quarter and an eighth, and one of three eighths", undefined, "N 5 Ctrl+6 5 C 4 C 5 Ctrl+6 4 D D D", "C5/4t6 C5/8t6 D5/8t6 D5/8t6 D5/8t6", "C5/4 D5/8t6 D5/8t6 D5/8t6"],
+    ["two triplets of a quarter and an eighth, the second the other way round", undefined, "N 5 Ctrl+3 5 C 4 C 5 Ctrl+3 4 D 5 D", "C5/4t3 C5/8t3 D5/8t3 D5/4t3", "C5/4 D5/8t3 D5/4t3"],
     ["two quintuplets of an eighth and a dotted one", undefined, "N 5 Ctrl+5 4 C . C 5 Ctrl+5 4 D . D", "C5/8t5 C5/8.t5 D5/8t5 D5/8.t5", "C5/4 D5/8t5 D5/8.t5"],
     ["two septuplets of a quarter and a dotted eighth", undefined, "N 5 Ctrl+7 5 C 4 . C 5 Ctrl+7 5 D 4 . D", "C5/4t7 C5/8.t7 D5/4t7 D5/8.t7", "C5/4 D5/4t7 D5/8.t7"],
     ["a duplet of eighths, and one a quarter fills", { numerator: 6, denominator: 8 }, "N 5 . Ctrl+2 4 C C 5 . Ctrl+2 5 D", "C5/8t2 C5/8t2 D5/4t2", "C5/4. D5/4t2"],
@@ -551,7 +575,7 @@ describe("a tuplet whose first beats last as long as a shorter one goes on until
     expect(mine.shown()).toBe("E5/4. _/8 D5/4t6 D5/8t6 _/4 | ");
   });
 
-  test("six equal beats of a sextuplet are one, and so are beats of it that differ but leave no whole one after them", () => {
+  test("a sextuplet of six equal beats, or of ones that differ", () => {
     for (const keys of ["3 C C C D D D", "4 C 3 C 3 D D D", "3 C C C 4 D 3 D"]) {
       const mine = member({ parts: ["pitched"] });
       mine.type(`N 5 Ctrl+6 ${keys} Esc Ctrl+Home`);

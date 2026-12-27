@@ -67,7 +67,7 @@ const GROUPS = {
   },
   dynamics: ({ beats }) =>
     DYNAMICS.map((dynamic) => choice(`dynamic-${dynamic}`, { effect: "dynamic", dynamic }, { effect: "dynamic", dynamic: null }, beats?.fields.dynamic === dynamic, beats === null)),
-  ties: (selected) => (fits("tie", selected) ? [toggle("tie", { effect: "tie" }, selected.tied, selected.notes === null)] : []),
+  ties: ({ tied, notes }) => [toggle("tie", { effect: "tie" }, tied, notes === null)],
   articulations: (selected) =>
     ARTICULATIONS.filter((articulation) => fits(articulation, selected)).map((articulation: Articulation) =>
       toggle(articulation, { effect: "articulation", articulation }, onOff(selected.notes?.fields[articulation]), selected.notes === null),

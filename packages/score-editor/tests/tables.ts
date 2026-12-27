@@ -48,7 +48,7 @@ export const TABLE_ROWS: TableRow[] = [...keymap.matchAll(/<!-- keys: (\w+) -->(
 /** The keys of MuseScore a page cannot have (docs/spec/musescore-editing.md, section 3). */
 export const IMPOSSIBLE_KEYS: string[] = rowsOf(differences.slice(differences.indexOf("### 做不到的鍵"), differences.indexOf("## 4."))).flatMap(([keys]) => keysIn(keys!));
 
-const CODES: Record<string, string> = { "←": "ArrowLeft", "→": "ArrowRight", "↑": "ArrowUp", "↓": "ArrowDown", Esc: "Escape", ".": "Period", "-": "Minus", "=": "Equal", ";": "Semicolon", ",": "Comma", "/": "Slash" };
+const CODES: Record<string, string> = { "←": "ArrowLeft", "→": "ArrowRight", "↑": "ArrowUp", "↓": "ArrowDown", Esc: "Escape", ".": "Period", "-": "Minus", "=": "Equal", ";": "Semicolon", ",": "Comma", "/": "Slash", "[": "BracketLeft", "]": "BracketRight" };
 
 /** A key of the tables as Windows and Linux have it, by its `code`: `Ctrl+Shift+←` is `Ctrl+Shift+ArrowLeft`, and `+` is `Shift+Equal`. */
 export function spelledOut(written: string): string {

@@ -1,6 +1,6 @@
 // What the overlays drawn over the score share: none of them may cover an area the renderer
 // reserves (docs/spec/views.md, section 9). An overlay in the way moves, the reserved area stays.
-import { type Cursor, type Flag, type PartJSON, type Selection, voiceKey } from "@studio/score-model";
+import { type Cursor, type Flag, type Mark, type PartJSON, type Selection, voiceKey } from "@studio/score-model";
 import type { Rect, ScoreRenderer } from "@studio/score-render";
 
 /** The two rectangles share some area; touching edges do not count. */
@@ -64,6 +64,24 @@ export function entryRect(cursor: Rect, reserved: readonly Rect[], seen: Span): 
   let box: Rect = { x, y: cursor.y + cursor.height + ENTRY_BOX.gap, width: ENTRY_BOX.width, height: ENTRY_BOX.height };
   for (const area of reserved) if (overlaps(box, area)) box = { ...box, y: area.y + area.height };
   return box;
+}
+
+/** How far the box of the mark selected reaches around its ink: a tie, or a dot, is seen in it. */
+const MARK_MARGIN = 2;
+/** The width of its stroke, drawn inside it as a flag's box is. */
+export const MARK_STROKE = 1;
+
+/**
+ * Where the mark selected is drawn, shrunk by half its stroke: a box for each system and staff it
+ * is on, without what a reserved area covers of it; the box goes below one that covers all of it.
+ */
+export function markBoxesOf(renderer: Pick<ScoreRenderer, "boundsOfMark">, mark: Mark, reserved: readonly Rect[]): Rect[] {
+  return renderer.boundsOfMark(mark).flatMap((bounds) => {
+    const box = grow(bounds, MARK_MARGIN);
+    const pieces = clearPieces(box, reserved);
+    const left = pieces.filter((piece) => overlaps(piece, box));
+    return (left.length > 0 ? left : pieces).flatMap((piece) => shrink(piece, MARK_STROKE / 2) ?? []);
+  });
 }
 
 /** As much of a part as says where it is drawn: its id and its staves. */

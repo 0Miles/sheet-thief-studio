@@ -326,14 +326,14 @@ export function fillMissingContent(doc: Y.Doc): void {
     if (content === undefined) continue; // not a part that can be read: nothing to fill
     const staves = staffCountOf(part);
     const keys = voiceKeys(staves);
-    for (const barId of barsOf(doc).keys()) {
+    for (const [barId, bar] of barsOf(doc)) {
       const voices: unknown = content.get(barId);
       if (voices === undefined) gaps.push(() => content.set(barId, emptyBarContent(staves)));
       else if (voices instanceof Y.Map) {
         for (const voice of keys) {
           const beats: unknown = voices.get(voice);
           if (!voices.has(voice)) gaps.push(() => voices.set(voice, new Y.Map<YBeat>()));
-          else if (beats instanceof Y.Array) gaps.push(() => voices.set(voice, keyed(part.get("kind"), beats)));
+          else if (beats instanceof Y.Array) gaps.push(() => voices.set(voice, keyed(part.get("kind"), beats, bar.get("timeSig"))));
         }
       }
     }

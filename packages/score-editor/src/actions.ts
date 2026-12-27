@@ -20,6 +20,9 @@ export type PlainEffect =
   /** The note of the chord above or below, then the staff there. */
   | "noteAbove"
   | "noteBelow"
+  /** The mark after or before, of the beat, then the next beat's (`EditorSession.mark`). */
+  | "nextMark"
+  | "previousMark"
   // The selection.
   | "selectNextBeat"
   | "selectPreviousBeat"

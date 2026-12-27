@@ -150,7 +150,7 @@ export function dropFragment(doc: Y.Doc, target: DropTarget, given: BarsFragment
       }
     });
     // What its notes went on from where it was taken may not be before them here.
-    for (const [voice] of readableVoicesOf(part, barIds[0]!)) dropLooseTies(doc, { partId: target.partId, voice }, barIds);
+    dropLooseTies(doc, readableVoicesOf(part, barIds[0]!).flatMap(([voice]) => barIds.map((barId) => ({ partId: target.partId, voice, barId, at: "0" }))));
   }, LOCAL);
   return { barIds, hints };
 }

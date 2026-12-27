@@ -2,7 +2,7 @@
 // position is stored as a fraction of a whole note in lowest terms ("0", "1/4", "1/12"); all the
 // arithmetic is on `UNITS` to a whole note, which every length a beat can have divides evenly:
 // no triplet's thirds to round, unlike ticks.
-import { type BeatDuration, NOTE_VALUES, type TimeSignature, type Tuplet } from "./schema";
+import { type BeatDuration, NOTE_VALUES, type TimeSignature, type Tuplet, type TupletRatio } from "./schema";
 
 /** Units in a whole note: 64ths, twice dotted (256ths), of any tuplet of 2 to 12 (27720, their least common multiple). */
 export const UNITS = 256 * 27720;
@@ -12,8 +12,8 @@ const PLAIN = UNITS / 256;
 
 const DOTTED_QUARTERS = [4, 6, 7] as const;
 
-/** How long a beat lasts, in units. */
-export function lengthOf({ value, dots, tuplet }: BeatDuration): number {
+/** How long a beat lasts, in units: in a tuplet by its ratio, wherever it stands. */
+export function lengthOf({ value, dots, tuplet }: Pick<BeatDuration, "value" | "dots"> & { tuplet?: TupletRatio | undefined }): number {
   const plain = (UNITS / value / 4) * DOTTED_QUARTERS[dots];
   return tuplet === undefined ? plain : (plain / tuplet.actual) * tuplet.normal;
 }
@@ -139,7 +139,7 @@ export function splitLength(at: number, length: number, timeSig: TimeSignature, 
  * shorter than a 64th, or one of them would start where plain ones can but between two 64ths (2
  * over a dotted 32nd), which leaves time no rest can fill.
  */
-export function tupletOver(total: number, actual: number): { value: BeatDuration["value"]; tuplet: Tuplet } | undefined {
+export function tupletOver(total: number, actual: number): { value: BeatDuration["value"]; tuplet: TupletRatio } | undefined {
   const value = NOTE_VALUES.find((each) => total % (UNITS / each) === 0 && UNITS / each / 2 < total / actual);
   if (value === undefined) return undefined;
   const normal = total / (UNITS / value);

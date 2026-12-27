@@ -1,7 +1,7 @@
 // The phrase editor put together (src/components/PhraseEditor.vue): the note toolbar, the panels,
 // the drum pads, the mouse and the keys on a phrase, and what of them a page and a device get. The
 // engine is a stand-in: nothing is drawn, every place is the same box.
-import { type BarsFragment, blankFragment, type Cursor, type ScoreJSON } from "@studio/score-model";
+import { type BarsFragment, blankFragment, type Cursor, type Mark, type ScoreJSON } from "@studio/score-model";
 import type { Hit, ScoreEngine } from "@studio/score-render";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp, h, nextTick } from "vue";
@@ -12,6 +12,7 @@ import { PANELS_KEY } from "../src/editorPanels";
 const BOX = { x: 10, y: 20, width: 12, height: 10 };
 /** What is under the pointer, as the tests set it. */
 let hit: Hit | null = null;
+let mark: Mark | null = null;
 let drawn: () => void = () => {};
 /** The score the engine was given last: its ids are the editor's own. */
 let given: ScoreJSON | null = null;
@@ -30,6 +31,8 @@ function fakeEngine(): ScoreEngine {
     boundsOfBars: () => [{ ...BOX, height: 60 }],
     boundsAtTick: () => null,
     hitTest: () => hit,
+    markAt: () => mark,
+    boundsOfMark: () => [BOX],
     onRendered: (listener: () => void) => {
       drawn = listener;
       return () => {};
@@ -50,6 +53,9 @@ const unmount: (() => void)[] = [];
 beforeEach(() => {
   localStorage.clear();
   hit = null;
+  mark = null;
+  // jsdom scrolls nothing.
+  HTMLElement.prototype.scrollIntoView = () => {};
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
   vi.stubGlobal("innerWidth", 1024);
 });
@@ -140,6 +146,30 @@ test("a key types, tells the whole fragment, and is undone from the toolbar", as
   await nextTick();
   expect(notes()).toEqual([]);
   expect(document.activeElement).toBe(one("[data-scroller]"));
+});
+
+test("a click on a mark selects it, and Delete takes it alone away; a double click on a text opens its box", async () => {
+  const { one, press, click, changes } = await mounted(GUITAR);
+  for (const code of ["KeyN", "Digit3", "Escape", "Enter"]) await press(code);
+  const box = () => one<HTMLInputElement>("[data-text-entry]");
+  const opened = box()!;
+  opened.value = "Am";
+  opened.dispatchEvent(new Event("input", { bubbles: true }));
+  await press("Enter", {}, opened);
+  const first = () => Object.values(changes.at(-1)!.bars[0]!.voices).flat()[0]!;
+  expect(first()).toMatchObject({ text: "Am" });
+  under({});
+  mark = { partId: given!.parts[0]!.id, barId: given!.bars[0]!.id, voice: "0:0", at: "0", kind: "text" };
+  await click();
+  expect(one("[data-mark]")!.dataset.mark).toBe("text");
+  one("[data-ready]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await nextTick();
+  expect(box()!.value).toBe("Am");
+  await press("Escape", {}, box()!);
+  await press("Delete");
+  expect(first().text).toBeUndefined();
+  expect(Object.keys(first().notes)).toHaveLength(1);
+  expect(one("[data-mark]")).toBeNull();
 });
 
 test("a click selects, on the empty bar all of it, and in input mode writes the note shown under the pointer", async () => {

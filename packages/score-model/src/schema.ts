@@ -166,10 +166,18 @@ export const COMMON_TIME: TimeSignature = { numerator: 4, denominator: 4 };
 export const keySigSchema = z.object({ fifths: z.int().min(-7).max(7), mode: z.enum(["major", "minor"]) });
 export type KeySignature = z.infer<typeof keySigSchema>;
 
+/** The key of a position, in the one way it is written (`positionKey`): "0", "1/4", "1/12". */
+export const positionSchema = z.string().refine((key) => positionOf(key) !== undefined, "not a position in a bar");
+
+const ratioFields = { actual: z.int().min(2).max(12), normal: z.int().min(1).max(12) };
+const isRatio = [({ actual, normal }: { actual: number; normal: number }) => actual !== normal, "as many notes as the time of"] as const;
+
 /** `actual` notes in the time of `normal`: a triplet is 3 in the time of 2. */
-export const tupletSchema = z
-  .object({ actual: z.int().min(2).max(12), normal: z.int().min(1).max(12) })
-  .refine((tuplet) => tuplet.actual !== tuplet.normal, "as many notes as the time of");
+export const tupletRatioSchema = z.object(ratioFields).refine(...isRatio);
+export type TupletRatio = z.infer<typeof tupletRatioSchema>;
+
+/** A tuplet as each of its beats holds it: its ratio, and the time it takes in its bar, from `start` up to `end`. The beats that hold the same are of one tuplet. */
+export const tupletSchema = z.object({ ...ratioFields, start: positionSchema, end: positionSchema }).refine(...isRatio);
 export type Tuplet = z.infer<typeof tupletSchema>;
 
 // Meta ------------------------------------------------------------------------------------------
@@ -273,9 +281,6 @@ const beatFieldsSchema = z.object({
   grace: z.object({ type: z.enum(GRACE_TYPES), notes: recordOf(z.unknown()) }).optional(),
 });
 
-/** The key of a position, in the one way it is written (`positionKey`): "0", "1/4", "1/12". */
-export const positionSchema = z.string().refine((key) => positionOf(key) !== undefined, "not a position in a bar");
-
 /** A grace chord, of a note at least, keyed as the notes of its beat. */
 const graceSchema = z.object({
   type: z.enum(GRACE_TYPES),
@@ -299,7 +304,6 @@ type FieldKinds = Readonly<Partial<Record<string, readonly PartKind[]>>>;
 const NOTE_FIELD_KINDS: FieldKinds = {
   fret: ["fretted"],
   dead: ["fretted"],
-  tie: ["fretted", "pitched"],
   ghost: ["fretted", "percussion"],
   staccato: ["fretted", "pitched"],
   tenuto: ["fretted", "pitched"],
@@ -684,7 +688,12 @@ export function ordered<T>(map: Y.Map<T>): string[] {
     const order = value instanceof Y.Map ? value.get("order") : undefined;
     if (typeof order === "string") keyed.push([order, id]);
   });
-  return keyed.sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)).map(([, id]) => id);
+  return sortedByOrder(keyed);
+}
+
+/** Ids by their ordering keys, as `ordered` puts them. */
+export function sortedByOrder(keyed: readonly [order: string, id: string][]): string[] {
+  return [...keyed].sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)).map(([, id]) => id);
 }
 
 /** The duration of a beat: its note value, its dots (none unless said) and its tuplet. */

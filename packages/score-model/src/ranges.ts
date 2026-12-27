@@ -15,8 +15,8 @@ import { barLength, durationLasting, isPlain, lengthOf, positionKey, positionOf,
 import { docToJson } from "./read";
 import { type BarJSON, ordered, type PartJSON, type PartKind, partKindOf, partsOf, type ScoreJSON, staffAndVoiceOf, staffCountOf, startLine, type TimeSignature, voiceKey, type YPart } from "./schema";
 import { selectionRange, type SelectionRange, settleSelection, withoutHidden } from "./selection";
-import { lasting, restsFrom, type Stretch, stretchesOf, withoutPosition } from "./stretches";
-import { endOfBeats, type FilledBeat, type TimedBeat, withoutVoids } from "./timedVoice";
+import { asFragment, lasting, restsFrom, type Stretch, stretchesOf } from "./stretches";
+import { endOfBeats, type FilledBeat, type TimedBeat, timeOfTuplet, withoutVoids } from "./timedVoice";
 import { withoutFields } from "./values";
 import { type Drawn, isDrawnPart, readDrawn } from "./voices";
 
@@ -96,8 +96,7 @@ function asTaken(kind: PartKind, beats: readonly FilledBeat[], inPlace: boolean)
     // Up to where plain beats can start: the rests after a tuplet cut short are of its time.
     if (isPlain(time)) count = last;
   }
-  return beats.slice(0, count).map((filled, index) => {
-    const beat = withoutPosition(filled);
+  return asFragment(beats.slice(0, count)).map((beat, index) => {
     if (inPlace && index === 0) return beat;
     if (!inPlace && index === count - 1) delete beat.slur;
     const before = beats[index - 1]?.notes;
@@ -318,7 +317,7 @@ export function pasteRange(doc: Y.Doc, cursor: Cursor, given: RangeFragment, hid
   return fragment === undefined ? "invalid" : writeRange(doc, cursor, fragment, hidden);
 }
 
-/** The beats of a voice of a range, each `to / from` times as long: tied ones when one does not last so long. Undefined when one would end where no beat can. */
+/** The beats of a voice of a range, each `to / from` times as long, and so the tuplets: tied ones when one does not last so long. Undefined when a beat or a tuplet would end where no beat can. */
 function scaled(kind: PartKind, beats: readonly FragmentBeat[], to: number, from: number): FragmentBeat[] | undefined {
   const scaledBeats: FragmentBeat[] = [];
   let at = 0;
@@ -327,7 +326,10 @@ function scaled(kind: PartKind, beats: readonly FragmentBeat[], to: number, from
     if (length % SHORTEST !== 0 || (tuplet === undefined && !isPlain(at))) return undefined;
     const lasting = durationLasting(length);
     if (lasting === undefined && tuplet !== undefined) return undefined;
-    const pieces = lasting ? [{ at, duration: { ...lasting, ...(tuplet && { tuplet }) } }] : splitLength(0, length, { numerator: 4, denominator: 4 });
+    const time = Object.values(tuplet ? timeOfTuplet(tuplet) : {}).map((units) => (units * to) / from);
+    if (time.some((units) => units % SHORTEST !== 0)) return undefined;
+    const [start, end] = time.map(positionKey) as [string, string];
+    const pieces = lasting ? [{ at, duration: { ...lasting, ...(tuplet && { tuplet: { ...tuplet, start, end } }) } }] : splitLength(0, length, { numerator: 4, denominator: 4 });
     for (const entry of entriesOf(kind, pieces, notes, markings)) {
       scaledBeats.push({ ...entry.markings, ...entry.carried, ...entry.piece.duration, notes: { ...entry.notes } });
       at += lengthOf(entry.piece.duration);

@@ -164,8 +164,8 @@ function linesAt(doc: Y.Doc, drawn: Drawn, cursor: Cursor): number[] {
   return [...new Set(lines)].sort((a, b) => a - b);
 }
 
-/** The line of `lines` nearest another, the higher on the page of two as near; none of none. */
-function nearest(lines: readonly number[], line: number): number | undefined {
+/** The line of `lines` (the highest first) nearest another, the higher on the page of two as near; none of none. */
+export function nearest(lines: readonly number[], line: number): number | undefined {
   return lines.reduce<number | undefined>((best, each) => (best === undefined || Math.abs(each - line) < Math.abs(best - line) ? each : best), undefined);
 }
 

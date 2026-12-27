@@ -8,13 +8,13 @@ import { filledBeats, overlapping, packedBeats, placeHolding, placesIn, type Tim
 
 const FOUR: TimeSignature = { numerator: 4, denominator: 4 };
 const SIX_EIGHT: TimeSignature = { numerator: 6, denominator: 8 };
-const TRIPLET = { actual: 3, normal: 2 };
+const TRIPLET = { actual: 3, normal: 2, start: "0", end: "1/4" };
 
 const duration = fc
   .record({
     value: fc.constantFrom(...NOTE_VALUES),
     dots: fc.constantFrom(0 as const, 1 as const, 2 as const),
-    tuplet: fc.option(fc.record({ actual: fc.integer({ min: 2, max: 12 }), normal: fc.integer({ min: 1, max: 12 }) }), { nil: undefined }),
+    tuplet: fc.option(fc.record({ actual: fc.integer({ min: 2, max: 12 }), normal: fc.integer({ min: 1, max: 12 }), start: fc.constant("0"), end: fc.constant("1/4") }), { nil: undefined }),
   })
   .map((each): BeatDuration => each);
 

@@ -4,7 +4,7 @@ import * as alphaTab from "@coderline/alphatab";
 import type { Projection } from "../src/projection";
 
 /** Where a note of the model is, or null for none. */
-const where = (note: alphaTab.model.Note | null) => note && [note.beat.voice.bar.index, note.beat.voice.index, note.beat.index, note.string, note.realValue];
+const where = (note: alphaTab.model.Note | null) => note && [note.beat.voice.bar.index, note.beat.voice.index, note.beat.index, note.string, note.isPercussion ? note.percussionArticulation : note.realValue];
 
 /** Everything of a projection that is drawn or played, in a form that can be compared. */
 export function everythingIn({ score, times, barIds, partIds }: Projection) {
@@ -21,6 +21,8 @@ export function everythingIn({ score, times, barIds, partIds }: Projection) {
               at: [track.index, staff.index, bar.index, voice.index, beat.index],
               around: [beat.previousBeat, beat.nextBeat].map((other) => other && [other.voice.bar.index, other.index, other.isRest]),
               length: [beat.duration, beat.dots, beat.tupletNumerator, beat.tupletDenominator, beat.overrideDisplayDuration],
+              // The brackets: which beats one is over.
+              tuplet: beat.tupletGroup && [beat.tupletGroup.isFull, ...beat.tupletGroup.beats.map((other) => other.index)],
               kind: [beat.isRest, beat.isEmpty, beat.graceType],
               // Of a rest too, which the drawing goes on over.
               among: [beat.isLetRing, beat.isPalmMute],

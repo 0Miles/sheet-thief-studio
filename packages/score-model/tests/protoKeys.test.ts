@@ -118,11 +118,11 @@ test("a tuplet held under __proto__ makes its beat unreadable for the writer and
 });
 
 test("a tuplet with its own fields and a __proto__ reads as its own fields for everyone", () => {
-  const sides = bothSides((doc) => beatOf(doc, "1/4").set("tuplet", written('{"actual":3,"normal":2,"__proto__":{"actual":5,"normal":4}}')));
+  const sides = bothSides((doc) => beatOf(doc, "1/4").set("tuplet", written('{"actual":3,"normal":2,"start":"1/4","end":"1/2","__proto__":{"actual":5,"normal":4}}')));
   const { score, invalid } = readBySides(sides);
-  expect(score.parts[0]!.content.b1!["0:0"]![1]!.tuplet).toEqual({ actual: 3, normal: 2 });
+  expect(score.parts[0]!.content.b1!["0:0"]![1]!.tuplet).toEqual({ actual: 3, normal: 2, start: "1/4", end: "1/2" });
   expect(invalid).toEqual([]);
-  for (const doc of [sides.writer, sides.receiver]) expect(durationOf(beatOf(doc, "1/4"))).toEqual({ value: 4, dots: 0, tuplet: { actual: 3, normal: 2 } });
+  for (const doc of [sides.writer, sides.receiver]) expect(durationOf(beatOf(doc, "1/4"))).toEqual({ value: 4, dots: 0, tuplet: { actual: 3, normal: 2, start: "1/4", end: "1/2" } });
 });
 
 test("the fields a note holds under __proto__ are not fields of the note, for anyone", () => {

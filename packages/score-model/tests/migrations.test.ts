@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 
-import { contentOf, createScore, docToJson, isNewerSchema, jsonToDoc, metaOf, migrateDoc, migrateJson, MIGRATIONS, partsOf, readScore, SCHEMA_VERSION, type ScoreJSON, scoreSchema, writeBeat, type YVoice } from "../src/index";
+import { contentOf, createScore, docToJson, isNewerSchema, jsonToDoc, metaOf, migrateDoc, migrateJson, MIGRATIONS, partsOf, positionOf, readScore, SCHEMA_VERSION, type ScoreJSON, scoreSchema, writeBeat, type YVoice } from "../src/index";
 import { fraction, score } from "./arbitraries";
 import { docV0, SCORE_V0, zeroToOne } from "./fixtures/scoreV0";
 import { type BeatV1, docV1, guitarV1, type ScoreV1 } from "./fixtures/scoreV1";
@@ -108,8 +108,8 @@ describe("from schema 1 to 2: the beats of a list by where they start (docs/adr/
     ];
     const { read, beats: placed } = migrated(beats);
     expect(placed.map((beat) => beat.at)).toEqual(["0", "1/4", "1/3", "5/12", "1/2", "5/4"]);
-    // Where it stands is all that changed: no id is left, nothing else is gone.
-    expect(placed).toEqual(beats.map((beat, index) => ({ ...without(beat, "id"), at: placed[index]!.at })));
+    // Where it stands, and the time of its tuplet, is all that changed: no id is left, nothing else is gone.
+    expect(placed).toEqual(beats.map((beat, index) => ({ ...without(beat, "id"), at: placed[index]!.at, ...("tuplet" in beat && { tuplet: { ...TRIPLET, start: "1/4", end: "1/2" } }) })));
     expect(read.invalid).toEqual([]);
     expect(migrateJson(guitarV1(beats)).parts[0]!.content.b1!["0:0"]).toEqual(placed);
   });
@@ -168,7 +168,10 @@ describe("from schema 1 to 2: the beats of a list by where they start (docs/adr/
     }
   });
 
-  /** A legal score of today as schema 1 had it: its beats in lists, with ids, without what schema 2 brought. As parsed from JSON. */
+  /** A beat whose tuplet says its ratio and not its time. */
+  const ratioOnly = <Beat extends { tuplet?: { actual: number; normal: number } | undefined }>({ tuplet, ...beat }: Beat) => (tuplet ? { ...beat, tuplet: { actual: tuplet.actual, normal: tuplet.normal } } : beat);
+
+  /** A legal score of today as schema 1 had it: its beats in lists, with ids, their tuplets by ratio, without what schema 2 brought. As parsed from JSON. */
   function asV1(json: ScoreJSON): ScoreV1 {
     let count = 0;
     const parts = json.parts.map((part) => ({
@@ -181,8 +184,8 @@ describe("from schema 1 to 2: the beats of a list by where they start (docs/adr/
               voice,
               beats.map((beat): BeatV1 => ({
                 id: `x${count++}`,
-                ...without(beat, "at", "fermata", "hairpin", "slur", "grace"),
-                notes: Object.fromEntries(Object.entries(beat.notes).map(([key, note]) => [key, without(note, "tenuto", "marcato")])),
+                ...without(ratioOnly(beat), "at", "fermata", "hairpin", "slur", "grace"),
+                notes: Object.fromEntries(Object.entries(beat.notes).map(([key, note]) => [key, without(note, "tenuto", "marcato", ...(part.kind === "percussion" ? ["tie"] : []))])),
               })),
             ]),
           ),
@@ -218,7 +221,10 @@ describe("from schema 1 to 2: the beats of a list by where they start (docs/adr/
                 end += lengthOf(beat);
                 return { ...without(beat, "id"), at };
               });
-              expect(read.score.parts[index]!.content[barId]![voice]).toEqual(expected);
+              const placed = read.score.parts[index]!.content[barId]![voice]!;
+              expect(placed.map(ratioOnly)).toEqual(expected);
+              // Each in the time of the tuplet it got.
+              for (const { at, tuplet } of placed) if (tuplet) expect([positionOf(tuplet.start)! <= positionOf(at)!, positionOf(at)! < positionOf(tuplet.end)!]).toEqual([true, true]);
             }
           }
         }

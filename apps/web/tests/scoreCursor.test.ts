@@ -39,6 +39,14 @@ test("in normal mode it is one box; nothing is drawn of a cursor that has no pla
   expect(drawn({ rect: null, staffRect: null }).querySelectorAll("rect")).toHaveLength(0);
 });
 
+test("a mark selected has its boxes, their stroke inside them, and the cursor is pale beside it", () => {
+  const host = drawn({ rect: RECT, staffRect: null, marks: [RECT, { ...RECT, y: 90 }], kind: "slur" });
+  const marks = [...host.querySelectorAll('[data-mark="slur"]')];
+  expect(marks.map(covers)).toEqual([[100, 50, 12, 10], [100, 90, 12, 10]]);
+  expect(host.querySelector("[data-cursor]")!.classList).toContain("score-cursor--read");
+  expect(drawn({ rect: RECT, staffRect: null }).querySelector("[data-cursor]")!.classList).not.toContain("score-cursor--read");
+});
+
 test("in input mode it has a bar as tall as the staff and brackets, which do not reach past the box nor over the middle of it", () => {
   const host = drawn({ rect: RECT, staffRect: { ...RECT, y: 30, height: 60 } });
   expect([...host.querySelectorAll("rect")].map(covers)).toEqual([

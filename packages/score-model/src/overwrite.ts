@@ -15,7 +15,7 @@ import { durationLasting, isPlain, lengthOf, onGrid, type Piece, positionKey, po
 import { type BeatFields, readBeatFields, readsAsBeat } from "./read";
 import { type BeatDuration, beatFieldFits, beatSchema, type Duration, LOCAL, type NoteJSON, type NoteValue, NOTE_VALUES, type PartKind, type VoiceAddress, type YBeat } from "./schema";
 import { placedIn, selectedVoices } from "./selected";
-import { goesOnAt, offsetAt, piecesOver, reachOf, type Span, spansOf, type Timed, tupletAt, type TupletGroup, tupletsIn } from "./timedVoice";
+import { hasTime, movedBy, offsetAt, piecesOver, reachOf, sameTuplet, type Span, spansOf, timeOfTuplet, tupletAt, type TupletGroup, tupletsIn } from "./timedVoice";
 import { looseningTies } from "./ties";
 import { withoutFields, writable } from "./values";
 import { canFill, canStart, type Drawn, isRest, notesAt, notesBefore, pitchOfKey, type Placed, readDrawn, type Slot, type TimedBar } from "./voices";
@@ -59,10 +59,9 @@ interface Reach {
 
 /**
  * The notes that go on from `notes`, tied: their pitch or fret, without what is only played as a
- * note starts. None for drums, which have no ties, nor for a dead note, fret or not: it is over at once.
+ * note starts. None for a dead note, fret or not: it is over at once.
  */
 export function tiedNotes(kind: PartKind, notes: Notes): Record<string, NoteJSON> {
-  if (kind === "percussion") return {};
   return Object.fromEntries(
     Object.entries(notes).flatMap(([key, { fret, spell, dead }]): [string, NoteJSON][] => {
       if (dead || (kind === "fretted" && fret === undefined)) return [];
@@ -113,7 +112,7 @@ function setField(beat: YBeat, field: string, value: unknown): void {
  * the tuplet another member gives it at the same time would stay with this one's value.
  */
 function setDuration(beat: YBeat, { value, dots, tuplet }: BeatDuration): void {
-  const wanted = tuplet && { actual: tuplet.actual, normal: tuplet.normal };
+  const wanted = tuplet && { actual: tuplet.actual, normal: tuplet.normal, start: tuplet.start, end: tuplet.end };
   if (beat.get("value") === value && beat.get("dots") === dots && same(beat.get("tuplet"), wanted)) return;
   beat.set("value", value);
   beat.set("dots", dots);
@@ -182,7 +181,7 @@ function restOf(spans: readonly Span[], index: number, bar: TimedBar, to: number
 
 /** The tuplets of a voice of a bar (`tupletsIn`). */
 function tupletsOf(bar: TimedBar): TupletGroup[] {
-  return tupletsIn(spansOf(bar.beats, bar.reader.kind), bar.room);
+  return tupletsIn(spansOf(bar.beats, bar.reader.kind));
 }
 
 /** Where what is taken away for a stretch ends: past it, when it ends in the middle of a tuplet, which goes whole. */
@@ -194,7 +193,7 @@ function goneTo({ bar, from, to, inside }: Stretch): number {
 function partOf(spans: readonly Span[], index: number, { timeSig }: TimedBar, from: number, to: number): Piece[] {
   const { tuplet } = spans[index]!.duration;
   if (tuplet !== undefined) return splitLength(from, to - from, timeSig, tuplet);
-  return piecesOver(from, to, timeSig, offsetAt(spans, index));
+  return piecesOver(from, to, timeSig, offsetAt(spans, from, to));
 }
 
 /** Whether a beat is a plain rest with nothing on it that goes on: what is left of one is not stored. */
@@ -251,12 +250,20 @@ function clear(stretch: Stretch): void {
   }
 }
 
+/** The time a beat holds from one that starts at `from`: its own, or all of the time of its tuplet, when that starts later. */
+function heldFrom(from: number, { at, end, duration: { tuplet } }: Span): { from: number; end: number } {
+  const time = tuplet && hasTime(tuplet, at, end) ? timeOfTuplet(tuplet) : undefined;
+  return time !== undefined && time.from > from ? time : { from: at, end };
+}
+
 /**
  * Beats an undo brought back (`"beat"`) or gave their length back (`"length"`), by position, give way
  * to those another member wrote since, in its transaction: they end where one of those starts, and
  * one that starts under them comes back only after them, up to the next beat (docs/spec/commands.md,
  * section 8). A tie is taken off a note that no longer goes on from one of them only when the undo
- * wrote it (`ours`). What each that gave way is now, by position: where its beats are, none when
+ * wrote it (`ours`). One given its length back that another member wrote on is among both: it gives way
+ * to the rest. A tuplet of theirs that starts later has all of its time; of one that gave way to others in its own, rests
+ * alone do not come back. What each that gave way is now, by position: where its beats are, none when
  * nothing is left of it.
  */
 export function giveWay(doc: Y.Doc, address: VoiceAddress, back: ReadonlyMap<string, "beat" | "length">, since: ReadonlySet<string>, ours: (notes: Y.Map<NoteJSON>, key: string) => boolean): Map<string, string[]> {
@@ -271,8 +278,9 @@ export function giveWay(doc: Y.Doc, address: VoiceAddress, back: ReadonlyMap<str
     const what = back.get(key);
     if (what === undefined) continue;
     const loosening = (change: () => void) => looseningTies(doc, bar, end, change, (note) => ours(note.map, note.key));
-    const free = theirs.reduce((from, each) => (each.at <= from && each.end > from ? each.end : from), at);
-    const next = theirs.find((each) => each.at > at && each.at < end);
+    const others = theirs.filter((each) => each.at !== at).map((each) => heldFrom(at, each));
+    const free = others.reduce((from, each) => (each.from <= from && each.end > from ? each.end : from), at);
+    const next = others.find((each) => each.from > at && each.from < end);
     if (free > at) {
       if (what === "length") continue;
       const left = free >= end || isSilent(bar, duration, beat) ? [] : entriesOf(reader.kind, restOf(spans, index, bar, free), untiedNotes(notesOn(beat)));
@@ -283,8 +291,15 @@ export function giveWay(doc: Y.Doc, address: VoiceAddress, back: ReadonlyMap<str
       });
       gave.set(key, left.map(({ piece }) => positionKey(piece.at)));
     } else if (next !== undefined) {
-      loosening(() => void gave.set(key, [key, ...endAt(bar, spans, index, next.at).map((piece) => positionKey(piece.at))].filter((each) => beats.has(each))));
+      loosening(() => void gave.set(key, [key, ...endAt(bar, spans, index, next.from).map((piece) => positionKey(piece.at))].filter((each) => beats.has(each))));
     }
+  }
+  const came = new Set([...back].flatMap(([key, what]) => (what === "beat" ? (gave.get(key) ?? [key]) : [])));
+  const now = spansOf(beats, reader.kind);
+  for (const { tuplet, from, end, whole } of tupletsIn(now)) {
+    const ofIt = now.filter(({ at, duration }) => at >= from && at < end && sameTuplet(duration.tuplet, tuplet)).map(({ at, beat }) => ({ key: positionKey(at), beat }));
+    const isLeftOver = ({ key, beat }: { key: string; beat: YBeat }) => came.has(key) && Object.keys(notesOn(beat)).length === 0 && Object.keys(markingsOn(bar, beat)).length === 0;
+    if (!whole && ofIt.every(isLeftOver)) for (const { key } of ofIt) beats.delete(key);
   }
   return gave;
 }
@@ -321,14 +336,13 @@ interface Layout {
 /**
  * Where beats go from a plain position on, one after the other: one that does not fit in its bar
  * goes on into the next, tied. They stop at the end of the score. A tuplet cannot go over a barline,
- * nor what one cut short keeps off the positions plain beats start at.
+ * nor what one cut short keeps off the positions plain beats start at. What the tuplets say of where they stand counts from the first beat.
  * With a `length`, the time left of it after the last beat is emptied.
  */
 function layOut(drawn: Drawn, start: TimedBar, from: number, beats: readonly { duration: BeatDuration; notes: Notes; markings?: BeatMarkings }[], length = 0): Layout | "tupletCrossesBar" {
   const stretches: { bar: TimedBar; from: number; to: number; inside: false; entries: Entry[] }[] = [];
+  /** Where in the run the beat at hand starts: what its tuplet counts from. */
   let played = 0;
-  const spans = beats.map(({ duration }): Timed => ({ at: played, end: (played += lengthOf(duration)), duration }));
-  const tuplets = tupletsIn(spans, Infinity);
   let bar = start;
   let at = from;
   /** What the beat before ends with. */
@@ -344,9 +358,14 @@ function layOut(drawn: Drawn, start: TimedBar, from: number, beats: readonly { d
     if (stretches.at(-1)?.bar !== bar) stretches.push({ bar, from: at, to: at, inside: false, entries: [] });
     return stretches.at(-1)!;
   };
-  for (const [index, { duration, notes, markings }] of beats.entries()) {
+  for (const { duration: given, notes, markings } of beats) {
+    if (open() === undefined) return { stretches, reach: { bar, end: at }, cut: true };
+    const { tuplet, ...plain } = given;
+    const time = tuplet && timeOfTuplet(tuplet);
+    if (time && (at < played - time.from || at + time.end - played > bar.room)) return "tupletCrossesBar";
+    const duration: BeatDuration = tuplet === undefined ? plain : { ...plain, tuplet: movedBy(tuplet, at - played) };
     let left = lengthOf(duration);
-    if (at >= bar.room && goesOnAt(tuplets, spans[index]!.at) && barAfter(drawn, bar) !== undefined) return "tupletCrossesBar";
+    played += left;
     const pieces: Piece[] = [];
     const placed: { entries: Entry[]; count: number }[] = [];
     while (left > 0) {
@@ -391,12 +410,12 @@ function writeOver(doc: Y.Doc, drawn: Drawn, bar: TimedBar, at: number, typed: T
   const { value, dots } = onGrid({ dots: 0, ...typed });
   if (at >= bar.room) return undefined;
   const spans = spansOf(bar.beats, bar.reader.kind);
-  const group = tupletAt(spans, at, bar.room);
+  const group = tupletAt(spans, at);
   if (group === undefined || (!group.whole && isPlain(at))) {
     if (!canStart(drawn, bar, at)) return undefined;
     if (!isPlain(at)) {
       const end = Math.min(at + lengthOf({ value, dots }), bar.room);
-      const pieces = end === at + lengthOf({ value, dots }) ? [{ at, duration: { value, dots } }] : piecesOver(at, end, bar.timeSig, offsetAt(spans, spans.findIndex((span) => span.at > at)));
+      const pieces = end === at + lengthOf({ value, dots }) ? [{ at, duration: { value, dots } }] : piecesOver(at, end, bar.timeSig, offsetAt(spans, at, end));
       write(doc, [{ bar, from: at, to: end, inside: false, entries: entriesOf(bar.reader.kind, pieces, notes, markings) }]);
       return { bar, end };
     }
@@ -407,7 +426,7 @@ function writeOver(doc: Y.Doc, drawn: Drawn, bar: TimedBar, at: number, typed: T
   }
   if (!drawn.slots(bar).some((slot) => slot.at === at)) return undefined;
   const duration: BeatDuration = { value, dots, tuplet: group.tuplet };
-  const end = Math.min(at + lengthOf(duration), reachOf(spans, group, bar.room));
+  const end = Math.min(at + lengthOf(duration), reachOf(group, bar.room));
   const pieces = end === at + lengthOf(duration) ? [{ at, duration }] : splitLength(at, end - at, bar.timeSig, group.tuplet);
   write(doc, [{ bar, from: at, to: end, inside: true, entries: entriesOf(bar.reader.kind, pieces, notes, markings) }]);
   return { bar, end };
@@ -430,7 +449,7 @@ export interface Written {
 /**
  * Write a beat of these notes (none: a rest) over a duration from the cursor on, one command. What
  * does not fit in the bar goes on into the next ones, tied, and stops at the end of the score;
- * inside a tuplet, it stops at the tuplet's end. Drums have no ties: rests go on from them. A beat
+ * inside a tuplet, it stops at the tuplet's end. A beat
  * already there keeps its markings but its grace chord, unless `markings` says exactly what the beat
  * is to hold. Null, nothing written, when no beat can start there (`Cursor.at` may be a position
  * inside a rest, not a place yet), for markings the kind of the part has not, or for a value nested
@@ -487,7 +506,7 @@ export function writeRuns(doc: Y.Doc, drawn: Drawn, runs: readonly Run[], length
   for (const { at, beats, ...address } of runs) {
     const bar = drawn.bar(address);
     if (bar === undefined || at >= bar.room) return null;
-    const group = tupletAt(spansOf(bar.beats, bar.reader.kind), at, bar.room);
+    const group = tupletAt(spansOf(bar.beats, bar.reader.kind), at);
     if (!isPlain(at) || !canStart(drawn, bar, at) || (group !== undefined && group.from !== at)) return "insideTuplet";
     const laid = layOut(
       drawn,
@@ -619,7 +638,7 @@ export function drawnBeatAt(doc: Y.Doc, cursor: Cursor): DrawnBeat | null {
 /** Whether a tuplet of the voice goes over the time of a place, though no beat of it need start there. */
 export function inTuplet(doc: Y.Doc, cursor: Cursor): boolean {
   const bar = readDrawn(doc).bar(cursor);
-  return bar !== undefined && tupletAt(spansOf(bar.beats, bar.reader.kind), positionOf(cursor.at) ?? 0, bar.room) !== undefined;
+  return bar !== undefined && tupletAt(spansOf(bar.beats, bar.reader.kind), positionOf(cursor.at) ?? 0) !== undefined;
 }
 
 /**
@@ -644,7 +663,7 @@ function changeLength(doc: Y.Doc, drawn: Drawn, { bar, slot }: Placed, to: Plain
   doc.transact(() => {
     looseningTies(doc, bar, slot.end, () => {
       setDuration(beat, changed);
-      // A tuplet keeps all its beats, its rests stored, so that where it ends can be told; and what goes on over the time freed is not broken off by it.
+      // A tuplet keeps its rests stored, as it was made with them; and what goes on over the time freed is not broken off by it.
       if (tuplet === undefined && Object.keys(carried).length === 0) return;
       for (const piece of partOf(spans, index, bar, end, free)) putBeat(bar, { piece, notes: {}, carried });
     });
@@ -678,10 +697,10 @@ export function changeLengthAt(doc: Y.Doc, cursor: Cursor, duration: TypedDurati
   return changeLength(doc, drawn, placed, change([from])(from)) !== undefined;
 }
 
-/** Whether what is at a slot goes on in the next one, as `entriesOf` writes a beat as several: tied, a rest in rests, and drums in rests too. */
+/** Whether what is at a slot goes on in the next one, as `entriesOf` writes a beat as several: tied, a rest in rests. */
 function goesOnIn(placed: Placed, next: Placed): boolean {
   if (next.slot.beat === undefined) return false;
-  if (isRest(placed) || next.bar.reader.kind === "percussion") return isRest(next);
+  if (isRest(placed)) return isRest(next);
   return !isRest(next) && notesAt(next).every(({ seen }) => seen.tie === true);
 }
 
@@ -818,11 +837,11 @@ export function makeTupletAt(doc: Y.Doc, cursor: Cursor, { value, dots = 0 }: Ty
   const found = tupletOver(length, actual);
   if (found === undefined) return "notATuplet";
   const spans = spansOf(bar.beats, bar.reader.kind);
-  const inside = tupletAt(spans, from, bar.room);
-  // One cut short is written over from its start on, as a beat typed there does; in the time it leaves between the plain positions, a tuplet would be read as part of it.
+  const inside = tupletAt(spans, from);
+  // One other beats stand in is written over from its start on, as a beat typed there does.
   if (!isPlain(from) || !canStart(drawn, bar, from) || (inside !== undefined && (inside.whole || inside.from !== from))) return "insideTuplet";
   if (from + length > bar.room) return "pastBar";
-  const duration: BeatDuration = { ...found, dots: 0 };
+  const duration: BeatDuration = { value: found.value, dots: 0, tuplet: { ...found.tuplet, start: positionKey(from), end: positionKey(from + length) } };
   const first = spans.find(({ at }) => at === from)?.beat;
   const markings = first === undefined ? {} : markingsOn(bar, first);
   const entries = Array.from({ length: actual }, (_, index): Entry => {
@@ -839,21 +858,33 @@ function plainPieces(from: number, end: number, { timeSig }: TimedBar): Piece[] 
   return duration === undefined ? splitLength(from, end - from, timeSig) : [{ at: from, duration }];
 }
 
+/** The time a tuplet can give to plain beats: its own, but what other beats of the voice take of it. */
+function timeLeftOf({ tuplet, from, end, whole }: TupletGroup, spans: readonly Span[]): { from: number; end: number } {
+  if (whole || !hasTime(tuplet, from, end)) return { from, end };
+  const time = timeOfTuplet(tuplet);
+  const before = spans.filter(({ at }) => at < from).map((span) => span.end);
+  const after = spans.filter(({ at }) => at >= end).map(({ at }) => at);
+  return { from: Math.min(from, Math.max(time.from, ...before)), end: Math.min(time.end, ...after) };
+}
+
 /**
- * Undo the tuplet the cursor is in, one command: its first notes last as long as all of it did.
- * False, nothing changed, when the cursor is in none, or in one cut short that other beats stand in
- * the way of: its time is none a plain beat lasts.
+ * Undo the tuplet the cursor is in, one command: its first notes last as long as all of it did, or
+ * as what other beats leave of it. False, nothing changed, when the cursor is in none, or in one
+ * whose time then starts or ends where no plain beat can.
  */
 export function removeTuplet(doc: Y.Doc, cursor: Cursor): boolean {
   const drawn = readDrawn(doc);
   const bar = drawn.bar(cursor);
   const at = positionOf(cursor.at);
-  const group = bar && at !== undefined ? tupletAt(spansOf(bar.beats, bar.reader.kind), at, bar.room) : undefined;
-  if (bar === undefined || !group?.whole) return false;
-  const placed = drawn.slots(bar).flatMap((slot) => (slot.at >= group.from && slot.at < group.end ? [{ bar, slot }] : []));
+  if (bar === undefined || at === undefined) return false;
+  const spans = spansOf(bar.beats, bar.reader.kind);
+  const group = tupletAt(spans, at);
+  if (group === undefined) return false;
+  const { from, end } = timeLeftOf(group, spans);
+  if (!isPlain(from) || !isPlain(end)) return false;
+  const placed = drawn.slots(bar).flatMap((slot) => (slot.at >= from && slot.at < end ? [{ bar, slot }] : []));
   const kept = (placed.find((each) => !isRest(each)) ?? placed[0])?.slot.beat;
-  const pieces = plainPieces(group.from, group.end, bar);
-  write(doc, [{ bar, from: group.from, to: group.end, inside: true, entries: entriesOf(bar.reader.kind, pieces, kept ? notesOn(kept) : {}, kept && markingsOn(bar, kept)) }]);
+  write(doc, [{ bar, from, to: end, inside: true, entries: entriesOf(bar.reader.kind, plainPieces(from, end, bar), kept ? notesOn(kept) : {}, kept && markingsOn(bar, kept)) }]);
   return true;
 }
 
@@ -891,8 +922,8 @@ export function repeatBeatAt(doc: Y.Doc, cursor: Cursor, duration?: TypedDuratio
 
 /**
  * T in input mode, one command: the notes just before the cursor go on from it, tied, for a
- * duration, as `writeBeat` writes them. Null when there are none that end there and can (drums
- * have no ties).
+ * duration, as `writeBeat` writes them. Null when there are none that end there and can (a dead
+ * note is over at once).
  */
 export function writeTied(doc: Y.Doc, cursor: Cursor, duration: TypedDuration): Written | null {
   const drawn = readDrawn(doc);
@@ -919,7 +950,7 @@ function stretchFor(to: TimedBar, { bar, slot }: Placed, slots: readonly Slot[],
   const entry: Entry = { piece: { at, duration }, notes };
   const groups = tupletsOf(to).filter((group) => group.from < end && group.end > at);
   if (duration.tuplet === undefined) return groups.length > 0 || !isPlain(at) ? undefined : { bar: to, from: at, to: end, inside: false, entries: [entry] };
-  const group = tupletAt(spansOf(bar.beats, bar.reader.kind), at, bar.room);
+  const group = tupletAt(spansOf(bar.beats, bar.reader.kind), at);
   if (group === undefined || !group.whole) return undefined;
   if (groups.some((each) => same(each, group))) return { bar: to, from: at, to: end, inside: true, entries: [entry] };
   const inTuplet = (each: { at: number; end: number }) => each.at < group.end && each.end > group.from;

@@ -8,7 +8,7 @@ import { settleCursor } from "./navigation";
 import { notesOnLine } from "./notes";
 import { dropChordMarkings, restTuplet } from "./overwrite";
 import { positionKey } from "./positions";
-import { LOCAL } from "./schema";
+import { LOCAL, type VoiceAddress } from "./schema";
 import { selectedVoices } from "./selected";
 import { spansOf, tupletAt, type TupletGroup } from "./timedVoice";
 import { looseningTies } from "./ties";
@@ -22,7 +22,7 @@ function silence({ slot }: Placed): void {
   dropChordMarkings(slot.beat);
 }
 
-/** Take a stored rest out of the document, in the transaction of its command: its time is empty, drawn as a rest still. One of a tuplet stays: the tuplet is known by its beats. */
+/** Take a stored rest out of the document, in the transaction of its command: its time is empty, drawn as a rest still. One of a tuplet stays: the tuplet is there as long as its beats are. */
 function forget({ bar, slot }: Placed): void {
   if (slot.beat !== undefined && slot.duration.tuplet === undefined) bar.beats.delete(positionKey(slot.at));
 }
@@ -63,7 +63,7 @@ function wholeTuplets(bar: TimedBar, slots: readonly Slot[]): TupletGroup[] {
   const spans = spansOf(bar.beats, bar.reader.kind);
   const groups = new Map<number, TupletGroup>();
   for (const { at, duration } of slots) {
-    const group = duration.tuplet === undefined ? undefined : tupletAt(spans, at, bar.room);
+    const group = duration.tuplet === undefined ? undefined : tupletAt(spans, at);
     if (group?.whole && group.from >= first.at && group.end <= last.end) groups.set(group.from, group);
   }
   return [...groups.values()];
@@ -98,4 +98,19 @@ export function deleteSelection(doc: Y.Doc, selection: Selection, cursor: Cursor
     }
   }, LOCAL);
   return settleCursor(doc, cursor) ?? cursor;
+}
+
+/** Take the tuplet at a place away with its notes, one command: a rest as long stays, as when all of it is selected; one cut short, its beats as rests. */
+export function deleteTupletAt(doc: Y.Doc, place: VoiceAddress & { at: string }): void {
+  const drawn = readDrawn(doc);
+  const placed = drawn.at(place);
+  const group = placed && tupletAt(spansOf(placed.bar.beats, placed.bar.reader.kind), placed.slot.at);
+  if (placed === undefined || group === undefined) return;
+  const { bar } = placed;
+  doc.transact(() => {
+    looseningTies(doc, bar, group.end, () => {
+      if (group.whole) restTuplet(doc, bar, group.from, group.end);
+      else for (const slot of drawn.slots(bar)) if (slot.at >= group.from && slot.at < group.end) silence({ bar, slot });
+    });
+  }, LOCAL);
 }

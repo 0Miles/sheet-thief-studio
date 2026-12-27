@@ -168,7 +168,7 @@ export function cursorRect(lookup: BoundsLookup, projection: Projection, parts: 
 }
 
 /** The key of a note of the score as alphaTab has it: strings count from the highest there, from the lowest in alphaTab. */
-function noteKeyOf(note: alphaTab.model.Note, shape: PartShape): string {
+export function noteKeyOf(note: alphaTab.model.Note, shape: PartShape): string {
   if (shape.kind === "fretted") return `s${shape.strings - note.string + 1}`;
   if (shape.kind === "percussion") return `p${note.percussionArticulation}`;
   return `n${note.octave * 12 + note.tone}`;

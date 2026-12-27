@@ -109,6 +109,8 @@ export function shownIn(doc: Y.Doc, { part = 0, voice = "0:0" }: Where = {}): st
 /** A score of empty bars, two of 4/4 unless told, for these parts, and where things are in it. */
 export function scoreOf({ parts = ["fretted"], bars = 2, timeSig }: { parts?: Instrument[]; bars?: number; timeSig?: TimeSignature } = {}) {
   const doc = new Y.Doc();
+  // The same each time: the order another copy gets things in depends on it.
+  doc.clientID = 0;
   createScore(doc, "Demo");
   const barIds = insertBars(doc, { after: null, count: bars, ...(timeSig && { timeSig }) });
   const partIds = parts.map((part) => addPart(doc, { name: part, kind: kindOf(part), ...(part === "grand" && { staves: GRAND_STAFF.map((staff) => ({ ...staff })) }) }));

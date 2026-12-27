@@ -324,16 +324,13 @@ describe("a tie", () => {
     expect(transactions.count).toBe(0);
   });
 
-  test("drums have none: nothing changes there, and over parts of several kinds they do not count", () => {
-    const { doc, at } = editing({ parts: ["percussion", "fretted"] });
-    typeNotes(doc, at("0"), [{ p38: {} }, { p38: {} }]);
-    typeNotes(doc, at("0", { part: 1 }), [fret(5), fret(5)]);
-    const transactions = transactionsOf(doc);
-    tieNotes(doc, at("0", { line: 3 }), null);
+  test("on drums a piece is tied to the same piece only, as a note is", () => {
+    const { doc, at, shown } = editing({ parts: ["percussion"], bars: 1 });
+    typeNotes(doc, at("0"), [{ p38: {}, p36: {} }, { p38: {} }, { p36: {} }]);
     tieNotes(doc, at("0"), wholeBars(at("0")));
-    expect(transactions.count).toBe(0);
-    tieNotes(doc, at("0"), wholeBars(at("0"), at("0", { part: 1 })));
-    expect([0, 1].map((part) => beatsOf(doc, at("0", { part }))[1]!.notes)).toEqual([{ p38: {} }, { s1: { fret: 5, tie: true } }]);
+    expect(shown()).toBe("p36+p38/4 ~p38/4 p36/4 _/4");
+    tieNotes(doc, at("0"), wholeBars(at("0")));
+    expect(shown()).toBe("p36+p38/4 p38/4 p36/4 _/4");
   });
 
   test("a beat reading leaves out is not seen: its time is a rest, which nothing is tied to", () => {

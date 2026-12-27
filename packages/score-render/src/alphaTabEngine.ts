@@ -1,9 +1,10 @@
 // The renderer and the player on alphaTab 1.9: one alphaTab instance draws the score and plays it.
 import * as alphaTab from "@coderline/alphatab";
-import { type Cursor, type PartKind, positionOf, type ScoreJSON, type Selection, selectionRange } from "@studio/score-model";
+import { type Cursor, type Mark, type PartKind, positionOf, type ScoreJSON, type Selection, selectionRange } from "@studio/score-model";
 
 import { channelMixOf, NEUTRAL_MIX, type PartMix } from "./channels";
 import { barRangeRects, cursorRect, type DrawnExtent, hitAt, noteHeads, type PartShape, playbackRect, reservedRects, selectionRects, type StaffMetrics } from "./geometry";
+import { type DrawnMarks, drawnMarks, type LaidOut } from "./marks";
 import { playerUsable } from "./playerState";
 import { type Projection, projectScore, replaceBars, ticksInto } from "./projection";
 import { barAtTick, placeAtTick, tickAtPlace } from "./ticks";
@@ -199,22 +200,27 @@ function fontSources(fontDirectory: string, attempt: number): alphaTab.Settings[
   return sources;
 }
 
+const makeWorker = (): Worker => new Worker(new URL("./alphaTab.worker.ts", import.meta.url), { type: "module" });
+
 /**
  * The workers made while `make` runs, in order. alphaTab 1.9 makes its own with `new Worker`
  * (alphaTab.mjs, `initializeMain`), from inside its API's constructor, and never listens for their
- * `error`: the global constructor is swapped, for that call only, for one that keeps them.
+ * `error`: the global constructor is swapped, for that call only, for one that makes ours
+ * (alphaTab.worker.ts) and keeps them.
  */
 function workersMadeBy<T>(make: () => T): { made: T; workers: Worker[] } {
   const scope = globalThis as unknown as { Worker?: typeof Worker };
   const Original = scope.Worker;
   if (typeof Original !== "function") return { made: make(), workers: [] };
   const workers: Worker[] = [];
-  scope.Worker = class extends Original {
-    constructor(...args: ConstructorParameters<typeof Worker>) {
-      super(...args);
-      workers.push(this);
-    }
-  };
+  const swapped = function () {
+    scope.Worker = Original;
+    const worker = makeWorker();
+    scope.Worker = swapped;
+    workers.push(worker);
+    return worker;
+  } as unknown as typeof Worker;
+  scope.Worker = swapped;
   try {
     return { made: make(), workers };
   } finally {
@@ -276,6 +282,8 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   private rebuilding = false;
   private projection: Projection | null = null;
   private parts = new Map<string, PartShape>();
+  /** The marks of the drawing on the page (`drawnMarks`), once asked for. */
+  private marks: DrawnMarks | null = null;
   /** Parts to show; null shows all of them. */
   private shown: readonly string[] | null = null;
   /**
@@ -649,6 +657,24 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     return hitAt(lookup, this.projection, this.parts, x - origin.x, y - origin.y, options, this.metrics());
   }
 
+  markAt(x: number, y: number): Mark | null {
+    const origin = this.surfaceOrigin();
+    return this.marksDrawn()?.at(x - origin.x, y - origin.y) ?? null;
+  }
+
+  boundsOfMark(mark: Mark): Rect[] {
+    return (this.marksDrawn()?.boundsOf(mark) ?? []).map((rect) => this.fromSurface(rect));
+  }
+
+  /** The marks on the page; null when nothing is drawn, or a worker laid it out: the layout is there. */
+  private marksDrawn(): DrawnMarks | null {
+    // The API's own renderer has the one that draws in it: not in alphaTab's types.
+    const renderer = (this.api.renderer as unknown as { instance?: Partial<LaidOut> }).instance;
+    if (this.projection === null || this.api.boundsLookup === null || !renderer?.layout) return null;
+    this.marks ??= drawnMarks(renderer as LaidOut, this.projection, this.parts);
+    return this.marks;
+  }
+
   reservedRects(): Rect[] {
     const lookup = this.api.boundsLookup;
     const projection = this.projection;
@@ -673,6 +699,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   private handleRendered(): void {
     const running = this.running;
     this.running = null;
+    this.marks = null;
     const timings = running ? { ...running.timings, render: performance.now() - running.startedAt } : { ...NO_TIMINGS };
     this.tellRendered({ partial: running?.partial ?? false, timings });
     const waiting = this.waiting;
@@ -779,6 +806,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     this.waiting = null;
     this.layoutChanged = false;
     this.projection = null;
+    this.marks = null;
     this.soundStale = false;
     this.playerIsReady = false;
     this.intendsToPlay = false;
@@ -1035,6 +1063,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
    */
   private drawNothing(): void {
     this.projection = null;
+    this.marks = null;
     this.layoutChanged = false;
     const surface = this.element.querySelector<HTMLElement>(".at-surface");
     surface?.replaceChildren();

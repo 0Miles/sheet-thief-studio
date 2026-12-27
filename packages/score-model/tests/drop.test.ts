@@ -19,6 +19,7 @@ import {
   setFret,
   STANDARD_GUITAR,
   type TimeSignature,
+  type Tuplet,
   voiceIn,
   writeBeat,
 } from "../src/index";
@@ -79,8 +80,8 @@ test("a phrase of N bars takes the place of N bars of the part from the bar drop
 
 test("the beats of a phrase stand one after the other from the start of their bar; what it leaves of the bar is a rest, what does not fit stands past its end, flagged", () => {
   const { doc, barIds, guitar, content } = band(3);
-  const beat = (value: 2 | 4 | 8, fret: number, tuplet?: { actual: number; normal: number }) => ({ value, dots: 0 as const, ...(tuplet && { tuplet }), notes: { s1: { fret } } });
-  const triplet = { actual: 3, normal: 2 };
+  const beat = (value: 2 | 4 | 8, fret: number, tuplet?: Tuplet) => ({ value, dots: 0 as const, ...(tuplet && { tuplet }), notes: { s1: { fret } } });
+  const triplet = { actual: 3, normal: 2, start: "1/4", end: "1/2" };
   const phrase: BarsFragment = {
     kind: "fretted",
     tuning: [...STANDARD_GUITAR],

@@ -2,7 +2,7 @@
 // where each beat stands in its bar, what of a file's rests is written, and grace chords, slurs,
 // hairpins, fermatas and accents, into the score and out of it again.
 import * as alphaTab from "@coderline/alphatab";
-import { type BeatJSON, DYNAMICS, filledBeats, flagsOf, lengthOf, type NoteJSON, type PartJSON, positionKey, positionOf, SCHEMA_VERSION, type ScoreJSON, type TimeSignature, UNITS } from "@studio/score-model";
+import { type BeatJSON, DYNAMICS, filledBeats, flagsOf, lengthOf, type NoteJSON, type PartJSON, positionKey, positionOf, SCHEMA_VERSION, type ScoreJSON, type TimeSignature, type Tuplet, type TupletRatio, UNITS } from "@studio/score-model";
 import { describe, expect, test } from "vitest";
 
 import { type ImportReportItem, importScore } from "../src/index";
@@ -12,7 +12,12 @@ import { ATTRIBUTES, musicXml, xmlOf } from "./musicXml";
 import { again, imported, withoutIds } from "./roundTrip";
 
 const C4: TimeSignature = { numerator: 4, denominator: 4 };
-const triplet = { actual: 3, normal: 2 };
+/** A tuplet that lasts a quarter, by its ratio and a position in it. */
+const inQuarter = (ratio: TupletRatio, at: number): Tuplet => {
+  const from = at - (at % (UNITS / 4));
+  return { ...ratio, start: positionKey(from), end: positionKey(from + UNITS / 4) };
+};
+const triplet = (at: string) => inQuarter({ actual: 3, normal: 2 }, positionOf(at)!);
 
 /** A score of one pitched part, each bar given as its voices. */
 function score(bars: Record<string, BeatJSON[]>[], timeSig = C4): ScoreJSON {
@@ -131,7 +136,7 @@ describe("where the beats of a file stand", () => {
     test("those of a triplet take the time of one", () => {
       const parts = "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>";
       const { bars, report } = read([`<attributes><divisions>12</divisions></attributes>${cue("G", 4, "eighth", { parts })}${cue("A", 4, "eighth", { parts })}${note("D", 4, "eighth", { parts })}${note("E", 12, "quarter")}`]);
-      expect(bars[0]!["0:0"]).toEqual([beat("1/6", 8, { n62: { spell: "D" } }, { tuplet: triplet }), beat("1/4", 4, { n64: { spell: "E" } })]);
+      expect(bars[0]!["0:0"]).toEqual([beat("1/6", 8, { n62: { spell: "D" } }, { tuplet: triplet("0") }), beat("1/4", 4, { n64: { spell: "E" } })]);
       expect(report).toEqual([{ loss: "cue", count: 2, bars: [1] }]);
     });
 
@@ -266,7 +271,7 @@ describe("the rests of a file", () => {
   });
 
   test("rests written another way than the score fills the time with stay, and so do those of tuplets and those with something on them", () => {
-    const rests = [beat("0", 8), beat("1/8", 8), beat("1/4", 4, C), beat("1/2", 8, D, { tuplet: triplet }), beat("7/12", 8, {}, { tuplet: triplet }), beat("2/3", 8, C, { tuplet: triplet }), beat("3/4", 4, {}, { text: "wait" })];
+    const rests = [beat("0", 8), beat("1/8", 8), beat("1/4", 4, C), beat("1/2", 8, D, { tuplet: triplet("1/2") }), beat("7/12", 8, {}, { tuplet: triplet("1/2") }), beat("2/3", 8, C, { tuplet: triplet("1/2") }), beat("3/4", 4, {}, { text: "wait" })];
     const written = score([{ "0:0": rests }]);
     expect(withoutIds(again(written).score)).toEqual(withoutIds(written));
   });
@@ -377,13 +382,13 @@ describe("fermatas in a Guitar Pro file, which has them by the time in the bar",
 
   test("one inside a tuplet, and one on a beat with a grace chord, come back in their places, and on no beat of another part that starts when the held one sounds", () => {
     const tuplets = [
-      { tuplet: triplet, value: 8 },
+      { tuplet: { actual: 3, normal: 2 }, value: 8 },
       { tuplet: { actual: 5, normal: 4 }, value: 16 },
       { tuplet: { actual: 6, normal: 4 }, value: 16 },
     ] as const;
     for (const { tuplet, value } of tuplets) {
       const beats: BeatJSON[] = [];
-      for (let at = 0; at < UNITS; at += lengthOf({ value, dots: 0, tuplet })) beats.push(beat(positionKey(at), value, C, { tuplet: { ...tuplet }, fermata: true, ...(beats.length % 5 === 1 && { grace: { type: "acciaccatura", notes: D } }) }));
+      for (let at = 0; at < UNITS; at += lengthOf({ value, dots: 0, tuplet })) beats.push(beat(positionKey(at), value, C, { tuplet: inQuarter(tuplet, at), fermata: true, ...(beats.length % 5 === 1 && { grace: { type: "acciaccatura", notes: D } }) }));
       const json = score([{ "0:0": beats }]);
       const { score: back, report } = again(json);
       expect(withoutIds(back), `${tuplet.actual}`).toEqual(withoutIds(json));
@@ -407,7 +412,7 @@ describe("fermatas in a Guitar Pro file, which has them by the time in the bar",
   });
 
   test("the writer has only whole eighths, sixths and fifths of a quarter: a fermata in a septuplet or on a 64th is not in the file, and everything else of the bar is; an upgrade that writes it shows here", () => {
-    const septuplet = Array.from({ length: 7 }, (_, index) => beat(positionKey((index * UNITS) / 28), 16, C, { tuplet: { actual: 7, normal: 4 }, fermata: true }));
+    const septuplet = Array.from({ length: 7 }, (_, index) => beat(positionKey((index * UNITS) / 28), 16, C, { tuplet: { actual: 7, normal: 4, start: "0", end: "1/4" }, fermata: true }));
     const json = score([{ "0:0": [...septuplet, beat("1/4", 64, C, { fermata: true }), beat("17/64", 64, D, { fermata: true }), beat("3/4", 4, D, { fermata: true })] }]);
     const { score: back } = again(json);
     expect(fermatas(back)).toEqual([["0", "1/4", "3/4"]]);
@@ -457,7 +462,7 @@ describe("a round trip through Guitar Pro 7", () => {
         const fret = pick([3, 5]);
         return { [pick(["s2", "s3"])]: { ...pick<NoteJSON>([{ fret }, { fret, tie: true }, { fret, legato: true }, { fret, slideOut: "legato" }, { fret, tenuto: true }]) } } as Record<string, NoteJSON>;
       },
-      percussion: () => ({ [pick(["p38", "p42"])]: accent() }) as Record<string, NoteJSON>,
+      percussion: () => ({ [pick(["p38", "p42"])]: { ...accent(), ...(random() < 0.3 && { tie: true as const }) } }) as Record<string, NoteJSON>,
     };
     const spelledPitches: Record<string, string> = { n60: "C", n62: "D" };
     const notes = (kind: keyof typeof notesOf) => {
@@ -466,33 +471,43 @@ describe("a round trip through Guitar Pro 7", () => {
       return Object.fromEntries(Object.keys(made).map((key) => [key, { ...pick<NoteJSON>([accent(), { tenuto: true }, { tie: true }]), spell: spelledPitches[key]! }]));
     };
     /** What takes a quarter, or a half: plain beats, and tuplets. */
-    const groups: { value: BeatJSON["value"]; dots?: 0 | 1; tuplet?: BeatJSON["tuplet"] }[][] = [
+    const groups: { value: BeatJSON["value"]; dots?: 0 | 1; tuplet?: TupletRatio }[][] = [
       [{ value: 4 }],
       [{ value: 2 }],
       [{ value: 8 }, { value: 8 }],
       [{ value: 8, dots: 1 }, { value: 16 }],
-      Array.from({ length: 3 }, () => ({ value: 8, tuplet: triplet })),
+      Array.from({ length: 3 }, () => ({ value: 8, tuplet: { actual: 3, normal: 2 } })),
+      // Those of one ratio one after the other, whatever their beats, stay apart.
+      ([[8, 0], [16, 0], [8, 1]] as const).map(([value, dots]) => ({ value, dots, tuplet: { actual: 3, normal: 2 } })),
+      ([[8, 1], [8, 0], [16, 0]] as const).map(([value, dots]) => ({ value, dots, tuplet: { actual: 3, normal: 2 } })),
+      ([4, 8] as const).map((value) => ({ value, tuplet: { actual: 6, normal: 4 } })),
+      Array.from({ length: 3 }, () => ({ value: 8, tuplet: { actual: 6, normal: 4 } })),
       Array.from({ length: 5 }, () => ({ value: 16, tuplet: { actual: 5, normal: 4 } })),
       Array.from({ length: 7 }, () => ({ value: 16, tuplet: { actual: 7, normal: 4 } })),
       Array.from({ length: 6 }, () => ({ value: 16, tuplet: { actual: 6, normal: 4 } })),
     ];
     /** Whether the writer has a place for a fermata there (the test above). */
     const writable = (at: number) => [5, 6, 8].some((share) => (at * share) % (UNITS / 4) === 0);
-    /** Beats at random places of a bar, plain ones left out here and there; `state` is the dynamic of the voice, which is written where it changes only. */
+    /**
+     * Beats at random places of a bar, plain ones left out here and there; `state` is the dynamic of the voice, which
+     * is written where it changes only. No fermata is on a rest: read back, it may be on one that fills
+     * a pickup bar of another part, and a tie over that ends.
+     */
     const beats = (kind: keyof typeof notesOf, state: { dynamic: string }): BeatJSON[] => {
       const written: BeatJSON[] = [];
       let at = 0;
       while (at < UNITS) {
+        const from = at;
         for (const { value, dots = 0, tuplet } of pick(groups)) {
           const start = at;
           at += lengthOf({ value, dots, ...(tuplet && { tuplet }) });
           if (at > UNITS || (tuplet === undefined && random() < 0.3)) continue;
           const rest = random() < 0.2;
           const dynamic = pick(DYNAMICS.filter((each) => each !== state.dynamic && !(rest && each === "f")));
-          const marks = { ...maybe(0.15, { dynamic }), ...maybe(0.3, { slur: true }), ...maybe(0.3, { hairpin: pick(["crescendo", "decrescendo"] as const) }), ...(writable(start) && maybe(0.1, { fermata: true })) };
+          const marks = { ...maybe(0.15, { dynamic }), ...maybe(0.3, { slur: true }), ...maybe(0.3, { hairpin: pick(["crescendo", "decrescendo"] as const) }), ...(writable(start) && !rest && maybe(0.1, { fermata: true })) };
           if (marks.dynamic) state.dynamic = marks.dynamic;
           const grace = rest ? {} : maybe(0.2, { grace: { type: pick(["acciaccatura", "appoggiatura"] as const), notes: notes(kind) } });
-          written.push({ at: positionKey(start), value, dots, ...(tuplet && { tuplet: { ...tuplet } }), notes: rest ? {} : notes(kind), ...marks, ...grace });
+          written.push({ at: positionKey(start), value, dots, ...(tuplet && { tuplet: inQuarter(tuplet, from) }), notes: rest ? {} : notes(kind), ...marks, ...grace });
         }
       }
       // A slur that ends on a rest has no end to draw: a rest has one only on the way to a note.
@@ -532,7 +547,7 @@ describe("a round trip through Guitar Pro 7", () => {
   }, 30_000);
 
   test("a voice read back has the beats and rests it had, each at its place, and only what the score would not fill in itself is written", () => {
-    const json = score([{ "0:0": [beat("1/8", 8, C), beat("1/4", 8, D, { tuplet: triplet }), beat("1/3", 8, C, { tuplet: triplet }), beat("5/12", 8, D, { tuplet: triplet }), beat("5/8", 16, C)] }]);
+    const json = score([{ "0:0": [beat("1/8", 8, C), beat("1/4", 8, D, { tuplet: triplet("1/4") }), beat("1/3", 8, C, { tuplet: triplet("1/4") }), beat("5/12", 8, D, { tuplet: triplet("1/4") }), beat("5/8", 16, C)] }]);
     const back = again(json).score;
     const voice = Object.values(back.parts[0]!.content)[0]!["0:0"]!;
     expect(voice).toEqual(json.parts[0]!.content.b0!["0:0"]);

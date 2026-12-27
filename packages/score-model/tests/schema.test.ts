@@ -2,7 +2,7 @@
 import fc from "fast-check";
 import { expect, test } from "vitest";
 
-import { importedScoreSchema, MAX_BARS, MAX_IMPORT_BYTES, MAX_NON_PERCUSSION_PARTS, MAX_PARTS, SCHEMA_VERSION, type ScoreJSON, scoreSchema } from "../src/index";
+import { importedScoreSchema, MAX_BARS, MAX_IMPORT_BYTES, MAX_NON_PERCUSSION_PARTS, MAX_PARTS, SCHEMA_VERSION, type ScoreJSON, scoreSchema, type Tuplet } from "../src/index";
 import { fraction, score } from "./arbitraries";
 
 test("every legal score passes the schema", () => {
@@ -58,7 +58,7 @@ function band(): ScoreJSON {
         program: 0,
         staves: [{ clef: "treble" }, { clef: "bass" }],
         content: {
-          b1: { "0:0": [{ at: "0", value: 4, dots: 0, tuplet: { actual: 3, normal: 2 }, notes: { n61: { spell: "Db", tie: true, marcato: true } }, lyric: "", text: "Dm7", hairpin: "crescendo", grace: { type: "acciaccatura", notes: { n59: { spell: "B" } } } }], "1:0": [] },
+          b1: { "0:0": [{ at: "0", value: 4, dots: 0, tuplet: { actual: 3, normal: 2, start: "0", end: "1/2" }, notes: { n61: { spell: "Db", tie: true, marcato: true } }, lyric: "", text: "Dm7", hairpin: "crescendo", grace: { type: "acciaccatura", notes: { n59: { spell: "B" } } } }], "1:0": [] },
           b2: { "0:0": [], "1:0": [], "1:1": [{ at: "0", value: 1, dots: 0, notes: { n0: {} }, dynamic: "ff" }] },
         },
       },
@@ -147,10 +147,12 @@ const broken: [string, (json: ScoreJSON) => void][] = [
   ["a position written as a number", (json) => void (beatOf(guitar(json)).at = 0 as unknown as string)],
   ["a note value of 3", (json) => void (beatOf(guitar(json)).value = 3 as 4)],
   ["three dots", (json) => void (beatOf(guitar(json)).dots = 3 as 2)],
-  ["a tuplet of 3 in the time of 3", (json) => void (beatOf(guitar(json)).tuplet = { actual: 3, normal: 3 })],
-  ["a tuplet in the time of 0", (json) => void (beatOf(guitar(json)).tuplet = { actual: 3, normal: 0 })],
-  ["a tuplet in the time of 13", (json) => void (beatOf(guitar(json)).tuplet = { actual: 12, normal: 13 })],
-  ["a tuplet of 13", (json) => void (beatOf(guitar(json)).tuplet = { actual: 13, normal: 8 })],
+  ["a tuplet of 3 in the time of 3", (json) => void (beatOf(guitar(json)).tuplet = { actual: 3, normal: 3, start: "0", end: "1/4" })],
+  ["a tuplet in the time of 0", (json) => void (beatOf(guitar(json)).tuplet = { actual: 3, normal: 0, start: "0", end: "1/4" })],
+  ["a tuplet in the time of 13", (json) => void (beatOf(guitar(json)).tuplet = { actual: 12, normal: 13, start: "0", end: "1/4" })],
+  ["a tuplet of 13", (json) => void (beatOf(guitar(json)).tuplet = { actual: 13, normal: 8, start: "0", end: "1/4" })],
+  ["a tuplet that does not say its time", (json) => void (beatOf(guitar(json)).tuplet = { actual: 3, normal: 2 } as Tuplet)],
+  ["a tuplet from no position on", (json) => void (beatOf(guitar(json)).tuplet = { actual: 3, normal: 2, start: "-1/4", end: "1/4" })],
   ["slap and pop on the same beat", (json) => void (beatOf(guitar(json)).pop = true)],
   ["a stroke on a drum beat", (json) => void (beatOf(drums(json)).stroke = "up")],
   ["a lyric on a guitar beat", (json) => void (beatOf(guitar(json)).lyric = "la")],
@@ -186,7 +188,7 @@ const broken: [string, (json: ScoreJSON) => void][] = [
   ["a harmonic on a pitched note", (json) => void (beatOf(keys(json)).notes.n61 = { harmonic: "natural" })],
   ["a dead note marked false", (json) => void (beatOf(guitar(json)).notes.s6 = { fret: 5, dead: false as true })],
   ["a fret on a drum", (json) => void (beatOf(drums(json)).notes.p36 = { fret: 1 })],
-  ["a tie on a drum", (json) => void (beatOf(drums(json)).notes.p36 = { tie: true })],
+  ["a palm mute on a drum", (json) => void (beatOf(drums(json)).notes.p36 = { palmMute: true })],
   ["palm mute on a pitched note", (json) => void (beatOf(keys(json)).notes.n61 = { palmMute: true })],
   ["a spelling on a guitar note", (json) => void (beatOf(guitar(json)).notes.s6 = { fret: 3, spell: "G" })],
   ["a tenuto on a drum", (json) => void (beatOf(drums(json)).notes.p36 = { tenuto: true })],

@@ -193,12 +193,13 @@ test("a grace chord is told by its kind, of the beats with notes: two with other
   expect(told({ notes: {} })).toBe("acciaccatura");
 });
 
-test("values made of several fields are the same when each of them is, in whatever order", () => {
-  const triplet = { actual: 3, normal: 2 };
+test("values made of several fields are the same when each of them is, in whatever order; tuplets when their ratio is", () => {
+  const ratio = { actual: 3, normal: 2 };
+  const triplet = { ...ratio, start: "0", end: "1/4" };
   const json = (second: Partial<BeatJSON>) =>
     score([guitar({ a: { "0:0": [{ at: "0", value: 8, tuplet: triplet, notes: { s1: fret(1, { bend: { type: "bend", semitones: 2 } }) } }, { at: "1/12", value: 8, notes: { s1: fret(1, { bend: { semitones: 2, type: "bend" } }) }, ...second }] } })]);
   const told = (second: Partial<BeatJSON>) => over(json(second), at("guitar", "0"), at("guitar", "1/12"));
-  expect(told({ tuplet: { normal: 2, actual: 3 } })).toMatchObject({ beats: { count: 2, tuplet: triplet }, notes: { fields: { bend: { type: "bend", semitones: 2 } } } });
+  expect(told({ tuplet: { start: "1/4", end: "1/2", normal: 2, actual: 3 } })).toMatchObject({ beats: { count: 2, tuplet: ratio }, notes: { fields: { bend: { type: "bend", semitones: 2 } } } });
   expect(told({ tuplet: triplet, notes: { s1: fret(1, { bend: { type: "bend", semitones: 1 } }) } }).notes?.fields.bend).toBe(MIXED);
   expect(told({ tuplet: triplet, notes: { s1: fret(1) } }).notes?.fields.bend).toBe(MIXED);
 });

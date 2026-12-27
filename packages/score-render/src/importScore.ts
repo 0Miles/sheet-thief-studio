@@ -5,7 +5,6 @@ import * as alphaTab from "@coderline/alphatab";
 import {
   type BarJSON,
   barLength,
-  type BeatDuration,
   type BeatJSON,
   BEND_SEMITONES,
   type BendType,
@@ -16,12 +15,14 @@ import {
   DYNAMICS,
   filledBeats,
   type GraceJSON,
+  grouped,
   type GraceType,
   type Harmonic,
   importedScoreSchema,
   jsonBytes,
   type KeySignature,
   KIND_DEFAULTS,
+  type Loose,
   lengthOf,
   MAX_BARS,
   MAX_BEAT_TEXT,
@@ -57,13 +58,14 @@ import {
   TEMPO_RANGE,
   type TimeSignature,
   timeSigSchema,
-  type Tuplet,
-  tupletSchema,
+  type TupletRatio,
+  tupletRatioSchema,
   UNITS,
   voiceKey,
   WHOLE,
 } from "@studio/score-model";
 
+import { endsBeam } from "./alphaTabModel";
 import { ACCIDENTAL_MODES, ticksInto } from "./projection";
 
 type AtScore = alphaTab.model.Score;
@@ -375,7 +377,7 @@ function readNote(note: AtNote, kind: PartKind, strings: number, bar: number, re
     else report.add(loss, bar);
   };
   if (note.isDead) technique("dead", true, fretted);
-  if (note.isTieDestination) technique("tie", true, kind !== "percussion");
+  if (note.isTieDestination) json.tie = true;
   if (note.isGhost) technique("ghost", true, kind !== "pitched");
   if (note.accentuated === model.AccentuationType.Normal) json.accent = true;
   if (note.accentuated === model.AccentuationType.Heavy) json.marcato = true;
@@ -479,17 +481,17 @@ function unitsOf(ticks: number): number {
 }
 
 /** The tuplet a beat is of; none (reported) for one the score cannot hold. */
-function tupletOf(beat: AtBeat, index: number, report: Report): Tuplet | undefined {
+function tupletOf(beat: AtBeat, index: number, report: Report): TupletRatio | undefined {
   // So many in the time of as many is no tuplet.
   if (!beat.hasTuplet || beat.tupletNumerator === beat.tupletDenominator) return undefined;
-  const tuplet = tupletSchema.safeParse({ actual: beat.tupletNumerator, normal: beat.tupletDenominator });
+  const tuplet = tupletRatioSchema.safeParse({ actual: beat.tupletNumerator, normal: beat.tupletDenominator });
   if (tuplet.success) return tuplet.data;
   report.add("tuplet", index);
   return undefined;
 }
 
 /** How long a beat of the file lasts by its note value, in units: one the score has no value or not enough dots for too. */
-function writtenLength(beat: AtBeat, tuplet: Tuplet | undefined): number {
+function writtenLength(beat: AtBeat, tuplet: TupletRatio | undefined): number {
   const value = beat.duration as number;
   // alphaTab counts the values longer than a whole note down from 0: -2 is two of them.
   const plain = (value < 0 ? UNITS * -value : UNITS / value) * (2 - 2 ** -beat.dots);
@@ -498,9 +500,10 @@ function writtenLength(beat: AtBeat, tuplet: Tuplet | undefined): number {
 
 /**
  * How a beat of the file is written in the score, no duration (reported) for a note value it has
- * not, and the time it takes, which is not lost with it: what comes after stays in its place.
+ * not, and the time it takes, which is not lost with it: what comes after stays in its place. Of a
+ * tuplet a file has the ratio only (`readVoice`).
  */
-function timeOf(beat: AtBeat, { bar, index, report }: InBar): { duration: BeatDuration | undefined; length: number } {
+function timeOf(beat: AtBeat, { bar, index, report }: InBar): { duration: Loose | undefined; length: number } {
   // A whole rest alone in its voice is as long as the bar, whatever its time signature.
   if (beat.isFullBarRest) {
     const length = barLength(bar.timeSig);
@@ -538,9 +541,9 @@ function lyricsOf(beat: AtBeat, grace: AtBeat | undefined): string[] {
  * caller says (`timeOf`). A dynamic is written where it changes in its voice: in the score it holds
  * from its beat on (docs/spec/schema.md, section 8).
  */
-function readBeat(beat: AtBeat, grace: AtBeat | undefined, at: number, duration: BeatDuration, inBar: InBar, state: VoiceState): BeatJSON {
+function readBeat(beat: AtBeat, grace: AtBeat | undefined, at: number, duration: Loose, inBar: InBar, state: VoiceState): BeatJSON {
   const { kind, index, report } = inBar;
-  const json: BeatJSON = { at: positionKey(at), ...duration, notes: readNotes(beat, inBar) };
+  const json: BeatJSON = { at: positionKey(at), value: duration.value, dots: duration.dots, notes: readNotes(beat, inBar) };
   const chord = grace && readGrace(grace, inBar);
   if (chord) json.grace = chord;
   const fretted = kind === "fretted";
@@ -600,11 +603,14 @@ type ReadBeats = Map<AtBeat, BeatJSON>;
 
 /**
  * The beats of a voice of the file, each where those before it end: one too many for its bar stands
- * past the end of it (docs/spec/flags.md), and time with nothing in it is left without a beat.
+ * past the end of it (docs/spec/flags.md), and time with nothing in it is left without a beat. Which
+ * beats of a tuplet are together no file says: it is told once, here (`grouped`), by where its beams
+ * end too, as those of every tuplet do in a file of ours (`endTuplet`).
  */
 function readVoice(voice: alphaTab.model.Voice | undefined, inBar: InBar, state: VoiceState, read: ReadBeats): BeatJSON[] {
   const { index, report } = inBar;
   const beats: BeatJSON[] = [];
+  const lengths: (Loose & { last: boolean; json: BeatJSON })[] = [];
   let at = 0;
   // The grace beat before the next beat: a beat of the score has one grace chord, the last before it.
   let grace: AtBeat | undefined;
@@ -635,10 +641,14 @@ function readVoice(voice: alphaTab.model.Voice | undefined, inBar: InBar, state:
       grace = undefined;
       read.set(beat, json);
       beats.push(json);
+      lengths.push({ ...duration, at: json.at, last: endsBeam(beat), json });
     }
     at += length;
   }
   dropGrace();
+  grouped(lengths, barLength(inBar.bar.timeSig), ({ last }) => last).forEach(({ tuplet, json }) => {
+    if (tuplet) json.tuplet = tuplet;
+  });
   return beats;
 }
 

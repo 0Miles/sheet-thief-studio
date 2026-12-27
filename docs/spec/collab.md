@@ -209,7 +209,7 @@ M1a 只做自動建立，沒有介面；M5 做列表、預覽、命名、還原�
 
 - 同時正在被別人修改的內容會消失；事前存下的版本就是保險。**補充**（#68，host 裁定）：精確地說，還原取代的是**還原當下這個分頁看得到的**內容（`meta` 的 `title`、`artist`，以及這份文件已知的小節與聲部）。在 CRDT 下刪不掉還沒收到的別人新增：其他人同時新增、還沒同步到這個分頁的小節與聲部會保留下來，排在版本的小節、聲部旁邊，不會插進中間；兩人同時還原，結果是兩個版本並存，各自連續。
 - `jsonToDoc` 放在 `score-model`，和匯入共用。
-- **補充**：`/scores/:id/versions` 是團譜頁裡的一個路由，和 `/scores/:id` 共用同一個 `Y.Doc` 與 provider；`replaceScore` 在這份文件上執行，完成後回到 `/scores/:id`。同一個分頁可以用復原鍵（`Ctrl+Z`，Mac 是 `Cmd+Z`）復原這次還原。**補充**（#68）：可編輯視圖與 Read view（Owner、Editor 在不能打譜的裝置上）都可以；Read view 接上鍵盤時按復原鍵、重做鍵生效。
+- **補充**：`/scores/:id/versions` 是團譜頁裡的一個路由，和 `/scores/:id` 共用同一個 `Y.Doc` 與 provider；`replaceScore` 在這份文件上執行，完成後回到 `/scores/:id`。同一個分頁可以用復原鍵（`Ctrl+Z`，Mac 是 `Cmd+Z`）復原這次還原；別人在還原之後寫的內容留著，連同版本才有的小節與聲部（[`commands.md`](commands.md) 第 9 節）。**補充**（#68）：可編輯視圖與 Read view（Owner、Editor 在不能打譜的裝置上）都可以；Read view 接上鍵盤時按復原鍵、重做鍵生效。
 - 不做「還原成新團譜」，不做逐小節的差異比對或合併。
 - **補充**（#68）：實作方式。
   - 路由：`/scores/:id` 是 `ScorePage.vue`，`versions` 是它的子路由。版本頁顯示時，譜頁的 `ScoreView` 仍然掛著、不顯示（`visibility: hidden`、`inert`，仍照視窗寬度排版，所以譜面寬度不變），`Y.Doc`、provider、`EditorSession` 與它的復原堆疊都留著；進版本頁時停止播放、關掉刪除聲部的確認對話框（`AppConfirmDialog` 經 `AppModal` teleport 到 `body`，不在隱藏的譜裡，留著會蓋在版本頁上；版本頁自己的還原對話框也 teleport 到 `body`，不受 `inert` 影響），回到譜頁時把鍵盤交回譜面。直接打開 `/scores/:id/versions`，或在版本頁上譜被重新開啟（第 7 節），譜一開始就在版本頁底下。

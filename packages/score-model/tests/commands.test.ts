@@ -217,7 +217,7 @@ test("what one member puts in a score every member reads alike", () => {
   writeBeat(doc, at("1/2", { part: 1 }), WHOLE, { p38: {} });
   const theirs = copyOf(doc);
   expect(docToJson(theirs)).toEqual(docToJson(doc));
-  expect(shown({ part: 1 }, theirs)).toBe("_/2 p38/2 | r/2 _/2");
+  expect(shown({ part: 1 }, theirs)).toBe("_/2 p38/2 | ~p38/2 _/2");
 });
 
 /** The voices the document holds for a bar of a part, whether or not they have beats. */

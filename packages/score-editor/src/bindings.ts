@@ -197,6 +197,9 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { action: { effect: "barEnd" }, context: "score", repeat: true, ...plainly("End") },
   { action: { effect: "noteAbove" }, context: "score", repeat: true, ...held("Alt", "ArrowUp") },
   { action: { effect: "noteBelow" }, context: "score", repeat: true, ...held("Alt", "ArrowDown") },
+  // MuseScore's Alt+→ and Alt+← go through the browser's history, and through the bars on a Mac.
+  { action: { effect: "nextMark" }, context: "score", repeat: true, ...plainly("BracketRight") },
+  { action: { effect: "previousMark" }, context: "score", repeat: true, ...plainly("BracketLeft") },
   { action: { effect: "selectNextBeat" }, context: "score", repeat: true, ...plainly("Shift+ArrowRight") },
   { action: { effect: "selectPreviousBeat" }, context: "score", repeat: true, ...plainly("Shift+ArrowLeft") },
   { action: { effect: "selectNextBar" }, context: "score", repeat: true, ...held("Nav+Shift", "ArrowRight") },

@@ -1,7 +1,7 @@
 // What a page shows of its editor session, and what its toolbar, panels and keys do with it
 // (docs/spec/views.md, 2.1 and 3.2), for the score's page and the phrase editor alike.
 import { type EditorAction, type EditorSession, type InputState, type Key, keyNameOf, type KeyPlatform, type LocalPresence, type PageEffect, pageEffectOf } from "@studio/score-editor";
-import { type Cursor, type KeySignature, type PitchedClef, type RepeatChange, type ScoreJSON, staffAndVoiceOf, type TimeSignature } from "@studio/score-model";
+import { type Cursor, type KeySignature, type Mark, type PitchedClef, type RepeatChange, type ScoreJSON, staffAndVoiceOf, type TimeSignature } from "@studio/score-model";
 import { computed, nextTick, onScopeDispose, type Ref, ref, shallowRef } from "vue";
 
 import { selectedSummary } from "./selected";
@@ -23,6 +23,8 @@ export function useEditorState({ session, score, platform }: EditorStateOptions)
   const inputting = computed(() => input.value.mode === "input");
   /** The beat a mark, a panel or a text works on while nothing is selected: in input mode the one just written, though the cursor went on. */
   const target = shallowRef<Cursor | null>(null);
+  /** The mark selected; null for none. */
+  const mark = shallowRef<Mark | null>(null);
   /** Whether T, or its button, would untie what is selected; asked again once the score, the cursor or the mode changed. */
   const tied = computed(() => score.value !== null && presence.value.cursor !== null && !inputting.value && session()?.tied === true);
   /** What is selected, else that beat: what the toolbar and the panels show is what a press changes. */
@@ -39,12 +41,14 @@ export function useEditorState({ session, score, platform }: EditorStateOptions)
   function follow(made: EditorSession): void {
     presence.value = made.presence();
     target.value = made.target;
+    mark.value = made.mark;
     input.value = made.input;
     canUndo.value = made.canUndo;
     canRedo.value = made.canRedo;
     made.onPresence((now) => {
       presence.value = now;
       target.value = made.target;
+      mark.value = made.mark;
     });
     made.onInput((now) => (input.value = now));
     made.onHistory((now) => {
@@ -100,7 +104,7 @@ export function useEditorState({ session, score, platform }: EditorStateOptions)
     },
   };
 
-  return { presence, target, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents };
+  return { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents };
 }
 
 /** The keys of the page's own that are letters or Space: typed in a panel or on a button they are its own. */

@@ -660,7 +660,7 @@ test("placing notes, a rest is divided by the length placed, from where it start
 test("placing notes in a tuplet, its rests have their own places only, and in an empty second voice the notes of the first are divided", () => {
   const { json } = withGap();
   const barId = json.bars[0]!.id;
-  const triplet = { actual: 3, normal: 2 };
+  const triplet = { actual: 3, normal: 2, start: "0", end: "1/2" };
   json.parts[0]!.content[barId] = { "0:0": [{ at: "0", value: 4, dots: 0, tuplet: triplet, notes: { s2: { fret: 5 } } }, { at: "1/6", value: 4, dots: 0, tuplet: triplet, notes: {} }, { at: "1/2", value: 2, dots: 0, notes: { s2: { fret: 7 } } }] };
   const drawn = layOut(json);
   const places = (voice: 0 | 1) => {

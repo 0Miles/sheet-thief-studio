@@ -35,6 +35,7 @@ const MEANINGS: Record<TableContext, [string, Meaning][]> = {
     ...each("← → Ctrl+← Ctrl+→", { effect: "previousBeat" }, { effect: "nextBeat" }, { effect: "previousBar" }, { effect: "nextBar" }),
     ...each("Ctrl+Home Ctrl+End Home End", { effect: "scoreStart" }, { effect: "scoreEnd" }, { effect: "barStart" }, { effect: "barEnd" }),
     ...each("Alt+↑ Alt+↓", { effect: "noteAbove" }, { effect: "noteBelow" }),
+    ...each("[ ]", { effect: "previousMark" }, { effect: "nextMark" }),
     ...each("Shift+← Shift+→ Ctrl+Shift+← Ctrl+Shift+→", { effect: "selectPreviousBeat" }, { effect: "selectNextBeat" }, { effect: "selectPreviousBar" }, { effect: "selectNextBar" }),
     ...each("Shift+↑ Shift+↓", { effect: "selectStaffAbove" }, { effect: "selectStaffBelow" }),
     ...each("Shift+Home Shift+End Ctrl+Shift+Home Ctrl+Shift+End", { effect: "selectBarStart" }, { effect: "selectBarEnd" }, { effect: "selectScoreStart" }, { effect: "selectScoreEnd" }),

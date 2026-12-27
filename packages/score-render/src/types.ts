@@ -1,6 +1,6 @@
 // What the rest of the app knows about drawing and playing a score. Nothing here names the
 // engine behind it (docs/adr/0003): everything is addressed by the ids of the score.
-import type { Cursor, ScoreJSON, Selection } from "@studio/score-model";
+import type { Cursor, Mark, ScoreJSON, Selection } from "@studio/score-model";
 
 import type { PartMix } from "./channels";
 
@@ -117,6 +117,14 @@ export interface ScoreRenderer {
   boundsAtTick(tick: number): Rect | null;
   /** The place nearest to a point of the page and what is drawn there, or null outside any bar. */
   hitTest(x: number, y: number, options?: HitOptions): Hit | null;
+  /**
+   * The mark (a dynamic, a slur, a clef...) whose ink is at a point of the page, or a few pixels from
+   * it; null when none is, or two as near. A note head under the point goes before it: ask `hitTest`
+   * first. Null, as `boundsOfMark` answers nothing, where the score is laid out in a worker (the Read view).
+   */
+  markAt(x: number, y: number): Mark | null;
+  /** Where a mark is drawn: a box for each system and staff it is on. None when it is not drawn. */
+  boundsOfMark(mark: Mark): Rect[];
   /**
    * Areas of the page that no overlay may cover (cursors, name tags, selections, notices...):
    * an overlay that would reach into one moves away from it. Empty before a drawing is laid out.

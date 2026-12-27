@@ -3,7 +3,7 @@
 // exports the voice.
 import { barLength, isPlain, lengthOf, type Piece, positionKey, positionOf, SHORTEST, splitLength, UNITS } from "./positions";
 import { readsAsBeat } from "./read";
-import { type BarJSON, type BeatDuration, type BeatJSON, durationOf, NOTE_VALUES, type PartKind, staffAndVoiceOf, type Tuplet, voiceKey, type YBeat, type YVoice } from "./schema";
+import { type BarJSON, type BeatDuration, type BeatJSON, durationOf, type PartKind, staffAndVoiceOf, type Tuplet, type TupletRatio, voiceKey, type YBeat, type YVoice } from "./schema";
 
 /** A beat as it is read: known by its position. */
 export type TimedBeat = BeatJSON;
@@ -41,163 +41,82 @@ export function spansOf(voice: YVoice, kind: PartKind): Span[] {
   return spans.sort((a, b) => a.at - b.at);
 }
 
-/** A tuplet of a voice, as its beats tell (`tupletsIn`): the time it takes, and what its beats are of. */
+/** A tuplet of a voice: the time it takes, and what its beats are of. */
 export interface TupletGroup {
   tuplet: Tuplet;
   from: number;
   end: number;
   /**
-   * Whether it is all there, its rests included, between two plain positions. Not when a beat that
-   * is not of it stands where it would go on: it is then only the beats it has.
+   * Whether it has the time it says to itself, between two plain positions: what of it nothing is
+   * written in is its rests. Not when something that is not of it stands there, nor when a beat of
+   * it is out of that time, as members writing at once leave it: it is then only the beats it has.
    */
   whole: boolean;
 }
 
-/** The lengths a tuplet can have, each as long as `normal` beats of a plain value, the shortest first. */
-function tupletLengths({ normal }: Tuplet): number[] {
-  return NOTE_VALUES.map((value) => (UNITS / value) * normal).reverse();
+/** Whether two beats are of one tuplet, by what they say of it. */
+export function sameTuplet(a: Tuplet | undefined, b: Tuplet | undefined): boolean {
+  return a?.actual === b?.actual && a?.normal === b?.normal && a?.start === b?.start && a?.end === b?.end;
 }
 
-/**
- * The length of a tuplet whose beats, the shortest of them `shortest` long when plain, take `taken`
- * of its time, which has no more than `room`: of beats no shorter than those it has if it can be,
- * else the longest of shorter ones. Undefined when there is no room for any.
- */
-function lengthOfTuplet(tuplet: Tuplet, shortest: number, taken: number, room: number): number | undefined {
-  const lengths = tupletLengths(tuplet).filter((length) => length >= taken && length <= room);
-  return lengths.find((length) => length >= tuplet.normal * shortest) ?? lengths.at(-1);
+/** The time a tuplet takes, in units. */
+export function timeOfTuplet({ start, end }: Pick<Tuplet, "start" | "end">): { from: number; end: number } {
+  return { from: positionOf(start) ?? 0, end: positionOf(end) ?? 0 };
 }
 
-function sameTuplet(a: Tuplet | undefined, b: Tuplet | undefined): boolean {
-  return a?.actual === b?.actual && a?.normal === b?.normal;
+/** Whether a tuplet that says its time has a stretch in it. */
+export function hasTime({ start, end }: Partial<Tuplet>, from: number, to: number): boolean {
+  if (start === undefined || end === undefined) return false;
+  const time = timeOfTuplet({ start, end });
+  return time.from <= from && to <= time.end;
 }
 
-function sameLength(a: BeatDuration, b: BeatDuration): boolean {
-  return a.value === b.value && a.dots === b.dots;
+/** A tuplet so many units further on in its bar, or back, though no further than the start of it. */
+export function movedBy(tuplet: Tuplet, units: number): Tuplet {
+  const { from, end } = timeOfTuplet(tuplet);
+  return { ...tuplet, start: positionKey(Math.max(0, from + units)), end: positionKey(Math.max(0, end + units)) };
 }
 
-/**
- * Whether beats of a tuplet, one after the other from a plain position on, are all of one: equal
- * beats when there are as many as it has (six sixteenths of 6:4 are one, not two halves of one),
- * unlike ones as soon as they last as long as one can. So are the brackets drawn over them.
- */
-function completes(tuplet: Tuplet, beats: readonly Timed[]): boolean {
-  const [{ at, duration }] = beats as [Timed];
-  const length = beats.at(-1)!.end - at;
-  if (!tupletLengths(tuplet).includes(length)) return false;
-  return beats.some((beat) => !sameLength(beat.duration, duration)) || length >= (tuplet.normal * UNITS) / duration.value;
-}
-
-/**
- * Where the tuplets that start at each beat may end, by its index: after which beat, so that those of
- * its kind that go on right after it are whole tuplets too, to the last of them. After as many
- * equal beats as a tuplet has, one that lasts as long as a tuplet by itself is one.
- */
-function wholeEnds(spans: readonly Timed[]): number[][] {
-  const ends: number[][] = spans.map(() => []);
-  const isLone = (index: number, tuplet: Tuplet) => !goesOn(index) && tupletLengths(tuplet).includes(spans[index]!.end - spans[index]!.at);
-  const goesOn = (index: number) => index + 1 < spans.length && spans[index + 1]!.at === spans[index]!.end && sameTuplet(spans[index]!.duration.tuplet, spans[index + 1]!.duration.tuplet);
-  for (let first = spans.length - 1; first >= 0; first--) {
-    const { at: from, duration } = spans[first]!;
-    if (duration.tuplet === undefined || !isPlain(from)) continue;
-    const { tuplet } = duration;
-    const longest = tupletLengths(tuplet).at(-1)!;
-    for (let last = first; spans[last]!.end - from <= longest; last++) {
-      const beats = spans.slice(first, last + 1);
-      const followed = () => ends[last + 1]!.length > 0 || (isLone(last + 1, tuplet) && beats.length === tuplet.actual && beats.every((beat) => sameLength(beat.duration, duration)));
-      if (completes(tuplet, beats) && (!goesOn(last) || followed())) ends[first]!.push(last);
-      if (!goesOn(last)) break;
-    }
-  }
-  return ends;
-}
-
-/**
- * The tuplets of a voice, told from its beats in order (docs/adr/0007: none is stored). Beats of one
- * kind one after the other are a tuplet once they are all of one (`completes`): 3 eighths of 3:2,
- * 6 sixteenths of 6:4, though the fourth of those stands where a plain beat could, a quarter and an
- * eighth of 6:4. Where that would leave beats after it that are no whole tuplet, and
- * more of them make one with it (an eighth and a sixteenth, of an eighth, two sixteenths and two
- * quarters), it goes on. One cut short, as old scores and members writing at once leave them,
- * goes on in rests up to its end when nothing else is there. `room` is how long the bar is.
- */
-export function tupletsIn(spans: readonly Timed[], room: number): TupletGroup[] {
+/** The tuplets of a voice, its beats in order: those that say the same tuplet are of one. */
+export function tupletsIn(spans: readonly Timed[]): TupletGroup[] {
   const groups: TupletGroup[] = [];
-  const taken = new Set<Timed>();
-  const ends = wholeEnds(spans);
-  spans.forEach((first, index) => {
-    const { tuplet } = first.duration;
-    if (tuplet === undefined || taken.has(first)) return;
-    const from = first.at;
-    let { end } = first;
-    let shortest = UNITS / first.duration.value;
-    const lasts = (length: number) => tupletLengths(tuplet).includes(length);
-    const own = [first];
-    const complete = () => (isPlain(from) ? completes(tuplet, own) : isPlain(end));
-    /** Where it goes on to, up to `limit`: undefined when it would have to go past it. */
-    const goesOnTo = (limit: number): number | undefined => {
-      if (isPlain(from)) {
-        const length = lengthOfTuplet(tuplet, shortest, end - from, limit - from);
-        return length === undefined ? undefined : from + length;
-      }
-      const share = (shortest / tuplet.actual) * tuplet.normal;
-      return Array.from({ length: tuplet.actual }, (_, step) => end + step * share).find((at) => isPlain(at) && at <= limit);
-    };
-    let next = index + 1;
-    /** Goes past the beats that start under the ones it has: those of its kind are of it, one over the other. */
-    const pass = () => {
-      for (; next < spans.length && spans[next]!.at < end; next++) if (sameTuplet(spans[next]!.duration.tuplet, tuplet)) taken.add(spans[next]!);
-    };
-    // Which of the lengths it could end at leaves whole tuplets after it: none, and it ends at the first.
-    const goesFurther = () => !ends[index]!.includes(next - 1) && ends[index]!.some((last) => last >= next);
-    for (pass(); !complete() || goesFurther(); pass()) {
-      const beat = spans[next];
-      if (beat === undefined || !sameTuplet(beat.duration.tuplet, tuplet)) break;
-      // Over a gap only to one in the middle of a tuplet, which is of this one when it goes on so far.
-      if (beat.at > end && (isPlain(beat.at) || beat.at >= (goesOnTo(Infinity) ?? 0))) break;
-      taken.add(beat);
-      own.push(beat);
-      end = beat.end;
-      shortest = Math.min(shortest, UNITS / beat.duration.value);
+  /** Where the last to end of the beats before those looked at does. */
+  let before = 0;
+  for (let index = 0; index < spans.length; ) {
+    const { at, duration } = spans[index]!;
+    const { tuplet } = duration;
+    let stop = 0;
+    for (; index < spans.length && sameTuplet(spans[index]!.duration.tuplet, tuplet); index++) stop = Math.max(stop, spans[index]!.end);
+    if (tuplet !== undefined) {
+      const { from, end } = timeOfTuplet(tuplet);
+      const whole = isPlain(from) && isPlain(end) && from <= at && stop <= end && before <= from && (spans[index]?.at ?? end) >= end;
+      groups.push(whole ? { tuplet, from, end, whole } : { tuplet, from: at, end: stop, whole });
     }
-    const cutShort = !complete() && !(isPlain(from) && lasts(end - from));
-    const stop = cutShort ? goesOnTo(Math.min(spans[next]?.at ?? Infinity, end > room ? Infinity : room)) : end;
-    if (isPlain(from) || stop === undefined) {
-      groups.push({ tuplet, from, end: stop ?? end, whole: isPlain(from) && stop !== undefined });
-      return;
-    }
-    // Its first beats gone: they were in the time nothing is written in before it.
-    const free = Math.max(0, ...spans.slice(0, index).map((span) => span.end));
-    const length = lengthOfTuplet(tuplet, shortest, stop - from, stop - free);
-    groups.push({ tuplet, from: length === undefined ? from : stop - length, end: stop, whole: length !== undefined });
-  });
+    before = Math.max(before, stop);
+  }
   return groups;
 }
 
 /** The tuplet a position is in, its start included, its end not; undefined outside any. */
-export function tupletAt(spans: readonly Timed[], at: number, room: number): TupletGroup | undefined {
-  return tupletsIn(spans, room)
+export function tupletAt(spans: readonly Timed[], at: number): TupletGroup | undefined {
+  return tupletsIn(spans)
     .filter(({ from, end }) => from <= at && at < end)
     .at(-1);
 }
 
 /**
- * The tuplet that keeps the beats from an index on off the positions plain ones start at: the last
- * before it, cut short. Undefined where none does.
+ * The tuplet that keeps what is between two positions off those plain beats start at: one that has
+ * that time in its own, though other beats stand there, else the last that starts before it.
+ * Undefined where none does.
  */
-export function offsetAt(spans: readonly Timed[], index: number): Tuplet | undefined {
-  return spans
-    .slice(0, index)
-    .flatMap(({ duration }) => duration.tuplet ?? [])
-    .at(-1);
+export function offsetAt(spans: readonly Timed[], from: number, to: number): Tuplet | undefined {
+  const tuplets = spans.flatMap(({ at, duration: { tuplet } }) => (tuplet === undefined ? [] : [{ at, tuplet }]));
+  return (tuplets.find(({ tuplet }) => hasTime(tuplet, from, to)) ?? tuplets.filter(({ at }) => at < from).at(-1))?.tuplet;
 }
 
-/** Where a tuplet that is not whole stops what is written in it: where it would end if nothing else were there, or at the end of the bar. */
-export function reachOf(spans: readonly Timed[], group: TupletGroup, room: number): number {
-  if (group.whole) return group.end;
-  const own = spans.filter(({ at, duration }) => at >= group.from && at < group.end && sameTuplet(duration.tuplet, group.tuplet));
-  const alone = tupletsIn(own, room)[0];
-  return Math.min(room, alone === undefined || !isPlain(alone.end) ? room : alone.end);
+/** Where a tuplet stops what is written in it: at its end, though other beats may stand before that, or at the end of the bar. */
+export function reachOf({ tuplet, end }: TupletGroup, room: number): number {
+  return Math.min(room, Math.max(end, timeOfTuplet(tuplet).end));
 }
 
 /**
@@ -221,7 +140,7 @@ export function overlapping(beats: readonly TimedBeat[], timeSig: BarJSON["timeS
 }
 
 /** The 64th at or after a position (`way` 1), or at or before it (-1), as many of the shortest beats of a tuplet away; undefined when none is. */
-function gridBeside(at: number, tuplet: Tuplet | undefined, way: 1 | -1): number | undefined {
+function gridBeside(at: number, tuplet: TupletRatio | undefined, way: 1 | -1): number | undefined {
   if (isPlain(at)) return at;
   if (tuplet === undefined) return undefined;
   const share = (SHORTEST / tuplet.actual) * tuplet.normal;
@@ -230,12 +149,18 @@ function gridBeside(at: number, tuplet: Tuplet | undefined, way: 1 | -1): number
 }
 
 /** The tuplets a position between those of plain beats can be of, the most usual first. */
-const USUAL: readonly Tuplet[] = [3, 5, 7, 9, 11, 13].map((actual) => ({ actual, normal: 2 ** Math.floor(Math.log2(actual)) }));
+const USUAL: readonly TupletRatio[] = [3, 5, 7, 9, 11, 13].map((actual) => ({ actual, normal: 2 ** Math.floor(Math.log2(actual)) }));
 
 /** The tuplet that tells how to come from a position to the 64ths: the one known to be beside it if that does, else, as when that was written over, a usual one. */
-function tupletFor(at: number, known: Tuplet | undefined): Tuplet | undefined {
+function tupletFor(at: number, known: Tuplet | undefined): TupletRatio | undefined {
   if (isPlain(at)) return undefined;
   return [...(known ? [known] : []), ...USUAL].find((tuplet) => gridBeside(at, tuplet, 1) !== undefined) ?? known;
+}
+
+/** The tuplet beats of a ratio from one position to another are of: the one that has it, when they are in its time, else one of only those. */
+function tupletOf(ratio: TupletRatio | Tuplet | undefined, from: number, to: number): Tuplet | undefined {
+  if (ratio === undefined || ("start" in ratio && hasTime(ratio, from, to))) return ratio as Tuplet | undefined;
+  return { actual: ratio.actual, normal: ratio.normal, start: positionKey(from), end: positionKey(to) };
 }
 
 /** Whether beats one after the other go from one position to another, no time left out. */
@@ -253,12 +178,16 @@ export function piecesOver(from: number, to: number, timeSig: BarJSON["timeSig"]
   if ((isPlain(from) && isPlain(to)) || (to - from) % SHORTEST === 0) return splitLength(from, to - from, timeSig);
   const first = tupletFor(from, before);
   const last = tupletFor(to, after ?? before);
-  const alone = splitLength(from, to - from, timeSig, first ?? last);
+  const alone = splitLength(from, to - from, timeSig, tupletOf(first ?? last, from, to));
   if (fills(alone, from, to)) return alone;
   const start = gridBeside(from, first, 1);
   const stop = gridBeside(to, last, -1);
   if (start === undefined || stop === undefined || start > stop) return alone;
-  return [...splitLength(from, start - from, timeSig, first), ...splitLength(start, stop - start, timeSig), ...splitLength(stop, to - stop, timeSig, last)];
+  return [
+    ...splitLength(from, start - from, timeSig, tupletOf(first, from, start)),
+    ...splitLength(start, stop - start, timeSig),
+    ...splitLength(stop, to - stop, timeSig, tupletOf(last, stop, to)),
+  ];
 }
 
 /** The rests over a gap: a tuplet it starts in is finished first, one it ends in started last, and plain ones are between. */
@@ -282,12 +211,12 @@ function restsOver(from: number, to: number, timeSig: BarJSON["timeSig"], groups
 export function filledTime(beats: readonly TimedBeat[], timeSig: BarJSON["timeSig"], from: number, to: number): FilledBeat[] {
   const filled: FilledBeat[] = [];
   const spans = beats.map(timed);
-  const groups = tupletsIn(spans, barLength(timeSig));
+  const groups = tupletsIn(spans);
   let end = from;
   const fill = (upTo: number, index: number) => {
     const last = Math.min(upTo, to);
     if (end >= last) return;
-    for (const { at, duration } of restsOver(end, last, timeSig, groups, offsetAt(spans, index), beats[index]?.tuplet)) filled.push({ at: positionKey(at), ...duration, notes: {}, gap: true });
+    for (const { at, duration } of restsOver(end, last, timeSig, groups, offsetAt(spans, end, last), beats[index]?.tuplet)) filled.push({ at: positionKey(at), ...duration, notes: {}, gap: true });
   };
   beats.forEach((beat, index) => {
     const span = spans[index]!;
@@ -321,7 +250,7 @@ export function withoutVoids(beats: readonly TimedBeat[]): readonly TimedBeat[] 
     const past = at - back - Math.max(end, LONGEST_BAR);
     if (past >= UNITS) back += past - (past % UNITS);
     end = Math.max(end, stop - back);
-    return back === 0 ? beat : { ...beat, at: positionKey(at - back) };
+    return back === 0 ? beat : { ...beat, at: positionKey(at - back), ...(beat.tuplet && { tuplet: movedBy(beat.tuplet, -back) }) };
   });
 }
 

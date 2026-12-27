@@ -155,16 +155,20 @@ describe("a note the end of the score cut to what no one value lasts", () => {
   });
 });
 
-test("a note of drums typed over a barline goes on in a rest, and is repeated and changed after it all the same", () => {
+test("a note of drums typed over a barline is one with what of it is tied on: repeated after it, changed and deleted whole", () => {
   const mine = member({ parts: ["percussion"], given: "r/2 r/4 r/8" });
   mine.session.moveTo(mine.at("7/8"));
   mine.type("N 5 B");
-  expect(mine.shown()).toBe("r/2 r/4 r/8 snare/8 | r/8 _/8 _/4 _/2");
+  expect(mine.shown()).toBe("r/2 r/4 r/8 snare/8 | ~snare/8 _/8 _/4 _/2");
   mine.type("R");
-  expect(mine.shown()).toBe("r/2 r/4 r/8 snare/8 | r/8 snare/4 _/8 _/2");
+  expect(mine.shown()).toBe("r/2 r/4 r/8 snare/8 | ~snare/8 snare/4 _/8 _/2");
   mine.type("Ctrl+Z Shift+Q");
-  expect(mine.shown()).toMatch(/^r\/2 r\/4 r\/8 snare\/8 \| r\/16 /);
+  expect(mine.shown()).toBe("r/2 r/4 r/8 snare/8 | ~snare/16 _/16 _/8 _/4 _/2");
   expect(mine.mode()).toBe("input 8.");
+  mine.type("Shift+W Shift+W");
+  expect(mine.shown()).toBe("r/2 r/4 r/8 snare/8 | ~snare/4 _/4 _/2");
+  mine.type("Delete");
+  expect(mine.shown()).toBe("r/2 r/4 r/8 r/8 | r/4 _/4 _/2");
 });
 
 test("a note the member tied to another by T is not one with it: only the one worked on changes", () => {

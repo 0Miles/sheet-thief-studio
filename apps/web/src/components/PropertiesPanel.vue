@@ -14,7 +14,10 @@ import {
   DEFAULT_KEY_SIG,
   DRUM_PIECES,
   type DrumPieceName,
+  isBarMark,
+  isNoteMark,
   type KeySignature,
+  type Mark,
   MAX_BEAT_TEXT,
   MAX_FRET,
   MAX_LYRIC,
@@ -22,7 +25,7 @@ import {
   stringOfNoteKey,
   type TimeSignature,
 } from "@studio/score-model";
-import { computed, onBeforeUpdate, onUpdated, ref, useId, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUpdate, onUpdated, ref, useId, useTemplateRef, watch } from "vue";
 
 import { actionName, actionTitle } from "../actionLabels";
 import type { barPanelOf } from "../barPanel";
@@ -40,6 +43,8 @@ const props = defineProps<{
   selected: SelectedNow;
   /** The beat shown, which a mark goes on while nothing is selected: a text typed and not yet applied is of there, and gone elsewhere. */
   cursor: Cursor | null;
+  /** The mark selected, whose section is opened and shown; null for none. */
+  mark?: Mark | null;
   /** The values of the bar panel (`barPanelOf`); null for no bar. */
   bar: ReturnType<typeof barPanelOf>;
   /** The member may change the score here. */
@@ -75,6 +80,20 @@ function fold(id: SectionId, open: boolean): void {
   else next.add(id);
   closed.value = next;
 }
+
+/** The section a mark is changed in; none for a clef, which the parts' panel and the palette have. */
+const sectionOf = (kind: Mark["kind"]): SectionId | null => (kind === "clef" ? null : isBarMark(kind) ? "bar" : isNoteMark(kind) ? "note" : "beat");
+watch(
+  () => props.mark,
+  async (mark) => {
+    const section = mark ? sectionOf(mark.kind) : null;
+    if (section === null) return;
+    fold(section, true);
+    await nextTick();
+    root.value?.querySelector(`[data-properties-section="${section}"]`)?.scrollIntoView({ block: "nearest" });
+  },
+  { immediate: true },
+);
 
 // The rows of buttons ----------------------------------------------------------------------------
 

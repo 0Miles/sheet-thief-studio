@@ -1,6 +1,6 @@
 // The mouse on a score with a cursor (docs/spec/views.md, 2.1): what a click does in
 // each mode, and when the note under the pointer is shown.
-import { type Cursor, docToJson } from "@studio/score-model";
+import { type Cursor, docToJson, type Mark } from "@studio/score-model";
 import type { Hit, HitOptions } from "@studio/score-render";
 import { afterEach, expect, test } from "vitest";
 import { effectScope, ref } from "vue";
@@ -21,7 +21,7 @@ function page(cursor: Cursor | null, given: { readOnly?: boolean } = {}) {
   const host = scroller.appendChild(document.createElement("div"));
   const button = host.appendChild(document.createElement("button"));
   const asked: (HitOptions | undefined)[] = [];
-  const under = { hit: null as Hit | null };
+  const under = { hit: null as Hit | null, mark: null as Mark | null };
   const focused: (Cursor | null)[] = [];
   const scope = effectScope();
   scopes.push(scope);
@@ -33,6 +33,7 @@ function page(cursor: Cursor | null, given: { readOnly?: boolean } = {}) {
           asked.push(options);
           return under.hit;
         },
+        markAt: () => under.mark,
         // Off the rest in the middle of an empty bar when asked where a note goes.
         boundsOf: (_cursor, options) => ({ x: options?.placing ? 94 : 154, y: 45, width: 12, height: 10 }),
       }),
@@ -70,6 +71,83 @@ test("where nothing is drawn a click selects the whole bar, but for the end of a
   hit(at("gtr", "b1", "1/4"), { empty: true });
   onPointerdown(event());
   expect([session.cursor, session.selection]).toEqual([at("gtr", "b1", "1/4"), null]);
+});
+
+/** The text over the guitar's note in the last bar. */
+const TEXT: Mark = { partId: "gtr", barId: "b3", voice: "0:0", at: "0", kind: "text" };
+
+test("a click on a mark selects it, whatever beat is nearest; not one on a note, with Shift, in input mode, nor on a mark that is gone", () => {
+  const { session, onPointerdown, event, hit, under } = page(at("gtr", "b3", "0", 2));
+  session.setText(at("gtr", "b3", "0", 2), "Am");
+  under.mark = TEXT;
+  hit(at("gtr", "b1"));
+  onPointerdown(event());
+  expect([session.mark, session.cursor]).toEqual([TEXT, at("gtr", "b3", "0", 2)]);
+  // Over the page's top edge, where no staff is near.
+  session.moveTo(at("gtr", "b1"));
+  under.hit = null;
+  onPointerdown(event({ pointerType: "touch" }));
+  expect(session.mark).toEqual(TEXT);
+
+  hit(at("gtr", "b1"), { onNote: true });
+  onPointerdown(event());
+  expect([session.mark, session.cursor]).toEqual([null, at("gtr", "b1")]);
+  hit(at("gtr", "b3", "0", 2));
+  onPointerdown(event({ shiftKey: true }));
+  expect([session.mark, session.selection?.kind]).toEqual([null, "beats"]);
+  session.run({ effect: "input" });
+  hit(at("gtr", "b2"), { empty: true });
+  onPointerdown(event());
+  expect(session.mark).toBeNull();
+  session.run({ effect: "input" });
+  under.mark = { ...TEXT, barId: "b1" };
+  onPointerdown(event());
+  expect([session.mark, session.cursor?.barId]).toEqual([null, "b2"]);
+});
+
+test("a double click on a text opens its box, one on another mark or beside it does not", () => {
+  const { session, onPointerdown, onDblclick, event, hit, under } = page(at("gtr", "b3", "0", 2));
+  session.setText(at("gtr", "b3", "0", 2), "Am");
+  session.run({ effect: "setStroke", stroke: "down" });
+  const asked: string[] = [];
+  session.onEditText(({ text }) => asked.push(text));
+  hit(at("gtr", "b3", "0", 2));
+  const twice = () => {
+    onPointerdown(event());
+    onPointerdown(event());
+    onDblclick(event());
+  };
+  under.mark = { ...TEXT, kind: "stroke" };
+  twice();
+  under.mark = null;
+  twice();
+  expect(asked).toEqual([]);
+  under.mark = TEXT;
+  twice();
+  expect(asked).toEqual(["Am"]);
+  // The second click off the text: it is not what was clicked twice.
+  onPointerdown(event());
+  under.mark = null;
+  onDblclick(event());
+  expect([asked, session.mark]).toEqual([["Am"], TEXT]);
+});
+
+test("a click on the page where no bar is ends the selection of a mark, not that of notes, and leaves the cursor", () => {
+  const { session, onPointerdown, event, hit, under } = page(at("gtr", "b3", "0", 2));
+  session.setText(at("gtr", "b3", "0", 2), "Am");
+  under.mark = TEXT;
+  onPointerdown(event());
+  expect(session.mark).toEqual(TEXT);
+  under.mark = null;
+  onPointerdown(event({ shiftKey: true }));
+  expect(session.mark).toEqual(TEXT);
+  onPointerdown(event());
+  expect([session.mark, session.cursor]).toEqual([null, at("gtr", "b3", "0", 2)]);
+  hit(at("gtr", "b1"));
+  onPointerdown(event({ shiftKey: true }));
+  under.hit = null;
+  onPointerdown(event());
+  expect(session.selection?.kind).toBe("beats");
 });
 
 test("in input mode a click writes the length chosen, in the voice typed in, and into a chord as long; with Shift over it, as in MuseScore", () => {

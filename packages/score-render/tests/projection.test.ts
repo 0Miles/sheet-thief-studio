@@ -257,7 +257,7 @@ test("the beats of a septuplet start where its sevenths do, and fill it, though 
   const { doc, barIds } = band();
   const json = docToJson(doc);
   json.parts[2]!.content[barIds[0]!] = {
-    "0:0": Array.from({ length: 7 }, (_, index) => ({ at: positionKey((UNITS / 28) * index), value: 16, dots: 0, tuplet: { actual: 7, normal: 4 }, notes: { n60: {} } }) as const),
+    "0:0": Array.from({ length: 7 }, (_, index) => ({ at: positionKey((UNITS / 28) * index), value: 16, dots: 0, tuplet: { actual: 7, normal: 4, start: "0", end: "1/4" }, notes: { n60: {} } }) as const),
   };
   const projection = projectScore(json, settings);
   const beats = projection.score.tracks[2]!.staves[0]!.bars[0]!.voices[0]!.beats;

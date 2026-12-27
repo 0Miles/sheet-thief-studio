@@ -66,13 +66,14 @@
 - **速度與調號**：第一小節一律寫 `tempo`（和新團譜一樣），之後只在改變的小節寫；`keySig` 只在和 C 大調或前一個生效的調號不同時寫。小節開頭有多個速度 automation 時取最後一個；速度夾在 20–400，超出時列入報告。
 - **聲線**：每個譜表的第一條聲線一律寫出，第二條只在有拍點時寫出（和 `docToJson` 相同）。alphaTab 的 `isEmpty` 拍點不寫，但它佔的時間照算。
 - **位置與休止**：每個拍點從前一個結束的地方開始。小節裡的休止如果和補上的休止（[`schema.md`](schema.md) 第 6 節）一模一樣而且沒有記號，就不寫；整條聲線都是這樣時，讀成空的聲線。時值不在 `ScoreJSON` 支援的範圍裡的拍點列入報告（`duration`、`dots`、`tuplet`），但仍佔原本的時間，後面的拍點不移動。全是休止而超出小節結尾的拍點丟掉。
+- **連音的組**：檔案只有比例，沒有記哪些拍點是一組，所以每條聲線讀進來時推出一次（`grouped`，[`schema.md`](schema.md) 第 6 節），寫進每個拍點。我們匯出的 GP7 在每組最後一個拍點帶著「符桿到這裡斷開」（3.1），整串都對得上時照它分組，所以自己匯出的檔案讀回來組不變；別的軟體寫的檔案在組中間斷開符桿時，也可能照它分成兩組。測試：`packages/score-render/tests/tuplets.test.ts`。
 - **裝飾音**：拍點前的裝飾和弦讀成 `grace`（每個拍點一個）；前面有好幾個時留最後一個，其餘、以及沒有可用音符的列入報告（`grace`）。
 - **圓滑線**：從一個拍點的音連到同一條聲線後面拍點的音時，路上的每個拍點（最後一個除外）寫 `slur`。連到另一條聲線、從裝飾音連到自己的拍點、或和另一條首尾相接而會併成一條的，列入報告（`slur`）。
 - **漸強漸弱**：寫在它蓋到的每個拍點上；只有落在沒有拍點的時間時列入報告（`crescendo`）。
 - **fermata**：依小節內的時間讀，每個譜表在那個時間開始的一個拍點寫 `fermata`；那個時間沒有拍點開始時列入報告（`fermata`）。長、短等其他種類讀成一般的 fermata，並列入報告（`technique`）。
 - **MusicXML 的時間**：alphaTab 1.9 不理會小節裡第一個音之前的 `<backup>`，也不替 cue 音符留時間。`importScore` 讓 alphaTab 讀改寫過的文字（`placedFromStart`），讓後面的音站在對的位置（`.mxl` 也是）；cue 音符本身不讀，列入報告（`cue`）。
 - **音符**：dead note 的格號是 0 時不寫 `fret`（和介面在空弦上做出的 dead note 相同，投影也一樣用 0）；`beat.tap` 寫在拍點每個音符上；重音的 `Normal`、`Heavy`、`Tenuto` 讀成 `accent`、`marcato`、`tenuto`；鼓沒有的（例如 tenuto）列入報告（`technique`）。
-- **鼓**：音符的 `percussionArticulation` 是 track 的 `percussionArticulations` 的索引（索引超出時才是 articulation id）；鍵是那個 articulation 的 `id`。
+- **鼓**：音符的 `percussionArticulation` 是 track 的 `percussionArticulations` 的索引（索引超出時才是 articulation id）；鍵是那個 articulation 的 `id`。連結線照讀。
 - **段落**：`section.text` 是空的時取 `section.marker`（MusicXML 的 rehearsal 在那裡）。
 - **標題與 artist**：alphaTab 讀 MusicXML 時把空白換成不換行空白（`_sanitizeDisplay`），匯入換回一般空白。
 - **歌詞**：MusicXML 的 `syllabic` 不在 alphaTab 的模型裡，所以從 MusicXML 讀到的音節不帶結尾的 `-`；Guitar Pro 的歌詞照原樣保留。
@@ -101,6 +102,7 @@
 
 - **MIDI**：和播放器同一個投影（`projectScore`）、同一個 `MidiFileGenerator`，handler 用標準 MIDI 檔的模式（`AlphaSynthMidiFileHandler(file, true)`）：不寫 alphaTab 自己的休止與節拍器事件，per-note bend 改成聲道的 pitch bend。0 個小節或 0 個聲部時是沒有音符的 MIDI 檔（alphaTab 對這種模型會丟例外，所以不呼叫 generator）。測試比對匯出檔的 note on/off 與播放器模式的產生結果（`importExport.test.ts`）。
 - **GP7**：投影之外再補兩件只有檔案需要的事：`score.artist`（畫譜時不設，免得畫出作者）；旋律的空音節（melisma）寫成 `beat.lyrics = [""]`，讀回來才是 `""`（畫譜時照 [`schema.md`](schema.md) 第 6 節不寫）。
+- **連音的組**：GP7 沒有記組的地方。投影在每組最後一個拍點設 `beamingMode = ForceSplitToNext`（符桿不連到下一個拍點），alphaTab 的 writer 會寫進檔案；連音之間本來就不連符桿，畫出來一樣。
 - **休止**：檔案裡沒有「沒寫東西的時間」，所以補上的休止照寫；讀回來時再略掉（2.2）。重疊的拍點在檔案裡只能一個接一個，後面的（和它的 fermata）讀回來會往後移。
 - **fermata**：GP7 把它記在小節的某個時間上。落在七連音裡或 64 分音符的位置時，alphaTab 的 writer 寫不出來，會遺失。
 - **畫面上沒有、但檔案裡有的**：alphaTab 不在 TAB 上畫圓滑線、accent、tenuto；匯出的檔案照樣帶著。

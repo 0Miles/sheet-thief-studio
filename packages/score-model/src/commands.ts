@@ -24,7 +24,7 @@ export {
   toggleKeysAt,
   toggleOnSelection,
 } from "./notes";
-export { newId } from "./order";
+export { keysAfter, newId } from "./order";
 export {
   addNotes,
   type BeatMarkings,

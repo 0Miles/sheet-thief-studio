@@ -1,7 +1,7 @@
 // Undo of members who write in one score (docs/spec/commands.md, section 8): whoever undoes takes
 // back what is theirs. What two wrote at the same moment goes back to what it was before both, and
-// what another wrote later on a beat one typed stays.
-import { docToJson, flagsOf, readScore } from "@studio/score-model";
+// what another wrote later on a beat one typed, or in a bar or a part one put in the score, stays.
+import { contentOf, docToJson, fillMissingContent, flagsOf, partsOf, readScore } from "@studio/score-model";
 import { describe, expect, test } from "vitest";
 
 import type { EditorSession } from "../src/index";
@@ -249,6 +249,20 @@ describe("what another member wrote since on beats a step put in the place of ot
     mine.session.paste(copied);
   };
 
+  test("the notes that were on the beat before the step stay too, when they add one since", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: "C5/8" });
+    turn(theirs, "Shift+E");
+    // The bar pasted over itself: its beats are written anew, though they read the same.
+    mine.type("Ctrl+A");
+    const copied = mine.session.copy()!;
+    turn(mine, () => mine.session.paste(copied));
+    theirs.session.moveTo(theirs.at("0"));
+    turn(theirs, "Shift+G");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5+E5+G5/8 _/8 _/4 _/2 | ");
+    whole(mine, theirs);
+  });
+
   test("a longer note done again over a beat they changed since: theirs stays, and the note goes up to it", () => {
     const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: "C5/4 D5/4 E5/2" });
     turn(mine, "6");
@@ -367,6 +381,24 @@ describe("a note an undo brought back up to what another member wrote since is s
     expect(mine.shown()).toBe(given ? `${given} _/16 _/8 _/4 _/2 | ` : " | ");
     whole(mine, theirs);
   });
+});
+
+test("what comes back gives way to a beat that gave way itself, once another member wrote on it", () => {
+  const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: "G5/2" });
+  turn(mine, "N 5 C Esc");
+  mine.session.moveTo(mine.at("1/4"));
+  turn(mine, "3");
+  turn(theirs, "N 3");
+  turn(theirs, () => void theirs.session.placeNote(theirs.at("3/8", { line: 3 })));
+  turn(mine, "Ctrl+Z");
+  expect(mine.shown()).toBe("C6/4 G5/8 C5/16 _/16 _/2 | ");
+  theirs.session.moveTo(theirs.at("1/4"));
+  turn(theirs, "Shift+A");
+  turn(mine, "Ctrl+Z");
+  expect(mine.shown()).toBe("G5/4 A5/8 C5/16 _/16 _/2 | ");
+  turn(mine, "Ctrl+Y");
+  expect(mine.shown()).toBe("C6/4 G5+A5/8 C5/16 _/16 _/2 | ");
+  whole(mine, theirs);
 });
 
 describe("what another member's note covers the start of only comes back after it", () => {
@@ -539,20 +571,269 @@ describe("a restored version undone after another member wrote in it", () => {
   });
 });
 
-test("a part added goes with all that is in it when that is undone, as a bar inserted does; redo brings it back", () => {
-  const { mine, theirs, turn } = inTurns({ given: "s1=5/4" });
-  turn(mine, () => mine.session.addPart("vocals"));
-  const { id: partId } = mine.json().parts[1]!;
-  theirs.session.moveTo({ ...theirs.at("0"), partId, line: 3 });
-  turn(theirs, "N C D E");
-  const before = mine.shown({ part: 1 });
-  expect(before).toBe("C5/4 D5/4 E5/4 _/4 | ");
-  turn(mine, "Ctrl+Z");
-  expect(mine.json().parts).toHaveLength(1);
-  turn(mine, "Ctrl+Y");
-  expect(mine.shown({ part: 1 })).toBe(before);
-  turn(theirs, "Ctrl+Z");
-  expect(mine.shown({ part: 1 })).toBe("C5/4 D5/4 _/2 | ");
+describe("a part added stays, once another member wrote in it, when that is undone", () => {
+  /** The first adds a part, after a step before it; the other is in its first bar. */
+  function partAdded(preset: Parameters<EditorSession["addPart"]>[0] = "vocals") {
+    const members = inTurns({ given: "s1=5/4" });
+    const { mine, theirs, turn } = members;
+    turn(mine, () => mine.session.setTitle("first"));
+    turn(mine, () => mine.session.addPart(preset));
+    const { id: partId } = mine.json().parts[1]!;
+    theirs.session.moveTo({ ...theirs.at("0"), partId, line: 3 });
+    return { ...members, partId };
+  }
+
+  test.each<[string, Parameters<EditorSession["addPart"]>[0], (theirs: Member, partId: string) => void]>([
+    ["notes", "vocals", (theirs) => theirs.type("N C D E")],
+    ["a rest", "vocals", (theirs) => theirs.type("N 0")],
+    ["notes in a bar they added since", "vocals", (theirs) => (theirs.session.appendBar(), theirs.type("N C"))],
+    ["its name", "vocals", (theirs, partId) => theirs.session.setPartName(partId, "主唱")],
+    ["its clef", "vocals", (theirs, partId) => theirs.session.setClef(partId, 0, "bass")],
+    ["its tuning", "guitar6", (theirs, partId) => theirs.session.setTuning(partId, [62, 57, 53, 48, 43, 38])],
+    ["its place", "vocals", (theirs, partId) => theirs.session.movePart(partId, null)],
+  ])("%s", (_, preset, write) => {
+    const { mine, theirs, turn, partId } = partAdded(preset);
+    const added = mine.json();
+    turn(theirs, () => write(theirs, partId));
+    const written = mine.json();
+    expect(written).not.toEqual(added);
+    turn(mine, "Ctrl+Z");
+    // Nothing else is undone in its place, and the member is told.
+    expect(mine.json()).toEqual(written);
+    expect(mine.hints).toEqual(["othersWrote"]);
+    expect(theirs.hints).toEqual([]);
+    expect(mine.session.canRedo).toBe(false);
+    turn(mine, "Ctrl+Z");
+    expect(mine.json()).toEqual({ ...written, title: "Demo" });
+    expect(mine.session.canUndo).toBe(false);
+    turn(mine, "Ctrl+Y");
+    expect(mine.json()).toEqual(written);
+    // What they wrote is still theirs to undo, and to do again.
+    undoAll(theirs, turn);
+    expect(mine.json()).toEqual(added);
+    while (theirs.session.canRedo) turn(theirs, "Ctrl+Y");
+    expect(mine.json()).toEqual(written);
+    whole(mine, theirs);
+  });
+
+  test("not for what the server filled in, nor for what they took back; redo brings it back", () => {
+    const { mine, theirs, turn, partId } = partAdded();
+    const before = mine.json();
+    // A bar that came as the part did has no place in it until the server makes one.
+    contentOf(partsOf(theirs.doc).get(partId)!).delete(theirs.barIds[1]!);
+    fillMissingContent(theirs.doc);
+    turn(theirs, "N C");
+    turn(theirs, "Ctrl+Z");
+    turn(theirs, () => theirs.session.setPartName(partId, "主唱"));
+    turn(theirs, "Ctrl+Z");
+    turn(mine, "Ctrl+Z");
+    expect(mine.json().parts).toHaveLength(1);
+    expect(mine.hints).toEqual([]);
+    turn(mine, "Ctrl+Y");
+    expect(mine.json()).toEqual(before);
+    whole(mine, theirs);
+  });
+
+  test("what the member wrote in it too is undone, and done again once", () => {
+    const { mine, theirs, turn } = partAdded();
+    mine.session.moveTo({ ...theirs.session.cursor!, at: "0" });
+    turn(mine, "N C Esc");
+    theirs.session.moveTo({ ...theirs.session.cursor!, barId: theirs.barIds[1]! });
+    turn(theirs, "N D");
+    turn(mine, "Ctrl+Z");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown({ part: 1 })).toBe(" | D5/4 _/4 _/2");
+    expect(mine.hints).toEqual(["othersWrote"]);
+    turn(mine, "Ctrl+Y");
+    expect(mine.shown({ part: 1 })).toBe("C5/4 _/4 _/2 | D5/4 _/4 _/2");
+    expect(mine.session.canRedo).toBe(false);
+    whole(mine, theirs);
+  });
+
+  test("so does a part brought back by undoing its deletion, when it is deleted again by redo", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["fretted", "pitched"], given: "s1=5/4" });
+    turn(mine, () => mine.session.deletePart(mine.partIds[1]!));
+    turn(mine, "Ctrl+Z");
+    theirs.session.moveTo(theirs.at("0", { part: 1 }));
+    turn(theirs, "N C");
+    const written = mine.json();
+    turn(mine, "Ctrl+Y");
+    expect(mine.json()).toEqual(written);
+    expect(mine.hints).toEqual(["othersWrote"]);
+  });
+});
+
+describe("a bar inserted stays, once another member wrote in it in any part, when that is undone", () => {
+  test.each<[string, (theirs: Member) => void]>([
+    ["a note in the part of the cursor", (theirs) => theirs.type("N 9")],
+    ["a note in another part", (theirs) => (theirs.session.moveTo({ ...theirs.at("0", { part: 1 }), barId: theirs.session.cursor!.barId }), theirs.type("N C"))],
+    ["a note in a part they added since", (theirs) => (theirs.session.addPart("vocals"), theirs.session.moveTo({ ...theirs.session.cursor!, partId: theirs.json().parts.at(-1)!.id }), theirs.type("N C"))],
+    ["a tempo", (theirs) => theirs.session.setTempo(90)],
+  ])("%s", (_, write) => {
+    const { mine, theirs, turn } = inTurns({ parts: ["fretted", "pitched"], given: "s1=5/4" });
+    const before = mine.json();
+    turn(mine, "Insert");
+    theirs.session.moveTo(mine.session.cursor);
+    turn(theirs, () => write(theirs));
+    const written = mine.json();
+    turn(mine, "Ctrl+Z");
+    expect(mine.json()).toEqual(written);
+    expect(mine.hints).toEqual(["othersWrote"]);
+    undoAll(theirs, turn);
+    expect(mine.json().bars).toHaveLength(before.bars.length + 1);
+    whole(mine, theirs);
+  });
+
+  test("a note tied over the barline before is not tied over the bar that stays, but over none that goes", () => {
+    const tiedOver = () => inTurns({ parts: ["pitched"], given: ({ write }) => (write("C5/1"), write("~C5/1", { bar: 1 })) });
+    const goes = tiedOver();
+    goes.mine.session.insertBar("after");
+    expect(goes.mine.shown()).toBe("C5/1 |  | C5/1");
+    goes.turn(goes.mine, "Ctrl+Z");
+    expect(goes.mine.shown()).toBe("C5/1 | ~C5/1");
+
+    const { mine, theirs, turn } = tiedOver();
+    turn(mine, () => mine.session.insertBar("after"));
+    theirs.session.moveTo(mine.session.cursor);
+    turn(theirs, "N D");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5/1 | D5/4 _/4 _/2 | C5/1");
+  });
+
+  test("deleted again by redo, the tie from it stays while it does", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: ({ write }) => (write("C5/1"), write("~C5/1", { bar: 1 })) });
+    turn(mine, () => mine.session.deleteBars());
+    expect(mine.shown()).toBe("C5/1");
+    turn(mine, "Ctrl+Z");
+    theirs.session.moveTo(theirs.at("0"));
+    turn(theirs, () => theirs.session.setTempo(90));
+    turn(mine, "Ctrl+Y");
+    expect(mine.shown()).toBe("C5/1 | ~C5/1");
+    expect(mine.hints).toEqual(["othersWrote"]);
+  });
+
+  test("a bar put before the pickup leaves it no pickup while it stays", () => {
+    const { mine, theirs, turn } = inTurns({ given: "s1=5/4" });
+    turn(mine, () => mine.session.toggleAnacrusis());
+    turn(mine, "Insert");
+    turn(theirs, () => (theirs.session.moveTo(mine.session.cursor), theirs.type("N 9")));
+    turn(mine, "Ctrl+Z");
+    turn(theirs, () => theirs.session.deleteBars());
+    expect(mine.json().bars.map((bar) => bar.anacrusis)).toEqual([undefined, undefined]);
+  });
+
+  test("of several that came with bars pasted, those written in stay, and the rest of the step is undone and done again", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], bars: 3, given: ({ write }) => [0, 1, 2].forEach((bar) => write(`${"CDE"[bar]}5/1`, { bar })) });
+    turn(mine, "Ctrl+A");
+    const copied = mine.session.copy()!;
+    mine.session.moveTo(mine.at("0", { bar: 2 }));
+    turn(mine, () => mine.session.paste(copied));
+    expect(mine.shown()).toBe("C5/1 | D5/1 | C5/1 | D5/1 | E5/1");
+    theirs.session.moveTo({ ...theirs.at("0"), barId: mine.json().bars[4]!.id });
+    turn(theirs, () => void theirs.session.run({ effect: "dynamic", dynamic: "ff" }));
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5/1 | D5/1 | E5/1 | E5/1{dynamic=ff}");
+    expect(mine.hints).toEqual(["othersWrote"]);
+    turn(mine, "Ctrl+Y");
+    expect(mine.shown()).toBe("C5/1 | D5/1 | C5/1 | D5/1 | E5/1{dynamic=ff}");
+    whole(mine, theirs);
+  });
+});
+
+describe("a bar and a part that only a restored version has", () => {
+  /** A version with a bar and a part more than the score, which the first restores. */
+  function restored() {
+    const members = inTurns({ parts: ["pitched"], given: ({ write }) => (write("C5/1"), write("D5/1", { bar: 1 })) });
+    const { mine, turn } = members;
+    const before = mine.json();
+    turn(mine, () => mine.session.appendBar());
+    turn(mine, "N G");
+    turn(mine, () => mine.session.addPart("vocals"));
+    const version = mine.json();
+    undoAll(mine, turn);
+    expect(mine.json()).toEqual(before);
+    turn(mine, () => mine.session.replaceScore(version));
+    expect(mine.json()).toEqual(version);
+    return { ...members, before, version, barId: version.bars[2]!.id, partId: version.parts[1]!.id };
+  }
+
+  test("go when the restore is undone", () => {
+    const { mine, turn, before, version } = restored();
+    turn(mine, "Ctrl+Z");
+    expect(mine.json()).toEqual(before);
+    turn(mine, "Ctrl+Y");
+    expect(mine.json()).toEqual(version);
+    expect(mine.hints).toEqual([]);
+  });
+
+  test("the bar stays with all the version has in it, though only its tempo was written since", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: "C5/4 D5/4 E5/2" });
+    const version = mine.json();
+    turn(mine, "N 6 G Esc");
+    mine.session.moveTo(mine.at("0"));
+    turn(mine, () => mine.session.deleteBars());
+    turn(mine, () => mine.session.replaceScore(version));
+    theirs.session.moveTo(theirs.at("0"));
+    turn(theirs, () => theirs.session.setTempo(90));
+    turn(mine, "Ctrl+Z");
+    expect(mine.hints).toEqual(["othersWrote"]);
+    expect(mine.json()).toEqual({ ...version, bars: version.bars.map((bar, index) => (index === 0 ? { ...bar, tempo: 90 } : bar)) });
+  });
+
+  test("the bar stays where it was, whole, once another member wrote in it", () => {
+    const { mine, theirs, turn, before, version, barId, partId } = restored();
+    theirs.session.moveTo({ ...theirs.at("1/4"), barId });
+    turn(theirs, "N A");
+    const written = mine.json();
+    turn(mine, "Ctrl+Z");
+    expect(mine.json().bars).toEqual(version.bars);
+    expect(mine.shown()).toBe("C5/1 | D5/1 | G5/4 A5/4 _/2");
+    expect(mine.json().parts).toHaveLength(before.parts.length);
+    expect(mine.hints).toEqual(["othersWrote"]);
+    turn(mine, "Ctrl+Y");
+    expect(mine.json()).toEqual(written);
+    expect(mine.json().parts[1]!.id).toBe(partId);
+    turn(mine, "Ctrl+Z");
+    turn(theirs, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5/1 | D5/1 | G5/4 _/4 _/2");
+    whole(mine, theirs);
+  });
+
+  test("the part stays, once another member wrote in it", () => {
+    const { mine, theirs, turn, before, partId } = restored();
+    theirs.session.moveTo({ ...theirs.at("0"), partId });
+    turn(theirs, "N A");
+    const written = mine.json();
+    turn(mine, "Ctrl+Z");
+    expect(mine.json().bars).toEqual(before.bars);
+    expect(mine.json().parts.map(({ id }) => id)).toEqual([mine.partIds[0], partId]);
+    expect(mine.shown({ part: 1 })).toBe("A4/4 _/4 _/2 | ");
+    turn(mine, "Ctrl+Y");
+    expect(mine.json()).toEqual(written);
+    whole(mine, theirs);
+  });
+});
+
+test.each<[string, (mine: Member) => void]>([
+  ["a bar", (mine) => mine.session.deleteBars()],
+  ["a part", (mine) => mine.session.deletePart(mine.partIds[0]!)],
+])("undoing the deletion of %s brings back what it held then, not what another member sent into it meanwhile", (_, remove) => {
+  const mine = member({ parts: ["fretted", "pitched"], given: "s1=5/4" });
+  const theirs = another(mine);
+  mine.type("7");
+  theirs.receive();
+  const before = mine.json();
+  theirs.session.moveTo(theirs.at("1/2"));
+  theirs.type("N 9");
+  remove(mine);
+  theirs.sync();
+  const deleted = mine.json();
+  expect(deleted).not.toEqual(before);
+  whole(mine, theirs);
+  mine.type("Ctrl+Z");
+  theirs.sync();
+  expect(mine.json()).toEqual(before);
+  whole(mine, theirs);
 });
 
 test("a tie another member wrote stays, flagged, when a note an undo would bring back in front of it stays away", () => {
@@ -599,6 +880,344 @@ describe("a step stays this member's after another takes away what it left and b
     expect(mine.json().title).toBe("X");
     turn(mine, "Ctrl+Y");
     expect(mine.shown()).toBe(typed);
+    whole(mine, theirs);
+  });
+});
+
+describe("a tuplet another member made since keeps its time, and can be taken away", () => {
+  test.each<[string, MemberOptions, mine: () => string, where: string, typed: string, tuplet: number, added: string, undone: string, both: string]>([
+    ["on the rest of a whole note typed over", { parts: ["pitched"], given: "C5/1" }, () => "0", "1/4", "N 5 D Esc", 3, "D5/4 C5/8t3 r/8t3 r/8t3 C5/2 | ", "C5/4 C5/8t3 r/8t3 r/8t3 C5/2 | ", "C5/4 C5/4 ~C5/2 | "],
+    ["a quintuplet there", { parts: ["pitched"], given: "C5/1" }, () => "0", "1/4", "N 5 D Esc", 5, "D5/4 C5/16t5 r/16t5 r/16t5 r/16t5 r/16t5 C5/2 | ", "C5/4 C5/16t5 r/16t5 r/16t5 r/16t5 r/16t5 C5/2 | ", "C5/4 C5/4 ~C5/2 | "],
+    ["on drums", { parts: ["percussion"], given: "crash/2 crash/2" }, () => "1/2", "3/4", "N 5 B Esc", 3, "crash/2 snare/4 crash/8t3 r/8t3 r/8t3 | ", "crash/2 crash/4 crash/8t3 r/8t3 r/8t3 | ", "crash/2 crash/4 crash/4 | "],
+  ])("%s", (_, options, at, where, typed, tuplet, added, undone, both) => {
+    const { mine, theirs, turn } = inTurns(options);
+    const line = mine.session.cursor!.line;
+    mine.session.moveTo(mine.at(at(), { line }));
+    turn(mine, typed);
+    theirs.session.moveTo(theirs.at(where, { line }));
+    turn(theirs, `Ctrl+${tuplet}`);
+    expect(mine.shown()).toBe(added);
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe(undone);
+    turn(mine, "Ctrl+Y");
+    expect(mine.shown()).toBe(added);
+    turn(mine, "Ctrl+Z");
+    turn(theirs, "Ctrl+Z");
+    expect(mine.shown()).toBe(both);
+    whole(mine, theirs);
+  });
+
+  test("on a note pasted over a longer one, which goes with the paste: the rests of the tuplet stay", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: ({ write }) => (write("C5/1"), write("D5/4 E5/4", { bar: 1 })) });
+    mine.session.moveTo(mine.at("0", { bar: 1 }));
+    mine.type("Shift+→");
+    const copied = mine.session.copy()!;
+    mine.session.moveTo(mine.at("0"));
+    turn(mine, () => mine.session.paste(copied));
+    theirs.session.moveTo(theirs.at("1/4"));
+    turn(theirs, "Ctrl+3");
+    expect(mine.shown()).toBe("D5/4 E5/8t3 r/8t3 r/8t3 C5/2 | D5/4 E5/4 _/2");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5/4 _/8t3 r/8t3 r/8t3 _/2 | D5/4 E5/4 _/2");
+    theirs.session.moveTo(theirs.at("1/3"));
+    turn(theirs, () => void theirs.session.run({ effect: "removeTuplet" }));
+    expect(mine.shown()).toBe("C5/4 r/4 _/2 | D5/4 E5/4 _/2");
+  });
+
+  test("made again over a note they made shorter since, it does not come back as rests alone", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: "C5/4 D5/4 E5/2" });
+    turn(mine, "Ctrl+3");
+    turn(mine, "Ctrl+Z");
+    turn(theirs, "4");
+    expect(mine.shown()).toBe("C5/8 _/8 D5/4 E5/2 | ");
+    turn(mine, "Ctrl+Y");
+    expect(mine.shown()).toBe("C5/8 _/8 D5/4 E5/2 | ");
+    expect(mine.session.canRedo).toBe(false);
+    whole(mine, theirs);
+  });
+
+  test("notes of a tuplet that come back beside a note of theirs in its time can be made a plain one", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"] });
+    turn(mine, "N 5 Ctrl+3 C D E Esc");
+    turn(mine, "Ctrl+Shift+→ Delete");
+    theirs.type("N 4");
+    turn(theirs, () => void theirs.session.placeNote(theirs.at("1/8", { line: 7 })));
+    expect(mine.shown()).toBe("_/8 F4/8 _/4 _/2 | ");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5/8t3 D5/16t3 F4/8 _/4 _/2 | ");
+    mine.session.moveTo(mine.at("0"));
+    turn(mine, () => void mine.session.run({ effect: "removeTuplet" }));
+    expect(mine.shown()).toBe("C5/8 F4/8 _/4 _/2 | ");
+    whole(mine, theirs);
+  });
+});
+
+describe("a bar and a part taken away by two members come back with what the part held in the bar, in whatever order", () => {
+  type Who = "bar" | "part";
+  test.each<[string, removed: Who[], undone: Who[]]>([
+    ["the bar first", ["bar", "part"], ["bar", "part"]],
+    ["the bar first, the part back first", ["bar", "part"], ["part", "bar"]],
+    ["the part first", ["part", "bar"], ["part", "bar"]],
+    ["the part first, the bar back first", ["part", "bar"], ["bar", "part"]],
+  ])("%s; done again and undone again too, and nobody is told that the other wrote", (_, removed, undone) => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched", "fretted"], bars: 3, given: ({ write }) => (write("C5/4"), write("D5/4", { bar: 1 }), write("s1=5/4", { part: 1 })) });
+    const before = mine.json();
+    const members = { bar: mine, part: theirs };
+    const take = { bar: () => mine.session.deleteBars(), part: () => theirs.session.deletePart(theirs.partIds[0]!) };
+    for (const each of removed) turn(members[each], take[each]);
+    const gone = mine.json();
+    for (const each of undone) turn(members[each], "Ctrl+Z");
+    expect(mine.json()).toEqual(before);
+    for (const order of [undone, [...undone].reverse()]) {
+      for (const each of order) turn(members[each], "Ctrl+Y");
+      expect(mine.json()).toEqual(gone);
+      for (const each of order) turn(members[each], "Ctrl+Z");
+      expect(mine.json()).toEqual(before);
+      for (const each of order) {
+        turn(members[each], "Ctrl+Y");
+        turn(members[each], "Ctrl+Z");
+        expect(mine.json()).toEqual(before);
+      }
+    }
+    expect([...mine.hints, ...theirs.hints]).toEqual([]);
+    whole(mine, theirs);
+  });
+
+  test("nor is it gone when a version brought both, and only the part stayed: all undone, and done again", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched", "fretted"], bars: 3, given: "C5/4 D5/4 E5/2" });
+    const version = mine.json();
+    const [pitched, fretted] = mine.partIds as [string, string];
+    turn(theirs, () => theirs.session.deletePart(pitched));
+    mine.session.moveTo({ ...mine.at("0"), partId: fretted, line: 1 });
+    turn(mine, () => mine.session.deleteBars());
+    turn(mine, () => mine.session.replaceScore(version));
+    theirs.session.moveTo({ ...theirs.at("0", { bar: 2 }), partId: pitched, line: 4 });
+    turn(theirs, "N 5 F Esc");
+    const before = mine.json();
+    turn(mine, "Ctrl+Z");
+    turn(mine, "Ctrl+Z");
+    turn(mine, "Ctrl+Y");
+    turn(mine, "Ctrl+Y");
+    expect(mine.json()).toEqual(before);
+    whole(mine, theirs);
+  });
+
+  test.each([[[]], [["Ctrl+Z", "Ctrl+Y"]]])("what comes back in the bar of a part a version brought keeps the part when that is undone (%j)", (between: string[]) => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched", "fretted"], given: "C5/4 D5/4 E5/2" });
+    const { bars, parts, ...rest } = mine.json();
+    const version = (ids: readonly string[]) => ({
+      ...rest,
+      bars: bars.slice(1),
+      parts: parts.flatMap((part) => (ids.includes(part.id) ? [{ ...part, content: { [bars[1]!.id]: part.content[bars[1]!.id]! } }] : [])),
+    });
+    const [pitched, fretted] = mine.partIds as [string, string];
+    turn(mine, () => mine.session.replaceScore(version([fretted])));
+    turn(theirs, () => theirs.session.replaceScore(version([pitched, fretted])));
+    for (const keys of between) turn(theirs, keys);
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5/4 D5/4 E5/2 | ");
+    turn(theirs, "Ctrl+Z");
+    expect(theirs.hints).toEqual(["othersWrote"]);
+    expect(mine.shown()).toBe("C5/4 D5/4 E5/2 | ");
+    whole(mine, theirs);
+  });
+
+  test("a version that brings the bar again, of a part that came back without it, is undone though another member took a note away in it", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched", "fretted"], given: "C5/4 D5/4 E5/2" });
+    const version = mine.json();
+    const [pitched, fretted] = mine.partIds as [string, string];
+    turn(theirs, () => theirs.session.deletePart(pitched));
+    mine.session.moveTo({ ...mine.at("0"), partId: fretted, line: 1 });
+    turn(mine, () => mine.session.deleteBars());
+    turn(theirs, "Ctrl+Z");
+    const before = mine.json();
+    turn(mine, () => mine.session.replaceScore(version));
+    theirs.session.moveTo({ ...theirs.at("0"), partId: pitched, line: 3 });
+    turn(theirs, "Delete");
+    expect(mine.shown()).toBe("r/4 D5/4 E5/2 | ");
+    turn(mine, "Ctrl+Z");
+    expect(mine.json()).toEqual(before);
+    // The note they took away does not come back with the bar.
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("r/4 D5/4 E5/2 | ");
+    whole(mine, theirs);
+  });
+
+  test("the bar stays, deleted again by redo, once another member wrote in the part since it came back", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched", "fretted"], given: "C5/4" });
+    turn(theirs, () => theirs.session.deletePart(theirs.partIds[0]!));
+    turn(mine, () => mine.session.deleteBars());
+    turn(theirs, "Ctrl+Z");
+    turn(mine, "Ctrl+Z");
+    theirs.session.moveTo(theirs.at("1/4"));
+    turn(theirs, "N D");
+    const written = mine.json();
+    turn(mine, "Ctrl+Y");
+    expect(mine.json()).toEqual(written);
+    expect(mine.hints).toEqual(["othersWrote"]);
+  });
+});
+
+describe("a bar or a part brought back stands where it stood, though another member restored a version meanwhile", () => {
+  const BARS: MemberOptions = { parts: ["pitched"], bars: 5, given: ({ write }) => [0, 1, 2, 3, 4].forEach((bar) => write(`${"CDEFG"[bar]}5/1`, { bar })) };
+  const inOrder = "C5/1 | D5/1 | E5/1 | F5/1 | G5/1";
+  // The keys of a restored version fall anywhere: often enough, by chance, in the right place.
+  const TIMES = Array.from({ length: 10 }, (_, time) => time);
+
+  test.each(TIMES)("a bar deleted before it (%i)", () => {
+    const { mine, theirs, turn } = inTurns(BARS);
+    mine.session.moveTo(mine.at("0", { bar: 2 }));
+    turn(mine, () => mine.session.deleteBars());
+    turn(theirs, () => theirs.session.replaceScore(theirs.json()));
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe(inOrder);
+    turn(theirs, "Ctrl+Z");
+    expect(mine.shown()).toBe(inOrder);
+    turn(theirs, "Ctrl+Y");
+    expect(mine.shown()).toBe(inOrder);
+    whole(mine, theirs);
+  });
+
+  test.each(TIMES)("bars deleted after it, back after it was undone (%i)", () => {
+    const { mine, theirs, turn } = inTurns(BARS);
+    turn(theirs, () => theirs.session.replaceScore(theirs.json()));
+    mine.session.moveTo(mine.at("0", { bar: 2 }));
+    mine.session.moveTo(mine.at("0", { bar: 3 }), { extend: true, bar: true });
+    turn(mine, () => mine.session.deleteBars());
+    expect(mine.shown()).toBe("C5/1 | D5/1 | G5/1");
+    turn(theirs, "Ctrl+Z");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe(inOrder);
+    whole(mine, theirs);
+  });
+
+  test.each(TIMES)("a part deleted after it (%i)", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched", "fretted", "percussion"] });
+    turn(theirs, () => theirs.session.replaceScore(theirs.json()));
+    turn(mine, () => mine.session.deletePart(mine.partIds[1]!));
+    turn(theirs, "Ctrl+Z");
+    turn(mine, "Ctrl+Z");
+    expect(mine.json().parts.map(({ id }) => id)).toEqual(mine.partIds);
+  });
+
+  test.each(TIMES)("a part brought back among parts restored more than once, whatever is undone and done again (%i)", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched", "fretted", "percussion"] });
+    const [first, second, third] = mine.partIds as [string, string, string];
+    turn(mine, () => mine.session.deletePart(first));
+    const version = theirs.json();
+    turn(theirs, () => theirs.session.replaceScore(version));
+    turn(theirs, () => theirs.session.movePart(second, third));
+    turn(theirs, () => theirs.session.replaceScore(version));
+    turn(mine, "Ctrl+Z");
+    const order = () => mine.json().parts.map(({ id }) => id);
+    expect(order()).toEqual(mine.partIds);
+    for (const keys of ["Ctrl+Z", "Ctrl+Y"]) for (let step = 0; step < 3; step++) turn(theirs, keys);
+    expect(order()).toEqual(mine.partIds);
+  });
+});
+
+test("a note that gave way to another's comes back no longer than it has room for, though they wrote on it too", () => {
+  const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: "r/4 r/8 r/8 C5/4 E5/4" });
+  mine.session.moveTo(mine.at("1/2"));
+  mine.type("Shift+End");
+  const copied = mine.session.copy()!;
+  mine.session.moveTo(mine.at("0"));
+  turn(mine, () => mine.session.paste(copied));
+  expect(mine.shown()).toBe("C5/4 E5/4 C5/4 E5/4 | ");
+  mine.session.moveTo(mine.at("0"));
+  turn(mine, "N 5 . D Esc");
+  theirs.type("N 4");
+  turn(theirs, () => void theirs.session.placeNote(theirs.at("3/8", { line: 7 })));
+  turn(mine, "Ctrl+Z");
+  expect(mine.shown()).toBe("C5/4 E5/8 F4/8 C5/4 E5/4 | ");
+  theirs.type("Esc");
+  theirs.session.moveTo(theirs.at("1/4"));
+  turn(theirs, "Shift+G");
+  turn(mine, "Ctrl+Z");
+  expect(overfull(mine)).toEqual([]);
+  expect(mine.shown()).toBe("r/4 G5/8 F4/8 C5/4 E5/4 | ");
+});
+
+describe("a tie taken off by what another member put before it does not make a note theirs", () => {
+  test("a note typed over a barline goes whole with its undo, though a bar is inserted in the middle of it", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], bars: 3 });
+    turn(mine, "N 6 . E 6 F Esc");
+    theirs.session.moveTo(theirs.at("0"));
+    turn(theirs, () => theirs.session.insertBar("after"));
+    expect(mine.shown()).toBe("E5/2. F5/4 |  | F5/4 _/4 _/2 | ");
+    undoAll(mine, turn);
+    expect(mine.shown()).toBe(" |  |  | ");
+    turn(theirs, "Ctrl+Z");
+    expect(mine.shown()).toBe(" |  | ");
+    whole(mine, theirs);
+  });
+
+  test("nor when another's note takes the place of the first half", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"] });
+    mine.session.moveTo(mine.at("0"));
+    turn(mine, "N 6 . E 6 F Esc");
+    theirs.session.moveTo(theirs.at("3/4"));
+    turn(theirs, "N 5 G Esc");
+    undoAll(mine, turn);
+    expect(mine.shown()).toBe("_/2 _/4 G5/4 | ");
+  });
+
+  test("the part it was typed in goes with it when that was added too, and nobody is told that another wrote", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["fretted"], bars: 3 });
+    const before = mine.json();
+    turn(mine, () => mine.session.addPart("vocals"));
+    mine.session.moveTo({ ...mine.at("0"), partId: mine.json().parts[1]!.id, line: 4 });
+    turn(mine, "N 6 . E 6 F Esc");
+    theirs.session.moveTo(theirs.at("0"));
+    turn(theirs, () => theirs.session.insertBar("after"));
+    undoAll(mine, turn);
+    expect(mine.json().parts).toEqual([{ ...before.parts[0], content: expect.anything() as unknown }]);
+    expect(mine.hints).toEqual([]);
+  });
+
+  test("bars pasted with a tie between them go, though a bar is inserted there", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: ({ write }) => (write("C5/1"), write("~C5/1", { bar: 1 })) });
+    const before = mine.shown();
+    turn(mine, "Ctrl+A");
+    const copied = mine.session.copy()!;
+    mine.session.moveTo(mine.at("0", { bar: 1 }));
+    turn(mine, () => mine.session.paste(copied));
+    expect(mine.shown()).toBe("C5/1 | C5/1 | ~C5/1");
+    theirs.session.moveTo({ ...theirs.at("0"), barId: mine.json().bars[1]!.id });
+    turn(theirs, () => theirs.session.insertBar("after"));
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe(`${before} | `);
+    expect(mine.hints).toEqual([]);
+  });
+
+  test("what comes back in its place is not tied over the bar put there", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["fretted"], given: ({ write }) => (write("s1=5/1"), write("~s1=5/1", { bar: 1 })) });
+    turn(mine, "7");
+    expect(mine.shown()).toBe("s1=7/1 | ~s1=7/1");
+    turn(theirs, () => theirs.session.insertBar("after"));
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("s1=5/1 |  | s1=5/1");
+    expect(danglingTies(mine)).toEqual([]);
+  });
+
+  test("a tie another member took off does not come back with what was there before", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["fretted"], given: "s1=5/2 ~s1=5/2" });
+    turn(mine, "7");
+    turn(theirs, "T");
+    expect(mine.shown()).toBe("s1=7/2 s1=7/2 | ");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("s1=5/2 s1=5/2 | ");
+  });
+
+  test("what is left of a note the step wrote over stays, after the note another wrote in it", () => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], given: "C5/1" });
+    turn(mine, "N 5 D Esc");
+    theirs.session.moveTo(theirs.at("1/4"));
+    turn(theirs, "N 5 E Esc");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5/4 E5/4 C5/2 | ");
+    turn(theirs, "Ctrl+Z");
+    expect(mine.shown()).toBe("C5/4 C5/4 ~C5/2 | ");
     whole(mine, theirs);
   });
 });

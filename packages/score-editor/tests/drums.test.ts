@@ -218,3 +218,48 @@ test("where a tuplet of either voice goes over the time without a beat that star
   snares.type("4 A");
   expect(snares.shown()).toBe("snare/8 kick/8 _/4 _/2 | ");
 });
+
+describe("ties, as on any other part", () => {
+  const feet = { voice: "0:1" };
+
+  test("T writes the piece just written again, tied, in its own voice, and in normal mode ties a note to the same piece only", () => {
+    const { type, shown } = kit();
+    type("N 6 A T T T T");
+    expect(shown(feet)).toBe("kick/2 ~kick/2 | ~kick/2 ~kick/2");
+    const other = kit("snare+crash/4 hiHatClosed+crash/4 snare/4");
+    other.type("Shift+→ T");
+    expect(other.shown()).toBe("snare+crash/4 hiHatClosed+~crash/4 snare/4 _/4 | ");
+    expect(other.session.tied).toBe(true);
+    other.type("T");
+    expect(other.shown()).toBe("snare+crash/4 hiHatClosed+crash/4 snare/4 _/4 | ");
+  });
+
+  test("a note over the middle of a held one, or over its start, leaves no tie that goes on from nothing", () => {
+    const { type, shown, session, at } = kit();
+    type("N 6 E T T");
+    expect(shown()).toBe("crash/2 ~crash/2 | ~crash/2 _/2");
+    session.moveTo(at("1/2"));
+    type("5 B");
+    expect(shown()).toBe("crash/2 snare/4 crash/4 | ~crash/2 _/2");
+  });
+
+  test("made longer or pasted over a barline, they are cut there and tied", () => {
+    const { type, shown, session, at } = kit("r/2 kick/4 snare/4");
+    session.moveTo(at("1/2"));
+    type("Shift+→ Shift+W");
+    expect(shown()).toBe("r/2 kick/4. snare/8 | ~snare/4 _/4 _/2");
+    const copied = kit("crash/2 snare/4");
+    const taken = copied.session.copy()!;
+    copied.session.moveTo(copied.at("3/4"));
+    copied.session.paste(taken);
+    expect(copied.shown()).toBe("crash/2 snare/4 crash/4 | ~crash/4 _/4 _/2");
+  });
+
+  test("Delete takes one that goes on from another only, and what is tied on from it is a note of its own", () => {
+    const { type, shown, session, at } = kit();
+    type("N 6 E T T Esc");
+    session.moveTo(at("1/2", { line: DRUM_PIECES.crash.line }));
+    type("Delete");
+    expect(shown()).toBe("crash/2 r/2 | crash/2 _/2");
+  });
+});

@@ -116,11 +116,10 @@ const COMMON: Case[] = [
   },
   {
     keys: "T",
-    does: "ties the note selected to the one after it, or in input mode writes the next one tied; drums have no ties",
-    run({ open, kind }) {
-      const drums = kind === "percussion";
-      open("X/4 X/4").shows("T", drums ? "X/4 X/4 _/2 | " : "X/4 ~X/4 _/2 | ");
-      open("X/4").shows("N → T", drums ? "X/4 _/4 _/2 | " : "X/4 ~X/4 _/2 | ");
+    does: "ties the note selected to the one after it, or in input mode writes the next one tied",
+    run({ open }) {
+      open("X/4 X/4").shows("T", "X/4 ~X/4 _/2 | ");
+      open("X/4").shows("N → T", "X/4 ~X/4 _/2 | ");
     },
   },
   {
@@ -213,6 +212,19 @@ const COMMON: Case[] = [
       expect(place()).toMatch(instrument === "grand" ? /^0\/1:0 0:0 / : /^1\/0:0 0:0 /);
       type("Alt+↑");
       expect(place()).toBe(`0:0 @${lower}`);
+    },
+  },
+  {
+    keys: "[ ]",
+    does: "go from mark to mark, over the notes between them",
+    run({ open, instrument }) {
+      const { type, at, session } = open("X/4 Y/4", { parts: [instrument] });
+      type("→ /");
+      const places = ["]", "]", "[", "[", "[", "]"].map((key) => {
+        type(key);
+        return `${at()} ${session.mark?.kind ?? "-"}`;
+      });
+      expect(places).toEqual(["0:1/4 grace", "0:1/2 -", "0:1/4 grace", "0:1/4 -", "0:0 timeSig", "0:1/4 -"]);
     },
   },
   {

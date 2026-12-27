@@ -101,7 +101,7 @@ const end = ref<HTMLElement>();
 const score = shallowRef<ScoreJSON | null>(null);
 const reserved = shallowRef<Rect[]>([]);
 /** What the session tells, and what the toolbar, the panels and the keys do with it. */
-const { presence, target, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents } = useEditorState({
+const { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents } = useEditorState({
   session: () => session,
   score,
   platform: keyPlatform(),
@@ -121,10 +121,10 @@ const { side, propertiesOpen, paletteOpen, drumPadsOpen, onDrums, toggleProperti
 const partsOpen = computed(() => side.value === "parts");
 /** The cursor and the selection over the phrase, and the boxes typed in over it. */
 const overlay = useEditorOverlay({ session: () => session, renderer: () => engine?.renderer, reserved: () => reserved.value, scroller, tell: say, focusScore: focus });
-const { cursorRect, staffRect, selectionRects, structureRects, textEntry, onPropertiesFocus, closeText, lyrics } = overlay;
+const { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, onPropertiesFocus, closeText, lyrics } = overlay;
 const { request: lyricRequest, turn: lyricTurn, rect: lyricRect } = lyrics;
 /** The mouse on the phrase: a click selects, or in input mode writes the note shown under the pointer. */
-const { preview, onPointerdown, onPointermove, hidePreview, updatePreview } = useScorePointer({
+const { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePreview } = useScorePointer({
   session: () => session,
   renderer: () => engine?.renderer,
   score,
@@ -210,7 +210,7 @@ watch(propertiesOpen, (open) => {
 watch(
   drumPadsOpen,
   (open) => {
-    if (open && !isFollowing()) reveal(cursorRect.value);
+    if (open && !isFollowing()) reveal(overlay.shownRect());
   },
   { flush: "post" },
 );
@@ -289,7 +289,7 @@ function startEditing(json: ScoreJSON): void {
   session.onPresence(() => {
     placeCursor();
     cursorMoved();
-    if (!isFollowing()) reveal(cursorRect.value);
+    if (!isFollowing()) reveal(overlay.shownRect());
   });
   session.onInput(() => {
     overlay.place();
@@ -427,6 +427,7 @@ defineExpose({ focus, openParts });
         :aria-label="text.label"
         @keydown="onKey"
         @pointerdown="onPointerdown"
+        @dblclick="onDblclick"
         @pointermove="onPointermove"
         @pointerleave="hidePreview"
         @scroll.passive="onPhraseScroll"
@@ -452,7 +453,7 @@ defineExpose({ focus, openParts });
               :width="box.width"
               :height="box.height"
             />
-            <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :preview="preview" />
+            <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :marks="markRects" :kind="mark?.kind" :preview="preview" />
           </svg>
           <InlineTextEntry v-if="textEntry" :rect="textEntry.rect" :initial="textEntry.request.text" :max-length="MAX_BEAT_TEXT" :label="strings.score.beatText" @close="closeText" />
           <LyricEntry
@@ -473,6 +474,7 @@ defineExpose({ focus, openParts });
         :platform="keyPlatform()"
         :selected="selected"
         :cursor="target"
+        :mark="mark"
         :bar="bar"
         editable
         phrase

@@ -1,5 +1,5 @@
 // Tuplets (docs/spec/commands.md, 5.3; docs/adr/0007): a length divided into some
-// beats, known by where they stand. None is stored: a tuplet goes from one plain position to the next.
+// beats, each of which holds the time of all of it. Two of one ratio side by side: adjacentTuplets.test.ts.
 import { describe, expect, test } from "vitest";
 
 import {
@@ -35,7 +35,7 @@ describe("making a tuplet", () => {
     expect(makeTupletAt(doc, at("0"), QUARTER, 3)).toBe(true);
     expect(transactions.count).toBe(1);
     expect(shown()).toBe("s1=1/8t r/8t r/8t _/4 _/2");
-    const tuplet = { actual: 3, normal: 2 };
+    const tuplet = { actual: 3, normal: 2, start: "0", end: "1/4" };
     expect(beatsOf(doc, at("0"))).toEqual([
       { at: "0", value: 8, dots: 0, tuplet, dynamic: "f", notes: { s1: { fret: 1, accent: true } } },
       { at: "1/12", value: 8, dots: 0, tuplet, notes: {} },
@@ -128,7 +128,7 @@ describe("writing in a tuplet", () => {
     expect(flagsOf(docToJson(doc))).toEqual([]);
   });
 
-  test("a shorter one leaves a rest of the tuplet, stored: all of its beats are, so that where it ends can be told", () => {
+  test("a shorter one leaves a rest of the tuplet, stored as those it was made with are", () => {
     const { doc, at, shown } = editing({ bars: 1 });
     makeTupletAt(doc, at("0"), QUARTER, 5);
     writeBeat(doc, at("1/20"), { value: 32 }, fret(2));
@@ -150,16 +150,16 @@ describe("writing in a tuplet", () => {
     expect(shown()).toBe("s1=1/32t r/32t s1=2/4t _/4 _/2");
   });
 
-  test("a beat of it that comes to stand where a plain one could starts a tuplet of its own", () => {
+  test("a beat of it that comes to stand where a plain one could is of it still", () => {
     const { doc, at, shown } = editing({ bars: 1 });
     makeTupletAt(doc, at("0"), QUARTER, 3);
-    // Halved, the second eighth of a triplet has a beat at an eighth of the bar: two triplets of 16ths.
+    // Halved, the second eighth of a triplet has a beat at an eighth of the bar: no two triplets of 16ths.
     writeBeat(doc, at("1/12"), { value: 16 }, fret(2));
+    expect(shown()).toBe("r/8t s1=2/16t r/16t r/8t _/4 _/2");
     writeBeat(doc, at("1/12"), QUARTER, fret(3));
-    expect(shown()).toBe("r/8t s1=3/16t r/16t r/8t _/4 _/2");
+    expect(shown()).toBe("r/8t s1=3/4t _/4 _/2");
     removeTuplet(doc, at("1/12"));
-    expect(shown()).toBe("s1=3/8 r/16t r/8t _/4 _/2");
-    expect(flagsOf(docToJson(doc))).toEqual([]);
+    expect(shown()).toBe("s1=3/4 _/4 _/2");
   });
 
   test("a chord and a fret go on its beats as on any other", () => {
@@ -268,6 +268,26 @@ test("two members writing on different beats of one tuplet both keep their notes
   for (const each of docs) expect(shown({}, each)).toBe("s1=1/8t r/8t s1=3/8t _/4 _/2");
 });
 
+test("a tuplet whose first beat is gone or written over, or that is written in by several at once, is still known by any beat it has", () => {
+  const { doc, at, stored, shown } = editing({ bars: 1 });
+  for (const place of ["0", "1/4"]) makeTupletAt(doc, at(place), QUARTER, 6);
+  const [mine] = apart(
+    doc,
+    (each) => writeBeat(each, at("0"), QUARTER, fret(1)),
+    (each) => writeBeat(each, at("1/8"), EIGHTH, fret(2)),
+    (each) => writeBeat(each, at("1/3"), EIGHTH, fret(3)),
+  );
+  // What nobody's command leaves, but a client could: all but one beat of each gone.
+  for (const place of ["0", "1/24", "1/12"]) stored().delete(place);
+  writeBeat(doc, at("1/8"), EIGHTH, fret(2));
+  for (const place of ["1/4", "7/24", "3/8", "5/12", "11/24"]) stored().delete(place);
+  expect(shown()).toBe("_/8t _/16t s1=2/8t r/16t _/8t r/16t _/8t _/16t _/2");
+  removeTuplet(doc, at("1/8"));
+  expect(shown()).toBe("s1=2/4 _/8t r/16t _/8t _/16t _/2");
+  removeTuplet(mine!, at("1/3"));
+  expect(shown({}, mine)).toMatch(/ s1=3\/4 _\/2$/);
+});
+
 test("a tuplet one member writes over while another writes in it ends the same for both, its length flagged if not whole, and the next write there puts it right", () => {
   const { doc, at, shown } = editing({ bars: 1 });
   makeTupletAt(doc, at("0"), QUARTER, 3);
@@ -282,7 +302,7 @@ test("a tuplet one member writes over while another writes in it ends the same f
   expect(flagsOf(docToJson(mine!))).toEqual([]);
 });
 
-test("a note deleted in a tuplet leaves a rest of it, and Delete on that rest changes nothing: the tuplet is known by its beats", () => {
+test("a note deleted in a tuplet leaves a rest of it, and Delete on that rest changes nothing: the tuplet is there as long as its beats are", () => {
   const { doc, at, shown } = editing({ bars: 1 });
   makeTupletAt(doc, at("0"), QUARTER, 3);
   typeNotes(doc, at("0"), [fret(1), fret(2), fret(3)], EIGHTH);

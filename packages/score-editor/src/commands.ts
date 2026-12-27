@@ -17,7 +17,10 @@ import {
   changeBeatsOnSelection,
   changeLengthAt,
   changeLengths,
+  changeBeatsOfMark,
   changeLengthTyped,
+  changesMark,
+  cursorOfMark,
   type Cursor,
   DEFAULT_KEY_SIG,
   defaultSpelling,
@@ -45,6 +48,8 @@ import {
   LOCAL,
   lyricAt,
   makeTupletAt,
+  type Mark,
+  type MarkRefusal,
   MAX_FRET,
   moveByBar,
   moveByBeat,
@@ -71,6 +76,8 @@ import {
   type PlainDuration,
   type RangeHint,
   type RangeRefusal,
+  readMarks,
+  removeMark,
   removeTuplet,
   repeatAt,
   scaleLengths,
@@ -81,6 +88,7 @@ import {
   type SelectionStep,
   setDynamic,
   setFret,
+  sameMark,
   settleCursor,
   settleSelection,
   slapPopCycle,
@@ -95,6 +103,7 @@ import {
   textAt,
   tieNotes,
   toggleKeysAt,
+  toggleNotesOfMark,
   toggleOnSelection,
   type TupletRefusal,
   VOICE_NOT_OFFERED,
@@ -106,6 +115,7 @@ import {
 import type * as Y from "yjs";
 
 import type { EditorAction, InputState } from "./actions";
+import type { StepTaken } from "./history";
 import { noteSetter, slapPopSetter, strokeSetter } from "./marks";
 import { drawnIn, durationAt, focusOf, hasNotes, kindAt, onANote, placeAfter, samePlace, selectionOver, startOf, targetBeats, targetOf, type Typed, typingAt } from "./places";
 
@@ -115,9 +125,11 @@ import { drawnIn, durationAt, focusOf, hasNotes, kindAt, onANote, placeAfter, sa
  * - `endOfScore`: typing stopped at the end of the score, where no bar is added by itself;
  * - why no bar was added or deleted (`BarRefusal`), no part (`PartRefusal`), no tuplet made
  *   (`TupletRefusal`), a note not taken to the string beside (`MoveRefusal`), or what is selected
- *   not repeated (`RangeRefusal`), or not all of it, or on other strings (`RangeHint`).
+ *   not repeated (`RangeRefusal`), or not all of it, or on other strings (`RangeHint`);
+ * - why the mark selected was not taken away (`MarkRefusal`);
+ * - `othersWrote`: undo or redo left a bar or a part that another member wrote in (docs/spec/commands.md, section 9).
  */
-export type SessionHint = "oneVoice" | "endOfScore" | BarRefusal | PartRefusal | TupletRefusal | MoveRefusal | RangeRefusal | RangeHint;
+export type SessionHint = "oneVoice" | "endOfScore" | "othersWrote" | BarRefusal | PartRefusal | TupletRefusal | MoveRefusal | RangeRefusal | RangeHint | MarkRefusal;
 
 /**
  * Enter on a beat (docs/spec/keymap.md, 6.1): the shell opens a box there for its text, filled
@@ -143,6 +155,8 @@ export interface Here {
   cursor: Cursor;
   /** Only ever in normal mode: in input mode the place is the cursor. */
   selection: Selection | null;
+  /** The mark selected, in normal mode, on whose first beat the cursor is. */
+  mark: Mark | null;
   input: InputState;
   /** The beat just written, when the cursor has just gone on from it. */
   typed: Typed | null;
@@ -151,7 +165,7 @@ export interface Here {
 }
 
 /** Where typing was before or after a step, as it is kept with it. */
-export interface StepPlace extends Pick<Here, "cursor" | "typed"> {
+export interface StepPlace extends Pick<Here, "cursor" | "typed" | "mark"> {
   /** Whether the step was typed in input mode, or began it. */
   typing: boolean;
 }
@@ -160,6 +174,8 @@ export interface StepPlace extends Pick<Here, "cursor" | "typed"> {
 export interface Outcome {
   cursor: Cursor | null;
   selection: Selection | null;
+  /** The mark selected, while it is there; left out for none. */
+  mark?: Mark | null;
   /** Left out: as it was, as long as it is still true. */
   typed?: Typed | null;
   input?: Partial<InputState>;
@@ -199,8 +215,8 @@ export interface Desk {
   hint(said: SessionHint): void;
   askText(request: TextRequest): void;
   askLyric(request: LyricRequest): void;
-  /** Undo or redo this member's last step; the place it left and the one to go back to, when known. */
-  step(effect: "undo" | "redo"): { from: StepPlace; to: StepPlace } | null;
+  /** Undo or redo this member's last step. */
+  step(effect: "undo" | "redo"): StepTaken<StepPlace>;
   /** Run a change that joins the undo step of the one before. */
   join(change: () => void): void;
 }
@@ -243,14 +259,17 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
     changes: true,
     history: true,
     run() {
-      const kept = step(effect);
+      const { places: kept, othersWrote } = step(effect);
+      if (othersWrote) hint("othersWrote");
       if (here === null) return { cursor: cursorless(), selection: null };
       const { cursor } = here;
       if (here.input.mode === "normal") {
         // The cursor is on what is selected, which stays so: on the note the step moved, or took out of its chord, it goes along to the line that note is back on.
         const [from, to] = [kept?.from, kept?.to].map((place) => place && workedOn(place, cursor));
         const along = from && to && samePlace(from, cursor) && from.line === cursor.line && samePlace(to, cursor);
-        return { cursor: onNote(doc, settled(along ? to : cursor)), selection: null };
+        // A mark the step took away is selected again, as before it.
+        const mark = (kept && samePlace(kept.from.cursor, cursor) && kept.to.mark) || here.mark;
+        return { cursor: onNote(doc, settled(along ? to : cursor)), selection: null, mark };
       }
       // Typing goes on from where the step was typed.
       const to = kept?.to.typing ? kept.to : null;
@@ -276,7 +295,7 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
   };
 
   function commandOf(action: EditorAction, here: Here): Command {
-    const { cursor: at, selection: selected, input, typed } = here;
+    const { cursor: at, selection: selected, mark, input, typed } = here;
     const typing = input.mode === "input";
     const kind = kindAt(doc, at);
 
@@ -285,7 +304,7 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
 
     const beats = (): Cursor[] => targetBeats(doc, at, typed, input);
 
-    const stay: Outcome = { cursor: at, selection: selected, done: false };
+    const stay: Outcome = { cursor: at, selection: selected, mark, done: false };
     const nothing: Command = { changes: true, run: () => stay };
     const change = (run: () => Outcome): Command => ({ changes: true, run });
 
@@ -321,9 +340,9 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
       },
     });
 
-    /** Where typing stands after a command on `target` that left the cursor at `next`: on the line it went to, going on from the same place. */
+    /** Where typing stands after a command on `target` that left the cursor at `next`, a mark selected still so: on the line it went to, going on from the same place. */
     const marked = (next: Cursor): Outcome => {
-      if (typed === null) return { cursor: next, selection: null };
+      if (typed === null) return { cursor: next, selection: null, mark };
       return { cursor: { ...at, line: next.line }, selection: null, typed: { ...typed, written: typed.rest ? typed.written : onNote(doc, next) } };
     };
 
@@ -331,25 +350,42 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
     const selectionOrTarget = (onSelected: (selection: Selection) => Cursor, onTarget: (cursor: Cursor) => Cursor): Command =>
       change(() => (selected === null ? marked(onTarget(target)) : { cursor: onSelected(selected), selection: settleSelection(doc, selected) }));
 
-    /** A change of whole beats (docs/spec/commands.md, 5.4). */
-    const changeBeats = <D>(beatChange: BeatChange<D>): Command =>
-      selectionOrTarget(
+    /** A command on the mark selected, which stays so while it is there. */
+    const changeMark = (run: () => void): Command => change(() => (run(), { cursor: at, selection: null, mark }));
+
+    /** Take the mark selected away (docs/spec/commands.md, 4.1); one that has to be there stays, and the member is told why. */
+    const takeAway = (taken: Mark): Command =>
+      change(() => {
+        const refusal = removeMark(doc, docToJson(doc), taken, hidden());
+        if (refusal === null) return { cursor: onNote(doc, settled(at)), selection: null };
+        hint(refusal);
+        return stay;
+      });
+
+    /** A change of whole beats (docs/spec/commands.md, 5.4), those of the mark selected when it is a change of that. */
+    const changeBeats = <D>(beatChange: BeatChange<D>): Command => {
+      if (mark !== null && changesMark(beatChange.field, mark)) return changeMark(() => changeBeatsOfMark(doc, docToJson(doc), mark, beatChange));
+      return selectionOrTarget(
         (selection) => changeBeatsOnSelection(doc, selection, at, beatChange),
         (cursor) => changeBeatAt(doc, cursor, beatChange),
       );
+    };
 
     /**
      * A technique (docs/spec/commands.md, 5.4): on every note of the selection, else on the notes of
-     * the cursor's line (`noteKeysAt`), where dead may make one.
+     * the cursor's line (`noteKeysAt`), where dead may make one; on those of the mark selected when
+     * it is of that technique.
      */
-    const toggleNotes = <D>(toggle: NoteToggle<D>): Command =>
-      selectionOrTarget(
+    const toggleNotes = <D>(toggle: NoteToggle<D>): Command => {
+      if (mark !== null && changesMark(toggle.field, mark)) return changeMark(() => toggleNotesOfMark(doc, docToJson(doc), mark, toggle));
+      return selectionOrTarget(
         (selection) => toggleOnSelection(doc, selection, at, toggle),
         (cursor) => {
           const keys = noteKeysAt(doc, cursor);
           return keys.length === 0 ? cursor : toggleKeysAt(doc, cursor, keys, toggle);
         },
       );
+    };
 
     /** A change of the pitch, the string or the spelling of notes; refused, the member is told why. */
     const moveNotes = (noteMove: NoteMove): Command =>
@@ -534,15 +570,36 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
       });
     };
 
+    /**
+     * To the mark after the one selected, or after the note the cursor is on (`by` 1), or before it
+     * (-1): those of a beat come after its note, and after the last of them the next beat.
+     */
+    const toMark = (by: 1 | -1): Command => ({
+      changes: false,
+      run: () => {
+        const from = mark === null ? left() : { ...at, barId: mark.barId, voice: mark.voice, at: mark.at };
+        const marks = readMarks(docToJson(doc));
+        const select = (next: Mark): Outcome => ({ cursor: cursorOfMark(doc, next, from.line), selection: null, mark: next, input: { mode: "normal" } });
+        const own = marks.at(from);
+        const index = mark === null ? -1 : own.findIndex((each) => sameMark(each, mark));
+        const next = own[index + by];
+        if (next !== undefined) return select(next);
+        // Back from the first mark of a beat: its note.
+        const beat = by === -1 && mark !== null ? from : moveByBeat(doc, from, by);
+        const last = by === -1 && mark === null && !samePlace(beat, from) ? marks.at(beat).at(-1) : undefined;
+        if (last !== undefined) return select(last);
+        return { cursor: onNote(doc, beat), selection: null, mark: samePlace(beat, from) && by === 1 ? mark : null, input: { mode: "normal" } };
+      },
+    });
+
     /** Delete: in input mode it takes back the beat just written, and typing goes on from there. */
     const remove = (): Command =>
       change(() => {
         if (selected !== null) return { cursor: deleteSelection(doc, selected, at), selection: settleSelection(doc, selected) };
         // A line of a beat no note is on: nothing goes, and the cursor stays there.
         if (hasNotes(doc, target) && !onANote(doc, target)) return stay;
-        // All of a note typed over a barline, but not the rests one of drums goes on in.
-        const gone = beats().filter((beat) => hasNotes(doc, beat) === hasNotes(doc, target));
-        const [next = target] = doc.transact(() => gone.map((beat) => deleteAt(doc, beat)), LOCAL);
+        // All of a note typed over a barline.
+        const [next = target] = doc.transact(() => beats().map((beat) => deleteAt(doc, beat)), LOCAL);
         if (typed === null || typed.stays) return { cursor: landed(next), selection: null };
         return hasNotes(doc, next) ? marked(onNote(doc, next)) : { cursor: next, selection: null, typed: null };
       });
@@ -644,7 +701,7 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
           // Its ends are on beats, which may be in the other voice now, and other ones: the same time all the same.
           const inVoice = (end: string) => voiceKey(staffAndVoiceOf(end)[0], voice);
           const along = { ...selected, anchorVoice: inVoice(selected.anchorVoice), focusVoice: inVoice(selected.focusVoice) };
-          const again = [selected, along].find((each) => sameRange(selectionRange(doc, each), range));
+          const again = [selected, along].find((each) => settleSelection(doc, each) === each && sameRange(selectionRange(doc, each), range));
           if (again !== undefined || range === null) return { cursor, selection: again ?? settleSelection(doc, selected) };
           const over = settleSelection(doc, selectionOver(doc, along, range));
           return { cursor: over === null ? cursor : focusOf(doc, over, at, lines), selection: over };
@@ -668,7 +725,7 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
     const askForText: Command = {
       changes: false,
       leadsToChange: true,
-      run: () => ({ cursor: at, selection: selected }),
+      run: () => ({ cursor: at, selection: selected, mark }),
       after: () => {
         const text = textAt(doc, target);
         if (text !== null) askText({ cursor: target, text });
@@ -739,6 +796,10 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
         return extend("beat", (from) => moveToScoreEnd(doc, from));
       case "selectAll":
         return { changes: false, run: () => ({ cursor: left(), selection: selectAll(doc, hidden()) }) };
+      case "nextMark":
+        return toMark(1);
+      case "previousMark":
+        return toMark(-1);
       case "input":
         if (typing) return leaveInput();
         return {
@@ -785,11 +846,11 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
           (cursor) => addInterval(doc, cursor, action.interval),
         );
       case "tie":
-        return tie();
+        return mark?.kind === "tie" ? takeAway(mark) : tie();
       case "repeat":
         return repeat();
       case "delete":
-        return remove();
+        return mark === null ? remove() : takeAway(mark);
       case "up":
         return upOrDown(1);
       case "down":
@@ -842,7 +903,8 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
       case "dynamic":
         return changeBeats(setDynamic(action.dynamic));
       case "fermata":
-        return changeBeats(fermataToggle);
+        // One is written in every part it holds, those not shown too.
+        return mark?.kind === "fermata" ? takeAway(mark) : changeBeats(fermataToggle);
       case "hairpin":
         return changeBeats(hairpinToggle(action.hairpin));
       case "slur":

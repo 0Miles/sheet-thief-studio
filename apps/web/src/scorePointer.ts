@@ -1,9 +1,10 @@
 // The mouse on a score that has a cursor (docs/spec/views.md, 2.1), for the score's
-// page and the phrase editor alike. In normal mode a click selects: a note, a beat, with Shift from
-// the cursor up to there, where nothing is drawn the whole bar. In input mode it writes a note, with
+// page and the phrase editor alike. In normal mode a click selects: a note, a mark, a beat, with
+// Shift from the cursor up to there, where nothing is drawn the whole bar; a double click on a text
+// or a lyric opens its box. In input mode it writes a note, with
 // Shift over the chord there, and the note it would write is shown under the pointer.
 import type { EditorSession } from "@studio/score-editor";
-import { type Cursor, filledBeats, lengthOf, positionOf, type ScoreJSON, staffAndVoiceOf, voicesOffered } from "@studio/score-model";
+import { type Cursor, filledBeats, lengthOf, type Mark, positionOf, type ScoreJSON, staffAndVoiceOf, voicesOffered } from "@studio/score-model";
 import type { Hit, Rect, ScoreRenderer } from "@studio/score-render";
 import { type Ref, shallowRef } from "vue";
 
@@ -12,7 +13,7 @@ import { type NotePreview, previewOf } from "./notePreview";
 export interface ScorePointerOptions {
   /** None on a page that only plays. */
   session: () => EditorSession | undefined;
-  renderer: () => Pick<ScoreRenderer, "hitTest" | "boundsOf"> | undefined;
+  renderer: () => Pick<ScoreRenderer, "hitTest" | "markAt" | "boundsOf"> | undefined;
   score: Readonly<Ref<ScoreJSON | null>>;
   /** What scrolls, and what in it the score is drawn in. */
   scroller: Readonly<Ref<HTMLElement | undefined>>;
@@ -51,6 +52,12 @@ export function useScorePointer({ session, renderer, score, scroller, host, rese
     const hit = to.hitTest(x, y, { voice, grid });
     // Over a part that has one voice, whichever is typed in elsewhere.
     return hit !== null && voice === 1 && voicesOffered(kindOf(hit.cursor.partId)) === 1 ? to.hitTest(x, y, { voice: 0, grid }) : hit;
+  }
+
+  /** The mark under a point. */
+  function markUnder({ clientX, clientY }: Point): Mark | null {
+    const box = host.value?.getBoundingClientRect();
+    return (box && renderer()?.markAt(clientX - box.left, clientY - box.top)) ?? null;
   }
 
   /** On the score itself: not its scroll bar nor the room around the page, not a button on it. */
@@ -93,11 +100,27 @@ export function useScorePointer({ session, renderer, score, scroller, host, rese
     focusScore();
     const hit = hitAt(event);
     hidePreview();
-    if (hit === null) return;
+    if (on.input.mode === "normal" && !event.shiftKey && hit?.onNote !== true) {
+      const mark = markUnder(event);
+      if (mark !== null && on.selectMark(mark)) return;
+    }
+    if (hit === null) {
+      // Beside the staves: off the mark, and nowhere else.
+      if (on.mark !== null && on.cursor !== null && !event.shiftKey) on.moveTo(on.cursor);
+      return;
+    }
     if (on.input.mode === "input") on.placeNote(hit.cursor, { replace: event.shiftKey });
     else if (event.shiftKey) on.moveTo(hit.cursor, { extend: true });
     else on.moveTo(hit.cursor, { bar: hit.empty && !(score.value !== null && isPickupEnd(score.value, hit.cursor)) });
   }
 
-  return { preview, onPointerdown, onPointermove, hidePreview, updatePreview };
+  /** The second click of two, after `onPointerdown`: the mark there is the one selected. */
+  function onDblclick(event: MouseEvent): void {
+    const on = session();
+    const kind = on?.mark?.kind;
+    if ((kind !== "text" && kind !== "lyric") || !onScore(event) || markUnder(event)?.kind !== kind) return;
+    on!.run({ effect: kind === "text" ? "text" : "lyrics" });
+  }
+
+  return { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePreview };
 }

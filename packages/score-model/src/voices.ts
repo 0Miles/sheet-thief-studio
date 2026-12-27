@@ -238,7 +238,7 @@ function slotsIn(bar: TimedBar, voiceOf: (voice: string) => TimedBar | undefined
   if (firstSpans.length === 0) return [wholeBar(bar, voiceIndex === 0)];
   return filledSlots(bar, firstSpans).map((slot) => {
     // What the first voice has a tuplet in is plain time here: a tuplet is made in a voice, not taken from another.
-    const end = isPlain(slot.at) ? (tupletAt(firstSpans, slot.at, bar.room)?.end ?? slot.end) : slot.end;
+    const end = isPlain(slot.at) ? (tupletAt(firstSpans, slot.at)?.end ?? slot.end) : slot.end;
     return { at: slot.at, end, duration: lasting(slot.at, end, bar) ?? slot.duration, beat: undefined, drawn: false };
   });
 }

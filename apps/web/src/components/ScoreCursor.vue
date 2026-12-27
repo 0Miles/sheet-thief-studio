@@ -1,19 +1,24 @@
 <script setup lang="ts">
 // One's own cursor over a score, inside the page's overlay, an `<svg>` over the drawing. In normal
-// mode a box on the line it is on; in input mode brackets at its sides and a bar as tall as the
+// mode a box on the line it is on, pale while a mark is selected, which has boxes of its own; in input mode brackets at its sides and a bar as tall as the
 // staff behind it, so that the mode is told by shape too; pale where nothing is typed. And the note a
 // click would write, under the pointer. Strokes are drawn inside the boxes, which the page keeps out
 // of the reserved areas.
+import type { MarkKind } from "@studio/score-model";
 import type { Rect } from "@studio/score-render";
 import { computed } from "vue";
 
 import { LEDGER_REACH, type NotePreview } from "../notePreview";
+import { MARK_STROKE } from "../overlay";
 
 const props = defineProps<{
   /** Where the cursor is; null when it is not drawn. */
   rect: Rect | null;
   /** In input mode, the cursor as tall as its staff; null in normal mode. */
   staffRect: Rect | null;
+  /** Where the mark selected is, and what kind it is; none without one. */
+  marks?: readonly Rect[];
+  kind?: MarkKind | undefined;
   /** The read-only edit view's: nothing is typed there (docs/spec/views.md, section 4). */
   readOnly?: boolean;
   preview?: NotePreview | null;
@@ -39,7 +44,8 @@ const frame = computed(() => {
 <template>
   <g>
     <rect v-if="staffRect" data-input-cursor class="score-cursor__staff" :x="staffRect.x" :y="staffRect.y" :width="staffRect.width" :height="staffRect.height" />
-    <rect v-if="rect" data-cursor :class="['score-cursor', { 'score-cursor--read': readOnly, 'score-cursor--framed': frame }]" :x="rect.x" :y="rect.y" :width="rect.width" :height="rect.height" rx="2" />
+    <rect v-if="rect" data-cursor :class="['score-cursor', { 'score-cursor--read': readOnly || kind, 'score-cursor--framed': frame }]" :x="rect.x" :y="rect.y" :width="rect.width" :height="rect.height" rx="2" />
+    <rect v-for="(box, index) in marks" :key="index" :data-mark="kind" class="score-cursor__mark" :stroke-width="MARK_STROKE" :x="box.x" :y="box.y" :width="box.width" :height="box.height" rx="2" />
     <path v-if="frame" class="score-cursor__frame" :stroke-width="FRAME" :d="frame" />
     <g v-if="preview" data-note-preview class="score-cursor__note" :data-head="preview.head" :transform="`translate(${preview.x} ${preview.y}) scale(${preview.space})`">
       <line v-for="ledger in preview.ledgers" :key="ledger" :stroke-width="LINE" :x1="-LEDGER_REACH" :x2="LEDGER_REACH" :y1="(ledger - preview.y) / preview.space" :y2="(ledger - preview.y) / preview.space" />
@@ -63,6 +69,10 @@ const frame = computed(() => {
 .score-cursor--framed {
   fill: none;
 }
+.score-cursor__mark {
+  fill: rgba(37, 99, 235, 0.18);
+  stroke: rgba(37, 99, 235, 0.8);
+}
 .score-cursor__staff {
   fill: rgba(234, 88, 12, 0.16);
 }
@@ -84,6 +94,9 @@ const frame = computed(() => {
   stroke: none;
 }
 @media (forced-colors: active) {
+  .score-cursor__mark {
+    stroke: Highlight;
+  }
   .score-cursor__frame,
   .score-cursor__note {
     stroke: Highlight;

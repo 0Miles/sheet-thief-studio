@@ -711,7 +711,7 @@ test("bars with grace chords and septuplets start where they do without them: a 
   const barIds = insertBars(doc, { after: null, count: 3 });
   addPart(doc, { name: "Keys", kind: "pitched" });
   const json = docToJson(doc);
-  const septuplet = Array.from({ length: 7 }, (_, index) => beat(positionKey((UNITS / 7) * index), 60, { value: 4, tuplet: { actual: 7, normal: 4 } }));
+  const septuplet = Array.from({ length: 7 }, (_, index) => beat(positionKey((UNITS / 7) * index), 60, { value: 4, tuplet: { actual: 7, normal: 4, start: "0", end: "1" } }));
   json.parts[0]!.content[barIds[0]!] = { "0:0": [{ ...septuplet[0]!, ...grace("acciaccatura") }, ...septuplet.slice(1)] };
   json.parts[0]!.content[barIds[1]!] = { "0:0": [{ ...septuplet[0]!, ...grace("acciaccatura") }, ...septuplet.slice(1)] };
   const { score } = projectScore(json, settings);

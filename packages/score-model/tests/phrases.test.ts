@@ -9,6 +9,7 @@ import {
   type BeatJSON,
   blankFragment,
   docToJson,
+  type FilledBeat,
   type FragmentBeat,
   fragmentOfBars,
   fragmentSchema,
@@ -26,9 +27,23 @@ import {
   scoreSchema,
   scoreToFragment,
   SHORTEST,
-  withoutPosition,
+  type Tuplet,
 } from "../src/index";
 import { score } from "./arbitraries";
+
+/** A copy of a beat without where it stands, nor whether anybody wrote it. */
+function withoutPosition(beat: FilledBeat): FragmentBeat {
+  const copy: Partial<FilledBeat> = { ...beat };
+  delete copy.at;
+  delete copy.gap;
+  return copy as FragmentBeat;
+}
+
+/** `withoutPosition`, and without the time its tuplet says. */
+function music(beat: FilledBeat): object {
+  const { tuplet, ...copy } = withoutPosition(beat);
+  return tuplet === undefined ? copy : { ...copy, tuplet: { actual: tuplet.actual, normal: tuplet.normal } };
+}
 
 const GUITAR = [64, 59, 55, 50, 45, 40];
 
@@ -142,8 +157,8 @@ test("the voices of a range end where plain beats can start, no later than the r
 });
 
 test("the beats of a voice without positions stand one after the other from the start of the bar, past its end too", () => {
-  const beat = (value: 2 | 4 | 8, tuplet?: { actual: number; normal: number }) => ({ value, dots: 0 as const, ...(tuplet && { tuplet }), notes: {} });
-  const triplet = { actual: 3, normal: 2 };
+  const beat = (value: 2 | 4 | 8, tuplet?: Tuplet) => ({ value, dots: 0 as const, ...(tuplet && { tuplet }), notes: {} });
+  const triplet = { actual: 3, normal: 2, start: "1/4", end: "1/2" };
   const beats = [beat(4), beat(8, triplet), beat(8, triplet), beat(8, triplet), beat(2), beat(4), beat(4)];
   expect(inPlace(beats).map(({ at }) => at)).toEqual(["0", "1/4", "1/3", "5/12", "1/2", "1", "5/4"]);
   expect(inPlace(beats).map(withoutPosition)).toEqual(beats);
@@ -204,7 +219,7 @@ test("bars taken out of a score and made a score of their own keep their music, 
         const voices = made!.content[bar.id]!;
         expect(Object.keys(voices).sort()).toEqual(Object.keys(from).sort());
         for (const [voice, items] of Object.entries(from)) {
-          const packed = packedBeats(items, taken[index]!).map(withoutPosition);
+          const packed = packedBeats(items, taken[index]!);
           expect(voices[voice]).toEqual(inPlace(voices[voice]!.map(withoutPosition)));
           if (!inTime(items, packed)) {
             // No rests fill the time between these: every note is where it was all the same, to a 64th,
@@ -217,9 +232,8 @@ test("bars taken out of a score and made a score of their own keep their music, 
             }
             continue;
           }
-          expect(voices[voice]!.map(withoutPosition)).toEqual(packed);
-          expect(voices[voice]).toEqual(inPlace(packed));
-          expect(packed.filter((beat) => Object.keys(beat.notes).length > 0)).toEqual(items.map(withoutPosition).filter((beat) => Object.keys(beat.notes).length > 0));
+          expect(voices[voice]!.map(music)).toEqual(packed.map(music));
+          expect(packed.filter((beat) => Object.keys(beat.notes).length > 0)).toEqual(items.filter((beat) => Object.keys(beat.notes).length > 0));
         }
       });
 

@@ -18,6 +18,7 @@ import {
   type NoteJSON,
   SLIDE_INS,
   SLIDE_OUTS,
+  type VoiceAddress,
 } from "./schema";
 import { placedIn, selectedVoices } from "./selected";
 import { looseningTies, sameAfter, tiedWith } from "./ties";
@@ -269,22 +270,31 @@ export function toggleKeysAt<D>(doc: Y.Doc, cursor: Cursor, keys: readonly strin
  */
 export function toggleOnSelection<D>(doc: Y.Doc, selection: Selection, cursor: Cursor, toggle: NoteToggle<D>): Cursor {
   const drawn = readDrawn(doc);
-  const beats = selectedVoices(doc, drawn, selection)
-    .flatMap(placedIn)
+  toggleIn(doc, drawn, selectedVoices(doc, drawn, selection).flatMap(placedIn), toggle);
+  return cursor;
+}
+
+/** Change the notes of some beats that `of` keeps with a technique, one command, decided once from all of them (as `toggleOnSelection`): those a mark is on. */
+export function toggleNotesAt<D>(doc: Y.Doc, places: readonly (VoiceAddress & { at: string })[], toggle: NoteToggle<D>, of: (note: NoteSpot) => boolean): void {
+  const drawn = readDrawn(doc);
+  toggleIn(doc, drawn, places.flatMap((place) => drawn.at(place) ?? []), toggle, of);
+}
+
+function toggleIn<D>(doc: Y.Doc, drawn: Drawn, placed: readonly Placed[], toggle: NoteToggle<D>, of: (note: NoteSpot) => boolean = () => true): void {
+  const beats = placed
     .filter(({ bar }) => toggle.field === undefined || noteFieldFits(toggle.field, bar.reader.kind))
-    .map((placed) => ({ placed, notes: notesAt(placed) }))
+    .map((each) => ({ placed: each, notes: notesAt(each).filter(of) }))
     .filter(({ notes }) => notes.length > 0);
-  if (beats.length === 0) return cursor;
+  if (beats.length === 0) return;
   const decided = toggle.decide(beats.flatMap(({ notes }) => notes.map(({ seen }) => seen)));
-  const changes = beats.flatMap(({ placed, notes }) =>
-    notes.flatMap(({ map, key, stored }): NoteChange[] => {
+  const changes = beats.flatMap((beat) =>
+    beat.notes.flatMap(({ map, key, stored }): NoteChange[] => {
       const next = toggle.turn(stored, decided);
-      return next === stored ? [] : [{ map, key, next }, ...goingAlong(drawn, placed, { map, key, next })];
+      return next === stored ? [] : [{ map, key, next }, ...goingAlong(drawn, beat.placed, { map, key, next })];
     }),
   );
   // Only the notes that change are written: the change and its undo step hold just those.
-  writeNoteChanges(doc, changes, () => beats.forEach(({ placed }) => tidy(placed)));
-  return cursor;
+  writeNoteChanges(doc, changes, () => beats.forEach((beat) => tidy(beat.placed)));
 }
 
 /** The ties a press of T puts on (`on`) or takes off, and the notes that hold them: those gone on to. */

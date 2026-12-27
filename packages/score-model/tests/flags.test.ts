@@ -145,7 +145,7 @@ test("a voice is overfull when a beat starts before the one before it ends, or g
   // Both, and more than once: one flag.
   expect(overfull(beat("0", 1), beat("1/4", 1), beat("1/2", 1))).toEqual([flag]);
   // Tuplets fill their bar exactly.
-  const triplet = (at: string): BeatJSON => ({ at, value: 2, dots: 0, tuplet: { actual: 3, normal: 2 }, notes: {} });
+  const triplet = (at: string): BeatJSON => ({ at, value: 2, dots: 0, tuplet: { actual: 3, normal: 2, start: "0", end: "1" }, notes: {} });
   const timeSig = { numerator: 4, denominator: 4 } as const;
   const inFour = score(guitar("g", { a: [triplet("0"), triplet("1/3"), triplet("2/3")] }));
   inFour.bars[0]!.timeSig = timeSig;

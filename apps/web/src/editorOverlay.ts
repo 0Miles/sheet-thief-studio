@@ -1,5 +1,5 @@
 // What is drawn over a score of where the member is, for the score's page and the phrase editor
-// alike: the cursor, in input mode the bar it stands in, the selection, the bars a structural command
+// alike: the cursor, in input mode the bar it stands in, the selection, the mark selected, the bars a structural command
 // works on, and the boxes typed in over the score. All out of the areas the renderer reserves
 // (docs/spec/views.md, section 9); drawn by ScoreCursor.vue and the page.
 import type { EditorSession, TextRequest } from "@studio/score-editor";
@@ -7,13 +7,13 @@ import type { Rect, ScoreRenderer } from "@studio/score-render";
 import { type Ref, ref, shallowRef } from "vue";
 
 import { useLyricEntry } from "./lyricEntry";
-import { clearOf, entryRect, type Span, structuralEnds, structureBoxesOf } from "./overlay";
+import { clearOf, entryRect, markBoxesOf, type Span, structuralEnds, structureBoxesOf } from "./overlay";
 import { selectionBoxes } from "./presence";
 
 export interface EditorOverlayOptions {
   /** None on a page that only plays: nothing is drawn. */
   session: () => EditorSession | undefined;
-  renderer: () => Pick<ScoreRenderer, "boundsOf" | "boundsOfSelection" | "boundsOfBars"> | undefined;
+  renderer: () => Pick<ScoreRenderer, "boundsOf" | "boundsOfSelection" | "boundsOfBars" | "boundsOfMark"> | undefined;
   reserved: () => readonly Rect[];
   /** What scrolls the score. */
   scroller: Readonly<Ref<HTMLElement | undefined>>;
@@ -31,6 +31,8 @@ export function useEditorOverlay({ session, renderer, reserved, scroller, tell, 
   const staffRect = shallowRef<Rect | null>(null);
   /** Where the selection is drawn: a box for each system it is on. */
   const selectionRects = shallowRef<Rect[]>([]);
+  /** Where the mark selected is drawn; none without one. */
+  const markRects = shallowRef<Rect[]>([]);
   /** Where the bars a structural command works on are drawn, dashed over every part. */
   const structureRects = shallowRef<Rect[]>([]);
   /** The box the text of a beat is typed in, while it is open: what it asked for and where it is. */
@@ -44,7 +46,7 @@ export function useEditorOverlay({ session, renderer, reserved, scroller, tell, 
   function place(): void {
     const [on, to] = [session(), renderer()];
     if (on === undefined || to === undefined) return;
-    const { cursor, selection } = on;
+    const { cursor, selection, mark } = on;
     const rect = cursor && to.boundsOf(cursor, { placing: on.input.mode === "input" });
     cursorRect.value = rect && clearOf(rect, reserved());
     const [staff] =
@@ -53,8 +55,20 @@ export function useEditorOverlay({ session, renderer, reserved, scroller, tell, 
         : [];
     staffRect.value = rect && staff ? clearOf({ ...rect, y: staff.y, height: staff.height }, reserved()) : null;
     selectionRects.value = selection === null ? [] : selectionBoxes(to, selection, reserved());
+    markRects.value = mark === null ? [] : markBoxesOf(to, mark, reserved());
     structureRects.value = structureBoxesOf(to, structuralEnds(selection, cursor, inBarSection.value), reserved());
     lyrics.place();
+  }
+
+  /**
+   * What is to be in sight: the cursor; with a mark selected the mark, which may be drawn far from
+   * it (a key signature on each system). None when a piece of the mark is.
+   */
+  function shownRect(): Rect | null {
+    const [first] = markRects.value;
+    if (first === undefined) return cursorRect.value;
+    const { scrollTop = 0, clientHeight = 0 } = scroller.value ?? {};
+    return markRects.value.some(({ y, height }) => y >= scrollTop && y + height <= scrollTop + clientHeight) ? null : first;
   }
 
   /** The keyboard came into the properties panel, or left it (`focusin`, `focusout`), or the panel closed under it (none). */
@@ -86,5 +100,5 @@ export function useEditorOverlay({ session, renderer, reserved, scroller, tell, 
     lyrics.drop();
   }
 
-  return { cursorRect, staffRect, selectionRects, structureRects, textEntry, lyrics, place, onPropertiesFocus, openText, closeText, dropEntries };
+  return { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, lyrics, place, shownRect, onPropertiesFocus, openText, closeText, dropEntries };
 }

@@ -1,10 +1,11 @@
 // The beats of a voice of a bar one after the other with no time left out, as a fragment holds them
 // (phrases.ts, ranges.ts): where they stand there is told by their lengths alone. The model's own.
+import { grouped } from "./grouping";
 import { entriesOf } from "./overwrite";
 import type { FragmentBeat } from "./phrases";
-import { barLength, isPlain, lengthOf, positionKey, positionOf, SHORTEST, splitLength } from "./positions";
+import { isPlain, lengthOf, positionKey, positionOf, SHORTEST, splitLength } from "./positions";
 import type { PartKind, TimeSignature } from "./schema";
-import { endOfBeats, type FilledBeat, filledTime, fills, goesOnAt, packedBeats, type TimedBeat, timed, tupletsIn, withoutVoids } from "./timedVoice";
+import { endOfBeats, type FilledBeat, filledTime, fills, goesOnAt, movedBy, packedBeats, type TimedBeat, timed, tupletsIn, withoutVoids } from "./timedVoice";
 
 /** What a voice has between two positions it can be cut at, with none between them: a plain beat or rest, or a tuplet, or what a tuplet cut short keeps off the positions plain beats start at. */
 export interface Stretch {
@@ -15,12 +16,29 @@ export interface Stretch {
   whole: boolean;
 }
 
-/** A beat as a fragment holds it: a copy without where it stands, nor whether anybody wrote it. */
-export function withoutPosition(beat: FilledBeat): FragmentBeat {
+/** A copy of a beat without where it stands, nor whether anybody wrote it. */
+function withoutPosition(beat: FilledBeat): FragmentBeat {
   const copy: Partial<FilledBeat> = { ...beat };
   delete copy.at;
   delete copy.gap;
   return copy as FragmentBeat;
+}
+
+/**
+ * Beats that follow one another, in a bar or over several, as a fragment holds them: the time of
+ * their tuplets counts from its start. One that starts before the first beat, the rest of it left
+ * behind, is a tuplet of the beats it has there (`grouped`).
+ */
+export function asFragment(beats: readonly FilledBeat[]): FragmentBeat[] {
+  let played = 0;
+  return grouped(
+    beats.map((beat) => {
+      const copy = withoutPosition(beat);
+      if (copy.tuplet !== undefined) copy.tuplet = movedBy(copy.tuplet, played - (positionOf(beat.at) ?? 0));
+      played += lengthOf(beat);
+      return copy;
+    }),
+  );
 }
 
 /** A beat from one position to another, in its tuplet if it says one: tied beats when one does not last so long, as writing over a part of a beat leaves it (`entriesOf`). */
@@ -77,7 +95,7 @@ function evened(kind: PartKind, beats: readonly FilledBeat[], from: number, end:
 /** A voice of a bar as stretches, its rests among them, up to `length`; none of its beats is over another. */
 export function stretchesOf(kind: PartKind, beats: readonly TimedBeat[], timeSig: TimeSignature, length: number): Stretch[] {
   const filled = filledTime(beats, timeSig, 0, length);
-  const tuplets = tupletsIn(filled.map(timed), barLength(timeSig));
+  const tuplets = tupletsIn(filled.map(timed));
   const groups: { from: number; beats: FilledBeat[] }[] = [];
   for (const beat of filled) {
     const from = positionOf(beat.at) ?? 0;
@@ -108,5 +126,5 @@ export function beatsInTurn(kind: PartKind, stored: readonly TimedBeat[], bar: P
   const spans = beats.map(timed);
   const overlap = spans.some((span, index) => index > 0 && span.at < Math.max(...spans.slice(0, index).map(({ end }) => end)));
   const taken = overlap ? packedBeats(beats, bar) : stretchesOf(kind, beats, bar.timeSig, endOfBeats(beats)).flatMap((stretch) => stretch.beats);
-  return taken.map(withoutPosition);
+  return asFragment(taken);
 }

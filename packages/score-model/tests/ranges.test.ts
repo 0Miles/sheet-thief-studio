@@ -117,7 +117,7 @@ test("an edge inside a tuplet takes the whole tuplet with it", () => {
 
 test("a tuplet is pasted whole or not at all: not over a barline, nor inside another tuplet; what it is pasted into the middle of goes as a whole", () => {
   const { doc, at, shown } = editing();
-  const triplet = [1, 2, 3].map((each): FragmentBeat => ({ value: 8, dots: 0, tuplet: { actual: 3, normal: 2 }, notes: fret(each) }));
+  const triplet = [1, 2, 3].map((each): FragmentBeat => ({ value: 8, dots: 0, tuplet: { actual: 3, normal: 2, start: "0", end: "1/4" }, notes: fret(each) }));
   const range = guitarRange("1/4", triplet);
   accepted(pasteRange(doc, at("0"), range));
   expect(shown()).toBe("s1=1/8t s1=2/8t s1=3/8t _/4 _/2 | ");

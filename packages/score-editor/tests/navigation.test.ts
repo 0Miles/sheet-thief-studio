@@ -110,7 +110,7 @@ describe.each(PLATFORMS)("on %s", (platform) => {
     expect(placeOf(mine)).toBe("0/0:1 0:1/4");
     mine.type("Ctrl+Alt+1 Home Shift+→ Ctrl+Alt+2");
     expect([mine.shown(), second()]).toEqual(["_/2 E5/2 | ", "C5/4 D5/4 _/2 | "]);
-    expect(mine.selected()).toBe("0:0 – 0:1/4");
+    expect(mine.selected()).toBe("0/0:1 0:0 – 0/0:1 0:1/4");
     mine.type("↑");
     expect(second()).toBe("C#5/4 D#5/4 _/2 | ");
     mine.type("Ctrl+Z Ctrl+Z");
@@ -122,6 +122,10 @@ describe.each(PLATFORMS)("on %s", (platform) => {
     const longer = member({ platform, parts: ["pitched"], given: "C5/4 D5/4 E5/8" });
     longer.type("→ Shift+→ Ctrl+Alt+2");
     expect(longer.selected()).toBe("0/0:1 0:1/4 – 0/0:1 0:1/2");
+    // And so with all of a bar, which leaves nothing behind.
+    const all = member({ platform, parts: ["pitched"], given: "C5/2 D5/2" });
+    all.type("Shift+→ Ctrl+Alt+2");
+    expect(all.selected()).toBe("0/0:1 0:0 – 0/0:1 0:1/2");
   });
 
   test("a fretted part has one voice: Ctrl+Alt+2 moves nothing and the member is told, and the selection stays with either key", () => {

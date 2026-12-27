@@ -287,7 +287,7 @@ Studio 的 server 另外用 `interrupted`：server 重新啟動時，殘留的�
 | 小節的 `timeSignature`（`null` 時沿用前一個；第一個用整首的） | `bars[].timeSig` |
 | `beats` | `voices["0:0"]` |
 | `units` | `value` 與 `dots`：1 → 32、2 → 16、3 → 16 加 1 個附點、4 → 8、6 → 8 加 1、7 → 8 加 2、8 → 4、12 → 4 加 1、14 → 4 加 2、16 → 2、24 → 2 加 1、28 → 2 加 2、32 → 1、48 → 1 加 1（補充：契約只接受這些值） |
-| `tuplet: true` | `tuplet: { actual: 3, normal: 2 }` |
+| `tuplet: true` | `tuplet: { actual: 3, normal: 2 }`；哪些拍點是一組由片段的 zod schema 推出（[`phrases.md`](phrases.md) 第 1 節），存進那一列的帶著 `start`、`end` |
 | `string`、`fret` | 音符鍵 `s<string>`、`fret`；`dead` 時不寫 `fret` |
 | `dead`、`ghost`、`tie`、`vibrato`、`staccato`、`letRing`、`palmMute` | 同名欄位（`true` 才寫） |
 | `tapped` | `tap` |

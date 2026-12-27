@@ -70,10 +70,10 @@ export function looseningTiesOver(doc: Y.Doc, barIds: readonly string[], change:
   loosening(doc, (drawn) => barIds.flatMap((barId) => voices.flatMap((voice) => tiedFrom(drawn, { ...voice, barId }, Infinity))), change);
 }
 
-/** Take the ties off the notes at the start of bars of a voice that go on from nothing before them, in the transaction of the command that put them there. */
-export function dropLooseTies(doc: Y.Doc, address: Omit<VoiceAddress, "barId">, barIds: readonly string[]): void {
+/** Take the ties off the notes at some places that go on from nothing before them, in the transaction of the command that put them there. */
+export function dropLooseTies(doc: Y.Doc, places: readonly (VoiceAddress & { at: string })[]): void {
   const drawn = readDrawn(doc);
-  const notes = barIds.flatMap((barId) => notesAt(drawn.at({ ...address, barId, at: "0" })));
+  const notes = places.flatMap((place) => notesAt(drawn.at(place)));
   const loose = notes.filter((note) => note.seen.tie === true && noteBefore(drawn, note) === undefined);
   writeNoteChanges(doc, loose.map(({ map, key, stored }) => ({ map, key, next: withoutFields(stored, ["tie"]) })));
 }

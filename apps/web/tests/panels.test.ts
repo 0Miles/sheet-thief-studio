@@ -1,7 +1,7 @@
 // The palette and the properties panel (src/components/PalettePanel.vue, PropertiesPanel.vue): what
 // they offer for what is selected, what each press runs or tells the page, and their fields.
 import type { EditorAction, KeyPlatform } from "@studio/score-editor";
-import { type BeatJSON, type Cursor, DYNAMICS, type NoteJSON, type PartJSON, type PartKind, type ScoreJSON, type Selection } from "@studio/score-model";
+import { type BeatJSON, type Cursor, DYNAMICS, type Mark, type NoteJSON, type PartJSON, type PartKind, type ScoreJSON, type Selection } from "@studio/score-model";
 import { afterEach, expect, test } from "vitest";
 import { type Component, createApp, h, nextTick, shallowReactive } from "vue";
 
@@ -268,7 +268,7 @@ const BEAT_ROWS = ["values", "dots", "dynamics", "fermata", "lines", "graces"];
 test("the properties panel has the rows the kind of part selected can hold", () => {
   expect(properties(onString({ fret: 3 })).rows()).toEqual(["string", "ties", "articulations", "techniques", "slideOuts", "slideIns", "harmonics", "bends", ...BEAT_ROWS, "strokes"]);
   expect(properties(onStaff()).rows()).toEqual(["pitch", "accidentals", "ties", "articulations", ...BEAT_ROWS]);
-  expect(properties(chosen("percussion", [{ notes: { p38: {} } }], { line: 3 })).rows()).toEqual(["articulations", "techniques", ...BEAT_ROWS]);
+  expect(properties(chosen("percussion", [{ notes: { p38: {} } }], { line: 3 })).rows()).toEqual(["ties", "articulations", "techniques", ...BEAT_ROWS]);
 });
 
 test("the note is named by its string, its pitch or its drum piece; several by how many they are", () => {
@@ -341,7 +341,7 @@ test("values that differ between the beats selected are said to, with none of th
 });
 
 test("the tuplet of the beat is told, and taken away", () => {
-  const { one, told } = properties(onString({ fret: 1 }, { value: 8, tuplet: { actual: 3, normal: 2 } }));
+  const { one, told } = properties(onString({ fret: 1 }, { value: 8, tuplet: { actual: 3, normal: 2, start: "0", end: "1/4" } }));
   expect(one('[data-properties-row="tuplet"]')!.textContent).toContain(strings.properties.tupletOf(3, 2));
   one("[data-remove-tuplet]")!.click();
   expect(ran(told)).toEqual([{ effect: "removeTuplet" }]);
@@ -378,7 +378,7 @@ test("a lyric is asked for on a note of a staff only; none is told as null, and 
 });
 
 test("a button that goes with what it takes away leaves the keyboard at the name of its section", async () => {
-  const triplet = properties(onString({ fret: 1 }, { value: 8, tuplet: { actual: 3, normal: 2 } }));
+  const triplet = properties(onString({ fret: 1 }, { value: 8, tuplet: { actual: 3, normal: 2, start: "0", end: "1/4" } }));
   triplet.one("[data-remove-tuplet]")!.focus();
   triplet.props.selected = onString({ fret: 1 });
   await nextTick();
@@ -448,4 +448,29 @@ test("a key is told in the tooltip of the panel's buttons too", () => {
   const { tile } = properties(onStaff(), { keyOf });
   expect(tile("octaveUp").title).toContain("Ctrl+↑");
   expect(tile("octaveDown").title).not.toContain("Ctrl");
+});
+
+test("the section the mark selected is changed in is opened and brought in sight, one the member folds after stays folded; a clef has none", async () => {
+  const shown: (string | undefined)[] = [];
+  // jsdom scrolls nothing.
+  HTMLElement.prototype.scrollIntoView = function () {
+    shown.push(this.dataset.propertiesSection);
+  };
+  const { props, host } = properties(onStaff({ accent: true }, { dynamic: "p" }));
+  const section = (id: string) => host.querySelector<HTMLDetailsElement>(`[data-properties-section="${id}"]`)!;
+  const mark = (kind: Mark["kind"]): Mark => ({ partId: "part", barId: "bar", voice: "0:0", at: "0", kind });
+  for (const [kind, id] of [["accent", "note"], ["dynamic", "beat"], ["tempo", "bar"]] as const) {
+    section(id).open = false;
+    section(id).dispatchEvent(new Event("toggle"));
+    await nextTick();
+    expect(section(id).open).toBe(false);
+    props.mark = mark(kind);
+    await nextTick();
+    await nextTick();
+    expect(section(id).open).toBe(true);
+  }
+  props.mark = mark("clef");
+  await nextTick();
+  await nextTick();
+  expect(shown).toEqual(["note", "beat", "bar"]);
 });

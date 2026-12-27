@@ -32,7 +32,7 @@ import {
   splitLength,
   staffAndVoiceOf,
   stringOfNoteKey,
-  type Tuplet,
+  type TupletRatio,
   voiceKey,
 } from "@studio/score-model";
 
@@ -70,7 +70,8 @@ export interface SelectedBeats {
   place: BeatPlace | undefined;
   value: NoteValue | Mixed;
   dots: 0 | 1 | 2 | Mixed;
-  tuplet: Common<Tuplet>;
+  /** Its ratio only: two tuplets of one kind read as one. */
+  tuplet: Common<TupletRatio>;
   /** Every one of them is a rest. */
   rest: boolean;
   /** The text of several beats can read as `MIXED` by chance: ask for it of one beat only. */
@@ -238,7 +239,7 @@ function beatsOf(shown: readonly Shown[]): SelectedBeats | null {
     value: commonOf(shown.map(({ beat }) => beat.value)) ?? first.beat.value,
     // As the dots' own command goes: it takes them off when all the beats written have them.
     dots: commonOf(marked.map(({ beat }) => beat.dots)) ?? first.beat.dots,
-    tuplet: commonOf(shown.map(({ beat }) => beat.tuplet)),
+    tuplet: commonOf(shown.map(({ beat: { tuplet } }) => tuplet && { actual: tuplet.actual, normal: tuplet.normal })),
     rest: sounding.length === 0,
     fields: {
       stroke: over("stroke"),

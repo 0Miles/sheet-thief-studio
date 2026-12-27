@@ -1,0 +1,238 @@
+// Which mark is drawn where (docs/spec/views.md, 2.2), with the real alphaTab, laid out and
+// painted without a browser. What src/marks.ts reads of its layout is not in its types: every kind
+// of mark is found here, so that an alphaTab that has it otherwise fails.
+import * as alphaTab from "@coderline/alphatab";
+import { type BeatJSON, type Mark, type MarkKind, type NoteJSON, type PartKind, readMarks, sameMark, SCHEMA_VERSION, type ScoreJSON, voiceKeys } from "@studio/score-model";
+import { expect, test } from "vitest";
+
+import type { PartShape } from "../src/geometry";
+import { type DrawnMarks, drawnMarks, type LaidOut } from "../src/marks";
+import { projectScore } from "../src/projection";
+import { beat, EVERY_MARK as EVERY, type Fields, n, on } from "./fixtures/everyMark";
+
+/** A slur, a fall and a let ring from bar `from` to bar `to` of a score of long bars. */
+function long(count: number, from: number, to: number): ScoreJSON {
+  const ids = Array.from({ length: count }, (_, index) => `b${index}`);
+  const eighths = (notes: () => BeatJSON["notes"], more: Fields): BeatJSON[] => ["0", "1/8", "1/4", "3/8", "1/2", "5/8", "3/4", "7/8"].map((at) => beat(at, notes(), { value: 8, ...more }));
+  const within = (index: number) => index >= from && index <= to;
+  const part = { capo: 0, program: 0 } as const;
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    title: "Long",
+    bars: ids.map((id, index) => ({ id, timeSig: { numerator: 4, denominator: 4 }, ...(index === 0 && { keySig: { fifths: 1, mode: "major" as const } }) })),
+    parts: [
+      { ...part, id: "voice", name: "Voice", kind: "pitched", tuning: [], staves: [{ clef: "treble" }], content: Object.fromEntries(ids.map((id, index) => [id, { "0:0": eighths(() => n(72), within(index) ? { slur: true, hairpin: "decrescendo" } : {}) }])) },
+      { ...part, id: "guitar", name: "Guitar", kind: "fretted", tuning: [64, 59, 55, 50, 45, 40], staves: [{ clef: "tab" }], content: Object.fromEntries(ids.map((id, index) => [id, { "0:0": eighths(() => on(5, within(index) ? { letRing: true } : {}), {}) }])) },
+    ],
+  };
+}
+
+function layOut(json: ScoreJSON, { width = 1200, scale = 1, shown = json.parts.map(({ id }) => id) }: { width?: number; scale?: number; shown?: string[] } = {}) {
+  const settings = new alphaTab.Settings();
+  settings.core.engine = "svg";
+  settings.core.includeNoteBounds = true;
+  settings.display.layoutMode = alphaTab.LayoutMode.Page;
+  settings.display.scale = scale;
+  settings.notation.rhythmMode = alphaTab.TabRhythmMode.ShowWithBars;
+  const projection = projectScore(json, settings);
+  const renderer = new alphaTab.rendering.ScoreRenderer(settings);
+  renderer.width = width;
+  const pages: string[] = [];
+  renderer.partialLayoutFinished.on(({ id }) => pages.push(id));
+  renderer.renderScore(
+    projection.score,
+    shown.map((id) => projection.partIndex.get(id)!),
+  );
+  const parts = new Map<string, PartShape>(json.parts.map((part) => [part.id, { kind: part.kind, strings: part.tuning.length }]));
+  return { renderer, pages, layout: (renderer as unknown as LaidOut).layout, marks: drawnMarks(renderer as unknown as LaidOut, projection, parts) };
+}
+
+/** The marks of a score that start in it, part after part. */
+function marksOf(json: ScoreJSON, partIds = json.parts.map(({ id }) => id)): Mark[] {
+  const marks = readMarks(json);
+  const { bars, parts } = json;
+  const all = parts
+    .filter(({ id }) => partIds.includes(id))
+    .flatMap((part) =>
+      voiceKeys(part.staves.length).flatMap((voice) =>
+        bars.flatMap(({ id: barId, timeSig: { numerator, denominator } }) => {
+          const places = new Set(["0", ...(part.content[barId]?.[voice] ?? []).map(({ at }) => at)]);
+          return voice.endsWith(":1") && !part.content[barId]?.[voice] ? [] : [...places].filter((at) => at !== `${numerator}/${denominator}`).flatMap((at) => marks.at({ partId: part.id, barId, voice, at }));
+        }),
+      ),
+    );
+  return all.filter((mark, index) => all.findIndex((each) => sameMark(each, mark)) === index);
+}
+
+const named = ({ kind, partId, barId, voice, at, key }: Mark) => [kind, partId, barId, voice, at, key ?? ""].join(" ");
+
+/** The marks `at` finds over a page, a point every `step` pixels of the boxes of some marks. */
+function clicked(marks: DrawnMarks, of: readonly Mark[], step = 1): Mark[] {
+  const found: Mark[] = [];
+  for (const mark of of) {
+    for (const { x, y, width, height } of marks.boundsOf(mark)) {
+      for (let atX = x; atX <= x + width; atX += Math.max(step, width / 12)) {
+        for (let atY = y; atY <= y + height; atY += Math.max(step, height / 8)) {
+          const under = marks.at(atX, atY);
+          if (under !== null && !found.some((each) => sameMark(each, under))) found.push(under);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+test.each([1, 0.5, 2])("every mark of a score is found where it is drawn, and none that is not there (scale %f)", (scale) => {
+  const { marks } = layOut(EVERY, { scale });
+  const all = marksOf(EVERY);
+  expect(all.filter((mark) => marks.boundsOf(mark).length === 0).map(named)).toEqual([]);
+  const found = clicked(marks, all);
+  expect(found.filter((mark) => !all.some((each) => sameMark(each, mark))).map(named)).toEqual([]);
+  const missed = all.filter((mark) => !found.some((each) => sameMark(each, mark)));
+  // At half size, a dot too near to the slur over it to tell which is meant.
+  expect(missed.map(named)).toEqual(scale < 1 ? ["staccato voice b0 0:0 0 "] : []);
+  // Every kind but those of a note that is one of them (a dead one, a ghost note).
+  const kinds: MarkKind[] = ["clef", "section", "tempo", "keySig", "timeSig", "repeatStart", "voltas", "repeatEnd", "tuplet", "grace", "dynamic", "hairpin", "slur", "fermata", "text", "lyric", "stroke", "slap", "pop"];
+  const ofNotes: MarkKind[] = ["tie", "staccato", "tenuto", "accent", "marcato", "legato", "slideIn", "slideOut", "bend", "vibrato", "letRing", "palmMute", "harmonic", "tap"];
+  expect([...new Set(all.map(({ kind }) => kind))].sort()).toEqual([...kinds, ...ofNotes].sort());
+}, 60_000);
+
+test("a mark over several systems has a box on each, the whole of one it goes on over too, and is found on each; it ends where it ends", () => {
+  const json = long(10, 1, 7);
+  const { layout, marks } = layOut(json, { width: 500 });
+  const bars = layout.systems.map(({ allStaves }) => allStaves[0]!.barRenderers.map(({ bar }) => bar.index));
+  const systemsTo = (last: number) => bars.filter((each) => each.some((index) => index >= 1 && index <= last)).length;
+  expect(systemsTo(7)).toBeGreaterThan(3);
+  const ofBar = (kind: MarkKind, partId: string, barId: string): Mark => ({ kind, partId, barId, voice: "0:0", at: "0" });
+  for (const [kind, partId] of [["slur", "voice"], ["hairpin", "voice"], ["letRing", "guitar"]] as const) {
+    // A slur ends on the note after its last beat.
+    const crossed = systemsTo(kind === "slur" ? 8 : 7);
+    const mark = ofBar(kind, partId, "b1");
+    expect(marks.boundsOf(mark), kind).toHaveLength(crossed);
+    // Asked for from any of its beats.
+    expect(marks.boundsOf(ofBar(kind, partId, "b5"))).toEqual(marks.boundsOf(mark));
+    expect(clicked(marks, [mark]).filter((each) => each.kind === kind)).toEqual([mark]);
+    // Each piece by itself leads to all of it.
+    for (const { x, y, width, height } of marks.boundsOf(mark)) {
+      const under = Array.from({ length: 200 }, (_, step) => marks.at(x + width * ((step % 20) / 20), y + height * (Math.floor(step / 20) / 10)));
+      expect(under.filter((each) => each?.kind === kind)[0]).toEqual(mark);
+    }
+  }
+  // The key is drawn anew on every system: always that of the bar it is written on.
+  expect(marks.boundsOf(ofBar("keySig", "voice", "b0"))).toHaveLength(layout.systems.length);
+});
+
+test("a dynamic written on a rest is found on the note it is drawn on; what a point is under but not on is not found", () => {
+  const { marks } = layOut(EVERY);
+  const [dynamic] = marks.boundsOf({ kind: "dynamic", partId: "voice", barId: "b1", voice: "0:0", at: "0" });
+  expect(marks.at(dynamic!.x + dynamic!.width / 2, dynamic!.y + dynamic!.height / 2)).toMatchObject({ kind: "dynamic", barId: "b1", at: "0" });
+  // Under the arc of a long slur, where the notes are.
+  const { marks: ofLong } = layOut(long(2, 0, 0));
+  const slur = ofLong.boundsOf({ kind: "slur", partId: "voice", barId: "b0", voice: "0:0", at: "0" })[0]!;
+  expect(ofLong.at(slur.x + slur.width / 2, slur.y + slur.height + 8)).toBeNull();
+  expect(ofLong.at(-50, 100)).toBeNull();
+  expect(ofLong.at(100, 100_000)).toBeNull();
+});
+
+const GRACE: Record<PartKind, BeatJSON["notes"]> = { fretted: on(3, {}, 1), percussion: { p38: {} }, pitched: n(72) };
+
+/** A guitar, drums and a voice, two voices each, with marks put on anything at random. */
+function scattered(seed: number): ScoreJSON {
+  let state = seed;
+  const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const pick = <T>(all: readonly T[]): T => all[Math.floor(random() * all.length)]!;
+  const maybe = <T extends object>(chance: number, fields: T): Partial<T> => (random() < chance ? fields : {});
+  const ids = ["b0", "b1", "b2", "b3"];
+  const noteOf = (kind: PartKind): NoteJSON => ({
+    ...maybe(0.3, { tie: true }),
+    ...maybe(0.1, { accent: true }),
+    ...maybe(0.1, { staccato: true }),
+    ...(kind === "fretted" && {
+      ...maybe(0.3, { legato: true }),
+      ...maybe(0.15, { slideOut: pick(["legato", "shift", "outUp", "outDown"] as const) }),
+      ...maybe(0.1, { slideIn: pick(["inBelow", "inAbove"] as const) }),
+      ...maybe(0.2, { bend: { type: pick(["bend", "bendRelease", "preBend", "preBendRelease"] as const), semitones: 2 } }),
+      ...maybe(0.3, { vibrato: true }),
+      ...maybe(0.3, { letRing: true }),
+      ...maybe(0.3, { palmMute: true }),
+      ...maybe(0.2, { harmonic: pick(["natural", "pinch"] as const) }),
+      ...maybe(0.1, { tap: true }),
+    }),
+  });
+  const notesOf = (kind: PartKind): BeatJSON["notes"] => {
+    const keys = { fretted: ["s1", "s2", "s5"], percussion: ["p38", "p42"], pitched: ["n72", "n76"] }[kind].filter(() => random() < 0.45);
+    return Object.fromEntries(keys.map((key) => [key, { ...(kind === "fretted" && { fret: pick([5, 7]) }), ...(kind === "pitched" && { spell: key === "n72" ? "C" : "E" }), ...noteOf(kind) }]));
+  };
+  const beatsOf = (kind: PartKind): BeatJSON[] =>
+    (random() < 0.5 ? ["0", "1/4", "1/2", "3/4"] : ["0", "1/8", "1/4", "1/2", "3/4"]).flatMap((at, index, all): BeatJSON[] => {
+      if (random() < 0.15) return [];
+      const notes = notesOf(kind);
+      const strikes = Object.keys(notes).length > 0;
+      return [beat(at, notes, {
+        value: all.length === 5 && index < 2 ? 8 : 4,
+        ...maybe(0.25, { dynamic: pick(["p", "f"] as const) }),
+        ...maybe(0.3, { hairpin: pick(["crescendo", "decrescendo"] as const) }),
+        ...maybe(0.2, { fermata: true }),
+        ...maybe(0.1, { text: "a" }),
+        ...maybe(0.3, { slur: true }),
+        ...(kind === "pitched" && maybe(0.2, { lyric: pick(["la", ""]) })),
+        ...(strikes && kind === "fretted" && maybe(0.1, { stroke: pick(["down", "up"] as const) })),
+        ...(strikes && kind === "fretted" && maybe(0.2, pick([{ slap: true }, { pop: true }]))),
+        ...(strikes && maybe(0.15, { grace: { type: pick(["acciaccatura", "appoggiatura"] as const), notes: GRACE[kind] } })),
+      })];
+    });
+  const content = (kind: PartKind) => Object.fromEntries(ids.map((barId) => [barId, { "0:0": beatsOf(kind), ...(random() < 0.5 && { "0:1": beatsOf(kind) }) }]));
+  const part = { capo: 0, program: 0 } as const;
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    title: "Scattered",
+    bars: ids.map((id) => ({ id, timeSig: { numerator: 4, denominator: 4 } })),
+    parts: [
+      { ...part, id: "guitar", name: "Guitar", kind: "fretted", tuning: [64, 59, 55, 50, 45, 40], staves: [{ clef: "tab" }], content: content("fretted") },
+      { ...part, id: "drums", name: "Drums", kind: "percussion", tuning: [], staves: [{ clef: "neutral" }], content: content("percussion") },
+      { ...part, id: "voice", name: "Voice", kind: "pitched", tuning: [], staves: [{ clef: "treble" }], content: content("pitched") },
+    ],
+  };
+}
+
+test("wherever marks are written, those the score says it has are those drawn", () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const json = scattered(seed);
+    const { marks } = layOut(json);
+    expect(marksOf(json).filter((mark) => marks.boundsOf(mark).length === 0).map(named), `seed ${seed}`).toEqual([]);
+  }
+}, 120_000);
+
+test("two brackets drawn one over the other are the first voice's, wherever a point is on them", () => {
+  const json = structuredClone(EVERY);
+  const three = (string: number): BeatJSON[] => ["0", "1/12", "1/6"].map((at) => beat(at, on(5, {}, string), { value: 8, tuplet: { actual: 3, normal: 2, start: "0", end: "1/4" } }));
+  json.parts[0]!.content.b6 = { "0:0": three(1), "0:1": three(5) };
+  const { marks } = layOut(json);
+  const first: Mark = { kind: "tuplet", partId: "guitar", barId: "b6", voice: "0:0", at: "0" };
+  expect(marks.boundsOf({ ...first, voice: "0:1" })).toEqual(marks.boundsOf(first));
+  expect(clicked(marks, [first]).filter(({ kind }) => kind === "tuplet")).toEqual([first]);
+});
+
+test("only what is drawn is found: not the marks of a part that is not shown, nor one that is gone", () => {
+  const { marks } = layOut(EVERY, { shown: ["voice", "keys"] });
+  expect(marks.boundsOf({ kind: "text", partId: "guitar", barId: "b0", voice: "0:0", at: "0" })).toEqual([]);
+  expect(marksOf(EVERY, ["voice", "keys"]).filter((mark) => marks.boundsOf(mark).length === 0).map(named)).toEqual([]);
+  expect(marks.boundsOf({ kind: "text", partId: "voice", barId: "b0", voice: "0:0", at: "1/4" })).toEqual([]);
+  expect(marks.boundsOf({ kind: "text", partId: "voice", barId: "gone", voice: "0:0", at: "0" })).toEqual([]);
+});
+
+test("looking for the marks leaves alphaTab's drawing as it was", () => {
+  const { renderer, pages, marks } = layOut(EVERY);
+  /** The pieces of the page painted anew, as laid out, but for alphaTab's own sign, whose outline is another each time. */
+  const painted = () => {
+    const pieces: unknown[] = [];
+    const stop = renderer.partialRenderFinished.on((result) => pieces.push(result.renderResult));
+    for (const id of pages) renderer.renderResult(id);
+    stop();
+    return pieces.join("").replace(/<path[^>]*fill="[^"]*"[^>]*>/g, "");
+  };
+  const before = painted();
+  expect(before.length).toBeGreaterThan(10_000);
+  for (const mark of marksOf(EVERY)) marks.boundsOf(mark);
+  expect(painted()).toBe(before);
+});

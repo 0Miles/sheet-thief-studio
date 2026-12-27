@@ -336,7 +336,7 @@ describe("MIDI export", () => {
 
 const C4 = { numerator: 4, denominator: 4 } as const;
 const C3 = { numerator: 3, denominator: 4 } as const;
-const t3 = { actual: 3, normal: 2 } as const;
+const t3 = { actual: 3, normal: 2, start: "3/4", end: "1" } as const;
 
 const GP5_EXPECTED = {
   schemaVersion: SCHEMA_VERSION,
@@ -472,9 +472,9 @@ const XML_EXPECTED = {
         },
         "bar 3": {
           "0:0": [
-            { at: "0", value: 8, dots: 0, tuplet: t3, notes: { n74: { spell: "D" } } },
-            { at: "1/12", value: 8, dots: 0, tuplet: t3, notes: { n72: { spell: "C" } } },
-            { at: "1/6", value: 8, dots: 0, tuplet: t3, notes: { n71: { spell: "B" } } },
+            { at: "0", value: 8, dots: 0, tuplet: { ...t3, start: "0", end: "1/4" }, notes: { n74: { spell: "D" } } },
+            { at: "1/12", value: 8, dots: 0, tuplet: { ...t3, start: "0", end: "1/4" }, notes: { n72: { spell: "C" } } },
+            { at: "1/6", value: 8, dots: 0, tuplet: { ...t3, start: "0", end: "1/4" }, notes: { n71: { spell: "B" } } },
             { at: "3/8", value: 4, dots: 1, notes: { n67: { spell: "G" } } },
             { at: "3/4", value: 4, dots: 0, notes: { n69: { spell: "A" } } },
           ],

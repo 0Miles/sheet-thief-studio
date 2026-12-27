@@ -4,6 +4,7 @@
 import { expect, type Page, test } from "./test";
 import type { BeatJSON, ScoreJSON } from "@studio/score-model";
 
+import { strings } from "../src/strings";
 import { ADMIN, EDITOR } from "./environment";
 import { allFull, beatsIn, cursorBox, cursorOf, loggedIn, middleOf, openScore, pageErrors, press, scoreOf, seedScore, startInput, synced, typeBeats, written } from "./pages";
 
@@ -90,6 +91,30 @@ test("two members typing in the two halves of one bar at the same time keep ever
   expect(run(redone, "s6")).toEqual(annaRun);
   expect(run(redone, "s1")).toEqual(benRun.slice(0, -1));
 
+  expect(errors.flat()).toEqual([]);
+});
+
+test("a bar appended stays when that is undone once the other member wrote in it, and the page says why", async ({ browser }) => {
+  const id = seedScore({ title: "留下的小節", owner: ADMIN.username, members: [{ username: EDITOR.username, role: "editor" }] });
+  const anna = await loggedIn(browser, ADMIN);
+  const ben = await loggedIn(browser, EDITOR);
+  const errors = [pageErrors(anna), pageErrors(ben)];
+  for (const page of [anna, ben]) await openScore(page, id);
+  const start = await settled([anna, ben]);
+
+  await press(anna, "Control+b");
+  const added = await settled([anna, ben]);
+  expect(added.bars).toHaveLength(start.bars.length + 1);
+  await press(ben, "Control+End", "7");
+  const written = await settled([anna, ben]);
+  expect(run(beatsIn(written, 0, start.bars.length), "s1")).toEqual([["0", 7]]);
+
+  await press(anna, "Control+z");
+  await expect(anna.locator(".score__notice")).toContainText(strings.score.hints.othersWrote);
+  expect(await settled([anna, ben])).toEqual(written);
+  // One that Ben wrote nothing in goes.
+  await press(anna, "Control+b", "Control+z");
+  expect((await settled([anna, ben])).bars).toHaveLength(written.bars.length);
   expect(errors.flat()).toEqual([]);
 });
 

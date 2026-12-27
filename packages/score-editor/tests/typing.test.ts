@@ -76,6 +76,16 @@ test("in normal mode as well, on the note selected, and on every note of a selec
   undoEach(all.session, all.shown, ["s1=5/4 s2=7+s3=8/4 _/2 | "]);
 });
 
+test("a first digit that changed nothing leaves the second a step of its own, not one with the step before", () => {
+  // A whole note goes to the end of the score, over a fret already that long.
+  const { type, shown, session } = member({ bars: 1, given: "r/2" });
+  type("→ N Shift+7 1");
+  expect(shown()).toBe("r/2 s1=1/2");
+  type("1 ~2");
+  expect(shown()).toBe("r/2 s1=12/2");
+  undoEach(session, shown, ["r/2 s1=1/2", "r/2 _/2"]);
+});
+
 test("4 then 5 is never 45: past the highest fret, the second digit is an entry of its own, and its own undo step", () => {
   const { type, shown, session } = member();
   type("N 4 ~5");

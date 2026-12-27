@@ -9,7 +9,7 @@ const GIVEN = { pitched: "C5/4 E5/8 C5+E5/8", grand: "C5/4 E5/8 C5+E5/8", frette
 
 /** What moves the cursor or selects, and changes nothing. */
 const MOVES = new Set<EditorAction["effect"]>([
-  ...(["nextBeat", "previousBeat", "nextBar", "previousBar", "barStart", "barEnd", "scoreStart", "scoreEnd", "noteAbove", "noteBelow", "voice", "escape"] as const),
+  ...(["nextBeat", "previousBeat", "nextBar", "previousBar", "barStart", "barEnd", "scoreStart", "scoreEnd", "noteAbove", "noteBelow", "nextMark", "previousMark", "voice", "escape"] as const),
   ...(["selectNextBeat", "selectPreviousBeat", "selectNextBar", "selectPreviousBar", "selectStaffAbove", "selectStaffBelow", "selectBarStart", "selectBarEnd", "selectScoreStart", "selectScoreEnd", "selectAll"] as const),
 ]);
 

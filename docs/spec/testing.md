@@ -106,7 +106,7 @@
 | 4 | alphaTab 匯入匯出的 round-trip | M5 第一張匯入匯出的票：GP5、GP7、MusicXML 的樣本「匯入 → `ScoreJSON` → 投影 → 匯出 → 再匯入」，斷言支援範圍內的內容不變，不支援的列進匯入報告（[`import-export.md`](import-export.md)） | 修正對照；做不到的列進報告 |
 | 5 | S2 重新量測 | 見第 4 節 | 只有證明是瓶頸才改成增量；在成員筆電上量是人工項目 |
 | 6 | M3 的游標幾何 | M3 的第一張票：兩個譜表、第二條聲線的游標定位，做法同 S3，並和 alphaTab 回報的音符頭位置比對（這兩種情況都沒有試過，`spike-report.md:215`） | 修正 `geometry.ts` 的公式 |
-| 7 | 刪除小節的復原行為 | vitest 鎖住「刪除當下的內容會回來、之後別人同時送到的不保證」，仿照 `packages/score-model/tests/coediting.test.ts` 的「undo takes back only what the member did」 | — |
+| 7 | 刪除小節的復原行為 | vitest 鎖住「刪除當下的內容會回來、之後別人同時送到的不會」（`packages/score-editor/tests/undoTogether.test.ts`） | — |
 | 8 | 聲道分配 | 用 `sound.test.ts` 的寫法，斷言 16 個聲部（其中 15 個非鼓）都拿到獨立的主聲道，鼓都在第 9 聲道 | — |
 | 9 | alphaTab 標記不被遮蓋 | e2e 在捲動位置 0 時，斷言所有疊層與 `reservedRects()` 不相交；包含編輯視圖、Read view、窄螢幕、樂句預覽 | 移開疊層，不是遮住標記 |
 
@@ -133,9 +133,12 @@
 - 遷移的兩面（[`schema.md`](schema.md) 第 10 節）。
 - 讀取時容錯：每一種讀不懂的節點都產生 `invalidContent`，`docToJson` 不丟例外（[`schema.md`](schema.md) 第 11 節）。
 - 兩人同時在同一小節的不同位置輸入，兩邊的拍點都在各自的位置（[`commands.md`](commands.md) 第 2、9 節；`packages/score-model/tests/coediting.test.ts`）。
-- 任何指令之後，自己的小節不重疊、不超出，存下的拍點與補上的休止剛好填滿小節（`packages/score-model/tests/invariants.test.ts`、`rangeInvariants.test.ts`，隨機的一連串指令）；隨機的一連串按鍵之後也是（`packages/score-editor/tests/random.test.ts`）。
+- 任何指令之後，自己的小節不重疊、不超出，存下的拍點與補上的休止剛好填滿小節（`packages/score-model/tests/invariants.test.ts`、`rangeInvariants.test.ts`，隨機的一連串指令）；隨機的一連串按鍵之後也是，兩位成員輪流操作與復原時也是（`packages/score-editor/tests/random.test.ts`）。
 - 鍵位表和綁定逐鍵一致，macOS 欄也是：測試直接讀 [`keymap.md`](keymap.md) 的表（1.3）。
 - 成員隱藏的聲部不會被選取範圍的動作改到（[`views.md`](views.md) 第 6 節；`packages/score-editor/tests/hidden.test.ts`）。
+- 每一種記號都找得到（[`views.md`](views.md) 2.2）。用同一份含有每種記號的團譜（`packages/score-render/tests/fixtures/everyMark.ts`）測兩次：
+  - `packages/score-render/tests/marks.test.ts` 用真的 alphaTab 排版（不需要瀏覽器）：從 JSON 列出的記號和找到的完全相同；窄頁時跨行的線條在每個 system 都有一段；記號散在各處的隨機譜（休止、裝飾音、兩條聲線都有），列出的也就是畫出來的；找過之後再畫一次，畫出來的一樣。這裡讀的是 alphaTab 沒有公開的版面物件，升版改了名稱時就會失敗。
+  - `apps/web/e2e/marks.spec.ts` 在 Chromium 用真的滑鼠點每一種的墨水，100% 與 75% 各一次，跨行的每一段都點；另外測刪除、復原、換值、點兩下、觸控、Viewer 與樂句編輯器。
 - 放置與貼上小節段時，同時在別的位置輸入的拍點留下來（[`commands.md`](commands.md) 5.7）。
 - 伺服器主動斷線的每一種事件（[`accounts.md`](accounts.md) 第 9 節）；訪客收不到 awareness（[`collab.md`](collab.md) 第 5 節）。
 - 樂句儲存的 409 兩種情況與 413（[`phrases.md`](phrases.md) 5.1）。

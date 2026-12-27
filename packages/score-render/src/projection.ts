@@ -32,6 +32,7 @@ import {
   type ScoreJSON,
   type SlideIn,
   type SlideOut,
+  sameTuplet,
   slideGoesOn,
   splitLength,
   type Staff,
@@ -43,6 +44,7 @@ import {
   WHOLE,
 } from "@studio/score-model";
 
+import { endTuplet } from "./alphaTabModel";
 import { channelsOf, type PartChannels } from "./channels";
 
 type AtScore = alphaTab.model.Score;
@@ -606,6 +608,7 @@ function projectBar(source: Source, part: PartJSON, index: number, staff: number
     }
     for (const [beatIndex, beat] of beats.entries()) {
       const time = timeOfBeat(beat);
+      const next = beats[beatIndex + 1];
       if (beat.dynamic) dynamic = DYNAMIC_VALUES[beat.dynamic];
       const grace = beat.grace && projectGrace(part, beat, beat.grace, before, dynamic);
       if (grace) {
@@ -617,9 +620,9 @@ function projectBar(source: Source, part: PartJSON, index: number, staff: number
       // A slur over the barline goes on over the rests that fill a pickup bar.
       if (beatIndex >= written.length) atBeat.isLegatoOrigin = slurs(written.at(-1), following[0]);
       if (fermatas.has(time.at)) atBeat.fermata = fermata();
+      if (beat.tuplet && !sameTuplet(beat.tuplet, next?.tuplet)) endTuplet(atBeat);
       // Beats one over another, or a little time that no rest can fill, as members writing at once
       // leave them: what comes after stays under what sounds with it on the other staves.
-      const next = beats[beatIndex + 1];
       const nextAt = next && timeOfBeat(next).at;
       if (nextAt !== undefined && nextAt !== time.end) atBeat.overrideDisplayDuration = ticksInto(nextAt - time.at);
       if (beat.dynamic) undrawn = true;

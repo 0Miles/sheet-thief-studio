@@ -122,11 +122,11 @@ describe("overwriting", () => {
     expect(docToJson(doc).bars).toHaveLength(1);
   });
 
-  test("a rest is stored as one, and drums, which have no ties, go on into the next bar as rests", () => {
+  test("a rest is stored as one, and drums go on into the next bar tied, as any notes do", () => {
     const { doc, at, shown } = editing({ parts: ["percussion"] });
     writeBeat(doc, at("0"), QUARTER, {});
     writeBeat(doc, at("3/4"), HALF, { p38: {} });
-    expect(shown()).toBe("r/4 _/4 _/4 p38/4 | r/4 _/4 _/2");
+    expect(shown()).toBe("r/4 _/4 _/4 p38/4 | ~p38/4 _/4 _/2");
   });
 
   test("in a compound meter a length is split where the dotted beats are", () => {
@@ -276,14 +276,15 @@ describe("ties over what is written", () => {
     expect(shown()).toBe("s1=5+s2=6+s3x/4 ~s1=5+~s2=6/8 _/8 _/4 s1=9/4 | ~s1=9/1");
   });
 
-  test("T in input mode writes nothing after a rest, at the start of the score, or on drums", () => {
-    const { doc, at } = editing({ parts: ["fretted", "percussion"] });
+  test("T in input mode writes nothing after a rest or at the start of the score; on drums it ties as anywhere", () => {
+    const { doc, at, shown } = editing({ parts: ["fretted", "percussion"] });
     writeBeat(doc, at("0", { part: 1 }), QUARTER, { p38: {} });
     const transactions = transactionsOf(doc);
     expect(writeTied(doc, at("0"), QUARTER)).toBeNull();
     expect(writeTied(doc, at("0", { bar: 1 }), QUARTER)).toBeNull();
-    expect(writeTied(doc, at("1/4", { part: 1 }), QUARTER)).toBeNull();
     expect(transactions.count).toBe(0);
+    expect(writeTied(doc, at("1/4", { part: 1 }), QUARTER)).not.toBeNull();
+    expect(shown({ part: 1 })).toBe("p38/4 ~p38/4 _/2 | ");
   });
 });
 

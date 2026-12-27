@@ -11,6 +11,8 @@ export { dropTooDeep, MAX_VALUE_DEPTH, ownFields, updateWithinDepth, writableCop
 export { type Dropped, dropFragment, type DropHint, type DropRefusal, type DropTarget } from "./drop";
 export * from "./drums";
 export * from "./flags";
+export { grouped, type Loose } from "./grouping";
+export * from "./marks";
 export * from "./migrations";
 export * from "./navigation";
 export * from "./phrases";
@@ -21,5 +23,7 @@ export * from "./ranges";
 export * from "./read";
 export * from "./schema";
 export * from "./selection";
+// The rest of ties.ts is the model's own: the notes tied to one another, as the commands keep them so.
+export { dropLooseTies } from "./ties";
 // The rest of timedVoice.ts is the model's own: the stored beats of a voice as the commands go through them.
-export { type FilledBeat, filledBeats, packedBeats, placeHolding, placesIn, type TimedBeat } from "./timedVoice";
+export { type FilledBeat, filledBeats, packedBeats, placeHolding, placesIn, sameTuplet, type TimedBeat } from "./timedVoice";

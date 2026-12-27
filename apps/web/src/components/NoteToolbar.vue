@@ -87,7 +87,7 @@ const groups = computed<{ id: Exclude<keyof typeof text.groups, "tuplet">; tools
       changing({ id: "dot", action: { effect: "dots", dots: 1 }, glyph: "dot", pressed: shown.value.dots === 1 }),
       changing({ id: "double-dot", action: { effect: "dots", dots: 2 }, glyph: "doubleDot", pressed: shown.value.dots === 2 }),
       changing({ id: "rest", action: { effect: "rest" }, glyph: "rest" }),
-      changing({ id: "tie", action: { effect: "tie" }, glyph: "tie", pressed: tied.value }, props.kind !== "percussion", text.why.noTie),
+      changing({ id: "tie", action: { effect: "tie" }, glyph: "tie", pressed: tied.value }),
     ],
   },
   {

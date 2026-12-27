@@ -88,7 +88,7 @@ const frettedNote: fc.Arbitrary<NoteJSON> = fc
   .chain((note) => oneArticulation("accent", "marcato", "tenuto").map((articulation) => ({ ...note, ...articulation })));
 
 const percussionNote: fc.Arbitrary<NoteJSON> = fc
-  .record({ ghost: yes }, { requiredKeys: [] })
+  .record({ tie: yes, ghost: yes }, { requiredKeys: [] })
   .chain((note) => oneArticulation("accent", "marcato").map((articulation) => ({ ...note, ...articulation })));
 
 const spell = fc.tuple(fc.constantFrom("A", "B", "C", "D", "E", "F", "G"), fc.constantFrom("", "#", "b", "##", "x", "bb")).map(([name, accidental]) => name + accidental);
@@ -107,9 +107,11 @@ function notes(kind: PartJSON["kind"], strings: number, minKeys = 0): fc.Arbitra
   return fc.dictionary(key, note, { minKeys, maxKeys: 3 });
 }
 
+/** Of any time, whether or not the beat that holds it is in it, as a client of another make could leave it. */
 const tuplet = fc
-  .record({ actual: fc.integer({ min: 2, max: 12 }), normal: fc.integer({ min: 1, max: 12 }) })
-  .filter((item) => item.actual !== item.normal);
+  .record({ actual: fc.integer({ min: 2, max: 12 }), normal: fc.integer({ min: 1, max: 12 }), time: positions(2, 2) })
+  .filter((item) => item.actual !== item.normal)
+  .map(({ time, ...ratio }) => ({ ...ratio, start: time[0]!, end: time[1]! }));
 
 /** A beat, but where it starts. */
 function beat(kind: PartJSON["kind"], strings: number): fc.Arbitrary<Omit<BeatJSON, "at">> {
