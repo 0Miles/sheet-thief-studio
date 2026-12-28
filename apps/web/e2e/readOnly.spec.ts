@@ -10,9 +10,9 @@ const text = strings.score;
 
 test("an Editor opens a score the server has no migration for read-only, told why; a Viewer is told nothing new", async ({ browser }, testInfo) => {
   const { run, account } = accountsFor(testInfo);
-  const owning = account("ro-own", "唯讀團譜的擁有者");
-  const editing = account("ro-edit", "唯讀團譜的編輯者");
-  const viewing = account("ro-view", "唯讀團譜的檢視者");
+  const owning = account("ro-own", "唯讀樂譜的擁有者");
+  const editing = account("ro-edit", "唯讀樂譜的編輯者");
+  const viewing = account("ro-view", "唯讀樂譜的檢視者");
   // Schema 0: no published step leads on from it, so the server freezes it as it loads it.
   const id = seedScore({
     title: `缺少遷移 ${run}`,

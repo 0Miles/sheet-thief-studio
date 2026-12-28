@@ -252,7 +252,7 @@ Studio 的 server 另外用 `interrupted`：server 重新啟動時，殘留的�
   4. 在背景呼叫 `POST /recognize`（不在瀏覽器的請求裡等），完成時更新狀態。辨識服務仍然回 503 時，標成失敗、code `busy`。
 - 瀏覽器輪詢 `GET /api/recognitions/:id`（補充：每 2 秒）。
 - 每個帳號同時最多一件；server 啟動時，把殘留的「執行中」標成失敗（code `interrupted`）。
-- 原圖以 `bytea` 存在 Postgres，跟著那筆辨識：存成樂句或捨棄時刪除，最多保留 7 天。**補充**：用子表 `recognition_images`（`recognition_id`、`page`、`mime`、`data bytea`，`ON DELETE CASCADE`），因為不確定 Sequelize 對 `bytea[]` 的支援；生命週期和「存在那一列」相同。超過 7 天的辨識整筆刪除，由每小時一次的定時工作處理（和刪除團譜的定時工作同一個）。
+- 原圖以 `bytea` 存在 Postgres，跟著那筆辨識：存成樂句或捨棄時刪除，最多保留 7 天。**補充**：用子表 `recognition_images`（`recognition_id`、`page`、`mime`、`data bytea`，`ON DELETE CASCADE`），因為不確定 Sequelize 對 `bytea[]` 的支援；生命週期和「存在那一列」相同。超過 7 天的辨識整筆刪除，由每小時一次的定時工作處理（和刪除樂譜的定時工作同一個）。
 - 只有發起辨識的帳號可以讀原圖與結果；其他人一律 404。
 - **補充**（#63）實作的細節：
   - 辨識服務的網址是環境變數 `RECOGNIZER_URL`（開發時預設 `http://127.0.0.1:8000`，正式環境必填）。Node 端用 `node:http` 呼叫，不用 `fetch`：`fetch` 等回應標頭最多 300 秒，辨識可能跑到 900 秒。回應最多讀 32 MB（`limits.ts` 的 `RECOGNIZER_ANSWER_LIMIT`）。
@@ -304,7 +304,7 @@ Studio 的 server 另外用 `interrupted`：server 重新啟動時，殘留的�
 
 - 聚合（前身 `app/model.py:45-46,127-129`）：**補充**：取拍點上最多音符共有的值；平手時取弦號最小的那個音的值；全部是 `null` 就不寫。**補充**（#63）：`null` 的音不算票，有一個音有值就取那個值；力度先把每個音的 velocity 換成力度再聚合。
 - velocity → dynamic（補充，依前身 `app/extract/annotations.py:35` 的對照取最接近的）：≤ 39 → `pp`（含 ppp），40–55 → `p`，56–71 → `mp`，72–87 → `mf`，88–103 → `f`，≥ 104 → `ff`（含 fff）。
-- **補充**（#147）：辨識服務給每個音的 `velocity` 是當時生效的力度，而團譜的 `dynamic` 是「從這個拍點起」、寫著才畫記號（[`schema.md`](schema.md) 第 8 節的 #30 補充）。所以聚合出的力度只在和同一條聲線（片段只有 `"0:0"`）當時生效的不同時才寫：片段裡第一個聚合出力度的拍點一定寫；之後一樣的不寫，不同的才寫（回到更早的力度也寫）。生效的力度跨小節延續；休止、或音都沒有 `velocity` 的拍點不改變它。聲音不變，只是不在每個音上重複畫記號。
+- **補充**（#147）：辨識服務給每個音的 `velocity` 是當時生效的力度，而樂譜的 `dynamic` 是「從這個拍點起」、寫著才畫記號（[`schema.md`](schema.md) 第 8 節的 #30 補充）。所以聚合出的力度只在和同一條聲線（片段只有 `"0:0"`）當時生效的不同時才寫：片段裡第一個聚合出力度的拍點一定寫；之後一樣的不寫，不同的才寫（回到更早的力度也寫）。生效的力度跨小節延續；休止、或音都沒有 `velocity` 的拍點不改變它。聲音不變，只是不在每個音上重複畫記號。
 - 小節層級的 `marker`、`tempo`、`repeatOpen`、`repeatTimes`、`endings`、`sign`、`jump` 不放進片段（樂句不帶這些），各自列在略過項目裡（補充）。
 - 略過項目（`report.skipped`，補充）：`{ code: "grace_notes", count }`、`{ code: "capo", fret }`（capo 不是 0 時）、`{ code: "tuning_unrecognized", raw }`、`{ code: "bend_clamped", count }`、`{ code: "sections" }`、`{ code: "tempo" }`、`{ code: "repeats" }`、`{ code: "jumps" }`。審核頁依 code 顯示。
 - 超出拍號的小節照樣放進片段，由 Flag 標出（不截斷）。

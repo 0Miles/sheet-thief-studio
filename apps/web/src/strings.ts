@@ -138,10 +138,10 @@ export const strings = {
     title: HOME,
     suggestedFolders: "建議的資料夾",
     suggestedScores: "建議的檔案",
-    newScore: "新增團譜",
+    newScore: "新增樂譜",
     importScore: "匯入",
     importFile: "選擇要匯入的檔案",
-    empty: "還沒有團譜。按「新增團譜」建立第一份，或「匯入」一個檔案。",
+    empty: "還沒有樂譜。按「新增樂譜」建立第一份，或「匯入」一個檔案。",
     phrases: PHRASE_LIBRARY,
     roles: { owner: "擁有者", editor: "編輯者", viewer: "檢視者" },
   },
@@ -156,13 +156,13 @@ export const strings = {
     new: "新增",
     importFile: "匯入檔案",
     newFolder: "新增資料夾",
-    search: "搜尋團譜和資料夾",
+    search: "搜尋樂譜和資料夾",
     submitSearch: "搜尋",
     found: (query: string, count: number) => `「${query}」：找到 ${count} 項`,
     retry: RETRY,
     path: "路徑",
     folders: "資料夾",
-    scores: "團譜",
+    scores: "樂譜",
     me: "我",
     view: "檢視方式",
     views: { thumbnails: "縮圖", list: "列表" },
@@ -181,10 +181,10 @@ export const strings = {
     },
     groups: { today: "今天", yesterday: "昨天", week: "過去 7 天", month: "過去 30 天", older: "更早" } satisfies Record<DayGroup, string>,
     empty: {
-      recent: "還沒有開過團譜。開過的團譜會列在這裡。",
-      mine: "這裡還沒有東西。你建立或匯入的團譜，和你的資料夾，都在這裡。",
+      recent: "還沒有開過樂譜。開過的樂譜會列在這裡。",
+      mine: "這裡還沒有東西。你建立或匯入的樂譜，和你的資料夾，都在這裡。",
       folder: "這個資料夾是空的。",
-      shared: "還沒有人與你共用團譜。別人把你加為成員的團譜會列在這裡。",
+      shared: "還沒有人與你共用樂譜。別人把你加為成員的樂譜會列在這裡。",
       trash: "垃圾筒是空的。",
       search: (query: string) => `沒有名稱、標題或演出者含有「${query}」的項目。`,
       searchFor: "在上面的搜尋框輸入標題、演出者或資料夾名稱。",
@@ -192,7 +192,7 @@ export const strings = {
     folderNotFound: { title: "找不到這個資料夾", message: "它可能已經移到垃圾筒，或是別人的資料夾。" },
     /** The button of an item's menu, and the heading of the menu on a phone. */
     menuOf: (name: string) => `「${name}」的動作`,
-    actions: { open: "開啟", rename: "重新命名", move: "移動", settings: "成員與設定", trash: `移到${TRASH}`, leave: "離開團譜", restore: "還原", deleteForGood: "永久刪除" },
+    actions: { open: "開啟", rename: "重新命名", move: "移動", settings: "成員與設定", trash: `移到${TRASH}`, leave: "離開樂譜", restore: "還原", deleteForGood: "永久刪除" },
     // The dialogs.
     cancel: "取消",
     close: "關閉",
@@ -201,7 +201,7 @@ export const strings = {
     folderNameRule: `名稱長度 ${folderLimits.name.min}–${folderLimits.name.max} 個字元。`,
     scoreTitleRule: `標題長度 1–${MAX_TITLE} 個字元。`,
     create: "建立",
-    rename: { score: "重新命名團譜", folder: "重新命名資料夾", save: "儲存" },
+    rename: { score: "重新命名樂譜", folder: "重新命名資料夾", save: "儲存" },
     move: {
       title: (name: string) => `移動「${name}」`,
       noFolders: "這裡面沒有其他資料夾。",
@@ -212,19 +212,19 @@ export const strings = {
     trash: {
       score: (title: string) => `要把「${title}」移到${TRASH}嗎？${SCORE_TRASHED}`,
       folder: (name: string, owned: number) =>
-        `要把「${name}」和裡面的資料夾移到${TRASH}嗎？${owned === 0 ? "" : `你擁有的 ${owned} 份團譜會一起移過去，所有成員會立刻打不開它們，唯讀連結會失效。`}裡面別人的團譜不受影響。${DELETED_SCORE_DAYS} 天內可以還原。`,
+        `要把「${name}」和裡面的資料夾移到${TRASH}嗎？${owned === 0 ? "" : `你擁有的 ${owned} 份樂譜會一起移過去，所有成員會立刻打不開它們，唯讀連結會失效。`}裡面別人的樂譜不受影響。${DELETED_SCORE_DAYS} 天內可以還原。`,
       confirm: `移到${TRASH}`,
     },
     // The page of the trash (section 5).
     trashHelp: `刪除後 ${DELETED_SCORE_DAYS} 天內可以還原，之後會永久刪除。還原後唯讀連結要重新產生。`,
     until: (day: string) => `${day} 永久刪除`,
-    scoresInside: (count: number) => (count === 0 ? "裡面沒有團譜" : `裡面有 ${count} 份團譜`),
+    scoresInside: (count: number) => (count === 0 ? "裡面沒有樂譜" : `裡面有 ${count} 份樂譜`),
     emptyTrash: `清空${TRASH}`,
     deleteForGood: {
       title: "永久刪除",
       score: (title: string) => `要永久刪除「${title}」嗎？它的內容和所有版本會馬上刪除，所有成員都不能再打開它。不能復原。`,
-      folder: (name: string) => `要永久刪除「${name}」嗎？跟著它進${TRASH}的資料夾和團譜會馬上一起刪除，那些團譜的所有成員都不能再打開它們。不能復原。`,
-      all: `${TRASH}裡的所有資料夾和團譜會馬上刪除，那些團譜的所有成員都不能再打開它們。不能復原。`,
+      folder: (name: string) => `要永久刪除「${name}」嗎？跟著它進${TRASH}的資料夾和樂譜會馬上一起刪除，那些樂譜的所有成員都不能再打開它們。不能復原。`,
+      all: `${TRASH}裡的所有資料夾和樂譜會馬上刪除，那些樂譜的所有成員都不能再打開它們。不能復原。`,
       confirm: "永久刪除",
     },
     // What was just done, said once it is.
@@ -242,13 +242,13 @@ export const strings = {
     // Refusals that mean more here than their code does elsewhere.
     refused: {
       gone: "這個項目或資料夾已經不在了，可能在別處被刪除或移走。",
-      readOnly: "伺服器暫時不能改這份團譜，請稍後再試。",
+      readOnly: "伺服器暫時不能改這份樂譜，請稍後再試。",
       tooManyFolders: `資料夾最多 ${MAX_FOLDERS} 個，${TRASH}裡的也算。`,
     },
   },
   // The dialog of a new score (docs/spec/commands.md, section 10).
   newScore: {
-    title: "新增團譜",
+    title: "新增樂譜",
     scoreTitle: "標題",
     parts: "聲部",
     preset: "聲部種類",
@@ -278,7 +278,7 @@ export const strings = {
     nothingLost: "所有內容都能轉換。",
     /** How many times a loss happens, and in which bars when it happens in some. */
     times: (count: number, bars: readonly number[]) => (bars.length === 0 ? `${count} 處` : `${count} 處（${importedBars(bars)}）`),
-    create: "建立團譜",
+    create: "建立樂譜",
     cancel: "取消",
     close: "關閉",
     failures: {
@@ -287,7 +287,7 @@ export const strings = {
       tooManyParts: `聲部超過 ${MAX_PARTS} 個，無法匯入。`,
       tooManyNonDrumParts: `鼓以外的聲部超過 ${MAX_NON_PERCUSSION_PARTS} 個，無法匯入。`,
       tooManyBars: `小節超過 ${MAX_BARS} 個，無法匯入。`,
-      tooLarge: `轉換後的團譜超過 ${megabytes(MAX_IMPORT_BYTES)} MB，無法匯入。`,
+      tooLarge: `轉換後的樂譜超過 ${megabytes(MAX_IMPORT_BYTES)} MB，無法匯入。`,
       invalid: "這個檔案轉換時出了問題，無法匯入。",
     } satisfies Record<ImportFailure, string>,
     losses: {
@@ -342,7 +342,7 @@ export const strings = {
     } satisfies Record<ImportLoss, string>,
   },
   score: {
-    unavailable: "無法開啟這份團譜",
+    unavailable: "無法開啟這份樂譜",
     label: "譜面",
     // The groups of the score's toolbar, named for assistive technology.
     toolbar: { playback: "播放", view: "檢視", edit: "編輯", flags: "標記" },
@@ -357,7 +357,7 @@ export const strings = {
     // The members on the score now (docs/spec/views.md, section 8): each once, a member who only
     // reads marked so; their names are those they chose.
     presence: {
-      members: "正在看這份團譜的成員",
+      members: "正在看這份樂譜的成員",
       reading: "（檢視中）",
     },
     // What a reconnection found changed, said on the score opened anew (docs/spec/collab.md, section 7).
@@ -365,9 +365,9 @@ export const strings = {
     // Why nobody may change the score here, whatever their role (docs/spec/views.md, section 10).
     // Locked until the page is loaded again: each says so.
     readOnly: {
-      newerSchema: "這份團譜由較新的版本建立，請重新整理頁面。",
-      missingMigration: "伺服器還不能讀這份團譜，暫時只能檢視；伺服器更新後請重新整理頁面。",
-      migrationFailed: "伺服器讀這份團譜時發生錯誤，暫時只能檢視；問題排除後請重新整理頁面。",
+      newerSchema: "這份樂譜由較新的版本建立，請重新整理頁面。",
+      missingMigration: "伺服器還不能讀這份樂譜，暫時只能檢視；伺服器更新後請重新整理頁面。",
+      migrationFailed: "伺服器讀這份樂譜時發生錯誤，暫時只能檢視；問題排除後請重新整理頁面。",
     } satisfies Record<ReadOnlyReason, string>,
     // Locked while open for typing, the score opened anew from the server's document: what this
     // tab wrote and the server never took went with the old one (docs/spec/collab.md, 2.1).
@@ -382,7 +382,7 @@ export const strings = {
       reloaded: "已重新載入伺服器上的版本，先前那個分頁沒儲存的修改已丟掉。",
     },
     // The 404 page of a member removed from the score, or of a score deleted, while it was open.
-    removed: "你已經不是這份團譜的成員，或團譜已被刪除。",
+    removed: "你已經不是這份樂譜的成員，或樂譜已被刪除。",
     // The box Enter opens for the text over a beat, such as a chord name.
     beatText: "拍點文字",
     // The box of lyrics mode (Shift+Enter on a staff), and why a syllable with its - was not saved.
@@ -869,8 +869,8 @@ export const strings = {
   // at them, an Owner or an Editor names them.
   versions: {
     title: VERSIONS,
-    back: "回到團譜",
-    help: "系統會在所有人離開團譜時、以及編輯中每 10 分鐘自動存一個版本，最多保留 200 個自動版本。命名的版本不會被自動刪除。",
+    back: "回到樂譜",
+    help: "系統會在所有人離開樂譜時、以及編輯中每 10 分鐘自動存一個版本，最多保留 200 個自動版本。命名的版本不會被自動刪除。",
     empty: "還沒有版本。",
     list: "版本",
     reasons: {
@@ -883,7 +883,7 @@ export const strings = {
     size: (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${megabytes(bytes).toFixed(1)} MB`),
     preview: "預覽",
     previewOf: (when: string) => `${when} 的版本`,
-    previewHelp: "預覽只供檢視與播放，不會改動團譜。",
+    previewHelp: "預覽只供檢視與播放，不會改動樂譜。",
     choose: "選一個版本來預覽。",
     name: "版本名稱",
     nameRule: `${VERSION_NAME_LENGTH}；清空後儲存會取消命名，它就和自動版本一樣可能被刪除。`,
@@ -902,10 +902,10 @@ export const strings = {
       action: "還原",
       title: "還原這個版本",
       message: (when: string, undoKey: string | null) =>
-        `這會以 ${when} 的版本取代你這個分頁目前看到的內容；伺服器上目前的內容會先存成一個版本（「${BEFORE_RESTORE}」）。其他人在同一時間所做、還沒同步到這裡的修改會保留下來；和這個版本改到同一個地方時，只會留下其中一個。還原之後，可以在團譜頁${undoKey === null ? "" : `按 ${undoKey} `}復原這次還原。`,
+        `這會以 ${when} 的版本取代你這個分頁目前看到的內容；伺服器上目前的內容會先存成一個版本（「${BEFORE_RESTORE}」）。其他人在同一時間所做、還沒同步到這裡的修改會保留下來；和這個版本改到同一個地方時，只會留下其中一個。還原之後，可以在樂譜頁${undoKey === null ? "" : `按 ${undoKey} `}復原這次還原。`,
       confirm: "還原",
-      notOpen: "團譜還在載入，或你目前不能修改它，請稍候再試。",
-      notWritten: "這個版本沒辦法還原到目前的團譜。目前的內容已經存成一個版本。",
+      notOpen: "樂譜還在載入，或你目前不能修改它，請稍候再試。",
+      notWritten: "這個版本沒辦法還原到目前的樂譜。目前的內容已經存成一個版本。",
     },
   },
   // A guest's page, opened with a read-only link (/s/:token).
@@ -914,14 +914,14 @@ export const strings = {
     gone: "這個唯讀連結已經失效。",
   },
   settings: {
-    title: "團譜設定",
-    back: "回到團譜",
+    title: "樂譜設定",
+    back: "回到樂譜",
     // Every member sees the list; only the Owner changes it (docs/spec/accounts.md, sections 3 to 6).
     members: {
       title: "成員",
       disabled: "已停用",
       add: {
-        help: `輸入完整的帳號名稱。對方不會收到通知，下次打開${HOME}或「${SHARED}」就會看到這份團譜。`,
+        help: `輸入完整的帳號名稱。對方不會收到通知，下次打開${HOME}或「${SHARED}」就會看到這份樂譜。`,
         username: "帳號名稱",
         role: "角色",
         submit: "加入成員",
@@ -931,13 +931,13 @@ export const strings = {
       transfer: {
         action: "轉移擁有權",
         title: "轉移擁有權",
-        message: (displayName: string) => `要把擁有權轉給 ${displayName} 嗎？轉移之後你會變成編輯者，只有對方能管理成員、唯讀連結與刪除團譜。`,
+        message: (displayName: string) => `要把擁有權轉給 ${displayName} 嗎？轉移之後你會變成編輯者，只有對方能管理成員、唯讀連結與刪除樂譜。`,
         confirm: "轉移",
       },
       leave: {
-        action: "離開團譜",
-        title: "離開團譜",
-        message: (title: string) => `要離開「${title}」嗎？離開之後你就打不開這份團譜，要請擁有者再把你加入。`,
+        action: "離開樂譜",
+        title: "離開樂譜",
+        message: (title: string) => `要離開「${title}」嗎？離開之後你就打不開這份樂譜，要請擁有者再把你加入。`,
         confirm: "離開",
       },
       cancel: "取消",
@@ -955,9 +955,9 @@ export const strings = {
     },
     // Only the Owner deletes the score (docs/spec/accounts.md, section 8).
     delete: {
-      title: "刪除團譜",
-      help: `刪除之後所有成員都打不開這份團譜，唯讀連結也會失效。${DELETED_SCORE_DAYS} 天內你可以在「${TRASH}」還原，之後會永久刪除。`,
-      action: "刪除團譜",
+      title: "刪除樂譜",
+      help: `刪除之後所有成員都打不開這份樂譜，唯讀連結也會失效。${DELETED_SCORE_DAYS} 天內你可以在「${TRASH}」還原，之後會永久刪除。`,
+      action: "刪除樂譜",
       message: (title: string) => `要刪除「${title}」嗎？${SCORE_TRASHED}`,
       confirm: "刪除",
       cancel: "取消",
@@ -1039,7 +1039,7 @@ export const strings = {
     },
     // A disabled Owner's scores, which an admin can hand to a member who can log in (docs/spec/accounts.md, section 2).
     orphaned: {
-      label: (username: string) => `${username} 擁有的團譜`,
+      label: (username: string) => `${username} 擁有的樂譜`,
       members: (title: string) => `「${title}」啟用中的成員`,
       member: (displayName: string, username: string, role: string) => `${displayName}（${username}，${role}）`,
       none: "沒有啟用中的成員，不能轉移擁有權。",
@@ -1355,7 +1355,7 @@ export const strings = {
     identity_taken: "這個 Discord ID 已經綁定別的帳號，或這個帳號已經綁定了一個。",
     revision_conflict: "這個樂句在別處被修改過。",
     phrase_too_large: "樂句太大。",
-    score_read_only: "伺服器暫時不能讀這份團譜，無法存成版本。",
+    score_read_only: "伺服器暫時不能讀這份樂譜，無法存成版本。",
     version_unreadable: "伺服器讀不了這個版本，無法預覽。",
     version_name_required: VERSION_NAME_REQUIRED,
     recognition_in_progress: "你已經有一件辨識在進行，請等它完成再上傳。",

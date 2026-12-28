@@ -502,7 +502,7 @@ test("another account that logs in in the same tab sees nothing of the one befor
 test("on a phone the pages are in a drawer, which closes on Escape, beside it and on a page chosen; menus are sheets, and nothing is wider than the screen", async ({ browser }) => {
   const { run, account } = accountsFor(test.info());
   const me = account("lib-phone", "用手機的人");
-  const title = `手機上名字很長很長很長很長很長的一份團譜 ${run}`;
+  const title = `手機上名字很長很長很長很長很長的一份樂譜 ${run}`;
   const id = seedScore({ title, owner: me.username });
   const page = await loggedIn(browser, me, PHONE, { thumbnails: true });
   const errors = pageErrors(page);

@@ -2,11 +2,11 @@
 
 `/collab` 要同時接受兩種來源：帶 session cookie 的成員，以及持唯讀連結的訪客（ADR 0004）。而且有些帳號事件（被移除、被降級、登出、停用）發生時，已經開著的連線必須立刻斷掉，不能等它自己重連。我們的做法：
 
-- **每次連線現取一張 ticket。** 成員帶 cookie 呼叫 `POST /api/scores/:id/collab-ticket`；訪客呼叫 `POST /api/s/:token`，拿到團譜 id 與 ticket。ticket 有效 60 秒、只能用一次，內容是「帳號（與 session）或連結 token」、團譜 id 與角色。provider 的 `token` 一律傳**函式**，每次連線與重連都重新取一張；傳固定字串的話，重連時會失敗。
+- **每次連線現取一張 ticket。** 成員帶 cookie 呼叫 `POST /api/scores/:id/collab-ticket`；訪客呼叫 `POST /api/s/:token`，拿到樂譜 id 與 ticket。ticket 有效 60 秒、只能用一次，內容是「帳號（與 session）或連結 token」、樂譜 id 與角色。provider 的 `token` 一律傳**函式**，每次連線與重連都重新取一張；傳固定字串的話，重連時會失敗。
 - **WebSocket 的 upgrade 不使用 cookie。** 所以不必處理跨站 WebSocket 劫持（CSWSH），也不必在 upgrade 時檢查 Origin。
 - **Viewer 與訪客的連線是 `readOnly`。** Hocuspocus 會丟棄它們送來的 Update 與 SyncStep2（`hocuspocus-server.esm.js:268-290`）。
 - **在場的身分由伺服器寫。** Awareness 不受 readOnly 影響，所以在 `beforeHandleAwareness` 裡，用連線的 context 覆寫 `accountId`、`displayName`、`color`，並移除訪客的狀態；修改後的狀態會被重新編碼再套用（:196-215）。訪客也收不到別人的在場：Hocuspocus 會把 awareness 廣播給同一份文件的每一條連線（:675-677，連線建立時另有 `sendCurrentAwareness`，:434-438），所以伺服器在訪客連線的 socket 上丟掉送出的 awareness 訊息。
-- **伺服器主動斷線。** 伺服器記住每條連線的帳號、session 與連結 token。成員被移除或降級、登出、改密碼、被重設密碼、帳號停用、唯讀連結被撤銷或重新產生、團譜被刪除時，只關閉相關的連線。不能用 `closeConnections(documentName)`，它會關掉整份文件的所有連線（`index.d.ts:207`）。
+- **伺服器主動斷線。** 伺服器記住每條連線的帳號、session 與連結 token。成員被移除或降級、登出、改密碼、被重設密碼、帳號停用、唯讀連結被撤銷或重新產生、樂譜被刪除時，只關閉相關的連線。不能用 `closeConnections(documentName)`，它會關掉整份文件的所有連線（`index.d.ts:207`）。
 
 考慮過、沒採用的做法：
 

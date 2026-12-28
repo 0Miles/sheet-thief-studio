@@ -231,7 +231,7 @@ export async function createMembers(usernames: readonly string[], password: stri
 }
 
 /** A new score made through the API by the account of this session, in one of its folders when given; returns its id. */
-export async function createScore(app: FastifyInstance, sessionId: string, title = "測試團譜", folderId: string | null = null): Promise<string> {
+export async function createScore(app: FastifyInstance, sessionId: string, title = "測試樂譜", folderId: string | null = null): Promise<string> {
   const response = await app.inject({ method: "POST", url: "/api/scores", headers: { origin: ORIGIN }, cookies: { [COOKIE]: sessionId }, payload: { title, folderId } });
   if (response.statusCode !== 201) throw new Error(`creating a score answered ${response.statusCode} ${response.body}`);
   return (response.json() as { id: string }).id;

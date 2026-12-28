@@ -84,7 +84,7 @@ export function karylPlugin(settings: KarylSettings, publicOrigin: string): Kary
     key: PLUGIN_KEY,
     name: "sheet-thief-studio",
     version: PLUGIN_VERSION,
-    description: "團譜的共同編輯",
+    description: "樂譜的共同編輯",
     pluginCommands: [
       definePluginCommand({
         name: LOGIN_COMMAND,

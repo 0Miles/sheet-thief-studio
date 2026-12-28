@@ -197,7 +197,7 @@ test("a folder and the trash are nobody else's: to another account, and without 
   expect(await status("DELETE", `folders/${gone}`, anna)).toBe(204);
   const bens = await makeFolder(ben, "班的");
   const score = await sharedScore();
-  const deleted = await createScore(app, anna, "刪掉的團譜");
+  const deleted = await createScore(app, anna, "刪掉的樂譜");
   expect(await status("DELETE", `scores/${deleted}`, anna)).toBe(204);
 
   const others: [Method, string, object?][] = [
@@ -220,7 +220,7 @@ test("a folder and the trash are nobody else's: to another account, and without 
   }
   // Ben empties his own trash: nothing of Anna's goes.
   expect(await status("DELETE", "trash", ben)).toBe(204);
-  expect([await tree(anna), await tree(ben), await trash(anna), await trash(ben)]).toEqual([{ 安娜的: null }, { 班的: null }, { folders: { 刪掉的: 0 }, scores: ["刪掉的團譜"] }, { folders: {}, scores: [] }]);
+  expect([await tree(anna), await tree(ben), await trash(anna), await trash(ben)]).toEqual([{ 安娜的: null }, { 班的: null }, { folders: { 刪掉的: 0 }, scores: ["刪掉的樂譜"] }, { folders: {}, scores: [] }]);
   expect(await places(ben)).toEqual({ 一起的: null });
 });
 
@@ -392,20 +392,20 @@ test("a folder in the trash is deleted for good with what went with it, and only
   const b = await makeFolder(anna, "b", a);
   const apart = await makeFolder(anna, "另外刪的", a);
   const inside = await createScore(app, anna, "裡面的", b);
-  const own = await createScore(app, anna, "另外刪的團譜", a);
+  const own = await createScore(app, anna, "另外刪的樂譜", a);
   expect(await answer("DELETE", `folders/deleted/${a}`, anna)).toEqual(NOT_FOUND);
   for (const path of [`folders/${apart}`, `scores/${own}`, `folders/${a}`]) expect(await status("DELETE", path, anna)).toBe(204);
 
   expect(await answer("DELETE", `folders/deleted/${a}`, anna)).toEqual([204, null]);
   expect(await Folder.count({ where: { id: [a, b] } })).toBe(0);
   expect(await Score.count({ where: { id: inside } })).toBe(0);
-  expect(await trash(anna)).toEqual({ folders: { 另外刪的: 0 }, scores: ["另外刪的團譜"] });
+  expect(await trash(anna)).toEqual({ folders: { 另外刪的: 0 }, scores: ["另外刪的樂譜"] });
   expect(await status("DELETE", `folders/deleted/${a}`, anna)).toBe(404);
   // What is left comes back at the top: the folder it was in is gone.
   expect(await status("POST", `folders/${apart}/restore`, anna)).toBe(204);
   expect(await status("POST", `scores/${own}/restore`, anna)).toBe(204);
   expect(await tree(anna)).toEqual({ 另外刪的: null });
-  expect(await places(anna)).toEqual({ 另外刪的團譜: null });
+  expect(await places(anna)).toEqual({ 另外刪的樂譜: null });
 });
 
 test("emptying the trash deletes everything of mine in it for good, and nothing else", async () => {
@@ -414,7 +414,7 @@ test("emptying the trash deletes everything of mine in it for good, and nothing 
   await createScore(app, anna, "a 的", a);
   const own = await createScore(app, anna, "單獨刪的");
   await makeFolder(anna, "留著的");
-  await createScore(app, anna, "留著的團譜");
+  await createScore(app, anna, "留著的樂譜");
   const bens = await createScore(app, ben, "班刪的");
   const shared = await sharedScore("安娜刪的");
   for (const [path, session] of [[`folders/${a}`, anna], [`scores/${own}`, anna], [`scores/${bens}`, ben], [`scores/${shared}`, anna]] as const) expect(await status("DELETE", path, session)).toBe(204);
@@ -427,7 +427,7 @@ test("emptying the trash deletes everything of mine in it for good, and nothing 
   expect(await answer("DELETE", "trash", anna)).toEqual([204, null]);
   expect(await trash(anna)).toEqual({ folders: {}, scores: [] });
   expect(await tree(anna)).toEqual({ 留著的: null });
-  expect(await places(anna)).toEqual({ 留著的團譜: null });
+  expect(await places(anna)).toEqual({ 留著的樂譜: null });
   expect([await Folder.count(), await Score.count()]).toEqual([1, 1]);
   // An empty one is emptied too.
   expect(await status("DELETE", "trash", anna)).toBe(204);

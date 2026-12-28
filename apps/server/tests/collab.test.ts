@@ -70,11 +70,11 @@ async function open(app: FastifyInstance, url: string, scoreId: string, session:
 test("a score created through the API, then changed, comes back the same from a new app on the same database", async () => {
   const first = await startApp();
   const session = await sessionOf(first.app, "anna", PASSWORD);
-  const id = await createScore(first.app, session, "測試團譜");
+  const id = await createScore(first.app, session, "測試樂譜");
 
   const { provider, doc } = await open(first.app, first.url, id, session);
   const created = docToJson(doc);
-  expect(created.title).toBe("測試團譜");
+  expect(created.title).toBe("測試樂譜");
   expect(created.parts.map((part) => [part.name, part.kind, part.tuning])).toEqual([["吉他 1", "fretted", [64, 59, 55, 50, 45, 40]]]);
   expect(created.bars).toHaveLength(8);
   expect(created.bars.every((bar) => bar.timeSig.numerator === 4 && bar.timeSig.denominator === 4)).toBe(true);

@@ -38,7 +38,7 @@ Cookie、session、Origin、速率限制、密碼、大小上限、CSP、回應�
 | 加入成員的帳號名稱查詢（`POST /api/scores/:id/members`） | 同一帳號 15 分鐘內最多 20 次 | 補充 |
 | 自己改密碼（`POST /api/me/password`） | 同一帳號 15 分鐘內最多 10 次（防止拿到 session 的人猜目前的密碼）。和登入一樣只計猜錯的次數；強制改密碼不檢查目前的密碼，所以不計（#7） | 補充 |
 | 訪客取 ticket（`POST /api/s/:token`） | 同一 IP 每分鐘最多 30 次 | 補充 |
-| 成員取 ticket（`POST /api/scores/:id/collab-ticket`） | 同一帳號每分鐘最多 60 次；每次請求都計，不論團譜、不論結果（#18） | 補充 |
+| 成員取 ticket（`POST /api/scores/:id/collab-ticket`） | 同一帳號每分鐘最多 60 次；每次請求都計，不論樂譜、不論結果（#18） | 補充 |
 | karyl-chan 登入（`GET /auth/karyl`） | 同一 IP 15 分鐘內最多 10 次；和密碼登入一樣只計失敗的（#72） | 補充 |
 | 其他 API | 不另設限制：平台只對登入的成員開放，辨識另有「每個帳號同時一件」的限制 | 補充 |
 
@@ -115,11 +115,11 @@ object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
 
 | 情況 | 回應 |
 |---|---|
-| 非成員存取 `/api/scores/:id` 底下的任何 API | 404，和團譜不存在時相同 |
+| 非成員存取 `/api/scores/:id` 底下的任何 API | 404，和樂譜不存在時相同 |
 | 非成員打開 `/scores/:id` | SPA 顯示 404 頁（API 回 404） |
 | 別人的資料夾 | 所有人 404，不透露它存在 |
-| 已刪除的團譜 | 所有人 404；只有 Owner 的垃圾筒、還原與永久刪除的 API 看得到 |
-| `/s/:token`、`/api/s/:token` 的 token 錯誤、已撤銷，或團譜已刪除 | 404 |
+| 已刪除的樂譜 | 所有人 404；只有 Owner 的垃圾筒、還原與永久刪除的 API 看得到 |
+| `/s/:token`、`/api/s/:token` 的 token 錯誤、已撤銷，或樂譜已刪除 | 404 |
 | 非 admin 存取 `/api/admin/*`（補充） | 404 |
 | 別人的樂句、別人的辨識、別人的辨識原圖（補充） | 404 |
 

@@ -18,7 +18,7 @@
 | `/scores/:id` | 依三種視圖的判定函式，給出對應的視圖（[`views.md`](views.md)）；非成員回 404 | M1a |
 | `/scores/:id/settings` | 成員、唯讀連結、擁有權轉移、刪除 | M1a |
 | `/scores/:id/versions` | 版本列表（預覽、命名、還原） | M5 |
-| `/s/:token` | 訪客的 Read view，網址列不換成團譜 id | M1a |
+| `/s/:token` | 訪客的 Read view，網址列不換成樂譜 id | M1a |
 | `/phrases` | 樂句庫，含「從圖片辨識」；手機與平板也可以上傳（[`phrases.md`](phrases.md) 第 4 節） | M4 |
 | `/phrases/:id` | 樂句編輯器；在不能打譜的裝置上只能看 | M4 |
 | `/recognitions/:id` | 審核頁；在不能打譜的裝置上只能看 | M4 |
@@ -26,10 +26,10 @@
 | `/admin` | 後台，只有 admin 能進 | M1a |
 | 找不到頁面 | 404 頁 | M1a |
 
-- 除了 `/login` 與 `/s/:token`，所有頁面都要登入；沒有 session 時導向 `/login`，登入後回到原本的頁面（補充）。M0 的技術驗證頁 `/spike/<團譜 id>` 與 `/local` 已在 #37 移除。
+- 除了 `/login` 與 `/s/:token`，所有頁面都要登入；沒有 session 時導向 `/login`，登入後回到原本的頁面（補充）。M0 的技術驗證頁 `/spike/<樂譜 id>` 與 `/local` 已在 #37 移除。
 - `must_change_password` 為真時，除了 `/account/password` 與登出，所有頁面都導向 `/account/password`。**補充**（#7）：原本要去的頁面帶在 `redirect` 參數裡，改完密碼後回到那一頁（沒有就是 `/`）；不必改密碼的人打開 `/account/password` 會被導到 `/account`。
 - `/admin`：非 admin 看到 404 頁（補充）。**補充**（#8）：網址維持 `/admin`；admin 的側邊欄有「後台」連結。
-- `/scores/:id/settings`（補充）：Owner 看到所有管理功能；Editor 與 Viewer 只看到成員名單與「離開團譜」。
+- `/scores/:id/settings`（補充）：Owner 看到所有管理功能；Editor 與 Viewer 只看到成員名單與「離開樂譜」。
 - `/scores/:id/versions` 和 `/scores/:id` 共用同一個 `Y.Doc` 與 provider（[`collab.md`](collab.md) 8.5），供還原使用。**補充**（#68）：`versions` 是 `/scores/:id`（`ScorePage.vue`）的子路由；版本頁顯示時，譜頁的 `ScoreView` 留在底下、不顯示（collab.md 8.5 的實作方式）。
 
 `/`、`/recent`、`/my-scores`、`/folders/:id`、`/shared`、`/trash`、`/search` 與 `/phrases`、`/admin`、`/account` 共用一個有側邊欄的外框；內容、兩種檢視、資料夾與垃圾筒見 [`library.md`](library.md)。
@@ -55,7 +55,7 @@
 - 所有非 GET 請求都檢查 `Origin`（[`security.md`](security.md)）。
 - **補充**：`/api/*` 的 route 預設都要 session，沒有就回 401 `unauthenticated`；不需要登入的 route（登入、登出、訪客取 ticket）要在 route 設定上明確標成 public，忘了標就是要登入（#5）。
 - **補充**（#7）：要先改密碼的 session（3.1 的 `mustChangePassword` 為真）只能用 `GET /api/me`、`POST /api/me/password`、`POST /api/auth/logout`、`POST /api/auth/logout-all`；其他 `/api/*` 的 route 一律回 403 `password_change_required`。和 public 一樣是 route 設定上的標記（`beforePasswordChange`），忘了標就是被擋。
-- 資料形狀用 zod 定義在 `packages/contracts`；團譜文件的 schema 從 `score-model` re-export。
+- 資料形狀用 zod 定義在 `packages/contracts`；樂譜文件的 schema 從 `score-model` re-export。
 
 ### 3.1 登入與自己的帳號
 
@@ -76,33 +76,33 @@
 | `POST /api/admin/accounts` | `{ username, displayName, password }` → 201，回建立的帳號（形狀同列表的一筆，補充，#8）；帳號名稱重複時 409 `username_taken`。新帳號一律不是 admin、`must_change_password` 為真 |
 | `POST /api/admin/accounts/:id/reset-password` | `{ password }` → 204；`must_change_password` 設為真，刪除該帳號的所有 session、關閉連線 |
 | `POST /api/admin/accounts/:id/disable`、`/enable` | → 204。停用時刪除 session、關閉連線；不能停用自己（409 `cannot_disable_self`）。**補充**（#8）：已經停用的再停用、啟用中的再啟用都回 204，不改變什麼 |
-| `GET /api/admin/orphaned-scores` | Owner 已停用的團譜：標題、Owner、啟用中的成員 |
+| `GET /api/admin/orphaned-scores` | Owner 已停用的樂譜：標題、Owner、啟用中的成員 |
 | `POST /api/admin/scores/:id/transfer` | `{ accountId }`：只允許「Owner 已停用」且接收者是啟用中的現有成員 |
 | `POST /api/admin/accounts/:id/identities` | M5：`{ provider: "karyl-chan", subject }`，`subject` 是 17 到 20 位數字的 Discord id → 201，回綁定之後的帳號（形狀同列表的一筆）。同一個 `subject` 已綁到別的帳號，或這個帳號已經綁了一個時 409 `identity_taken`；沒有這個帳號 404 |
 | `DELETE /api/admin/accounts/:id/identities/:identityId` | M5：解除綁定 → 204，並結束這個帳號用 karyl-chan 登入的 session（[`karyl-login.md`](karyl-login.md) 第 4 節）。密碼那一筆不能解除（400 `invalid_request`）；不是這個帳號的、或沒有這一筆 404 |
 
-- **補充**（#16）：`GET /api/admin/orphaned-scores` 回 `{ scores: [...] }`，每一筆是 `id`、`title`、`owner: { accountId, username, displayName }`、`members: [{ accountId, username, displayName, role }]`（Owner 以外、啟用中的成員，依加入的先後），依 Owner 的帳號名稱、再依標題排序；沒有啟用中成員的團譜也列出（`members` 是空陣列），只是不能轉移。已刪除的團譜不列出。形狀在 contracts 的 `orphanedScoreList`。
-- **補充**（#16）：`POST /api/admin/scores/:id/transfer` 成功回 204。團譜不存在、已刪除、`:id` 不是 UUID、或 Owner 沒有停用時一律 404 `not_found`（對 admin 而言，Owner 啟用中的團譜和不存在一樣，不透露它存在），這個檢查在 body 驗證之前；之後與 Owner 自己的轉移相同：對方不是成員 404 `not_found`，對方是 Owner 或停用的帳號、body 不合法 400 `invalid_request`。走 `members.ts` 的 `changeMembers`（`{ by: "admin" }`）與共用的 `handOver`：鎖住團譜列之後再確認一次 Owner 已停用（Owner 的帳號列以 `FOR SHARE` 鎖住，同時被啟用的話要等轉移結束），接收者的帳號列同樣 `FOR SHARE`。交易完成後以 `ResetConnection` 關閉原 Owner 與新 Owner 對這份團譜的連線。
+- **補充**（#16）：`GET /api/admin/orphaned-scores` 回 `{ scores: [...] }`，每一筆是 `id`、`title`、`owner: { accountId, username, displayName }`、`members: [{ accountId, username, displayName, role }]`（Owner 以外、啟用中的成員，依加入的先後），依 Owner 的帳號名稱、再依標題排序；沒有啟用中成員的樂譜也列出（`members` 是空陣列），只是不能轉移。已刪除的樂譜不列出。形狀在 contracts 的 `orphanedScoreList`。
+- **補充**（#16）：`POST /api/admin/scores/:id/transfer` 成功回 204。樂譜不存在、已刪除、`:id` 不是 UUID、或 Owner 沒有停用時一律 404 `not_found`（對 admin 而言，Owner 啟用中的樂譜和不存在一樣，不透露它存在），這個檢查在 body 驗證之前；之後與 Owner 自己的轉移相同：對方不是成員 404 `not_found`，對方是 Owner 或停用的帳號、body 不合法 400 `invalid_request`。走 `members.ts` 的 `changeMembers`（`{ by: "admin" }`）與共用的 `handOver`：鎖住樂譜列之後再確認一次 Owner 已停用（Owner 的帳號列以 `FOR SHARE` 鎖住，同時被啟用的話要等轉移結束），接收者的帳號列同樣 `FOR SHARE`。交易完成後以 `ResetConnection` 關閉原 Owner 與新 Owner 對這份樂譜的連線。
 - **補充**（#8）：非 admin 呼叫 `/api/admin/` 底下任何 route 都回 404 `not_found`（[`security.md`](security.md) 第 8 節）；這是對整個路徑前綴的檢查，之後加在底下的 route 不必各自檢查。沒有 session 仍然是 401，要先改密碼的 session 仍然是 403 `password_change_required`：這兩個檢查在前。帳號不存在、`:id` 不是 UUID 時回 404 `not_found`。
 
-### 3.3 團譜
+### 3.3 樂譜
 
 | 方法與路徑 | 說明 | 角色 |
 |---|---|---|
-| `GET /api/scores` | `{ scores: [...] }`：我是成員的團譜，每一筆是 `id`、`title`、`artist`、`role`、`owner: { accountId, displayName }`、`folderId`（我放在自己的哪個資料夾；最上層、或那個資料夾在垃圾筒裡時是 null）、`updatedAt`、`openedAt`（我上次開啟，沒開過是 null）、`addedAt`（我成為成員的時間），依 `updatedAt` 由新到舊 | 任何帳號 |
-| `GET /api/scores/deleted` | 我是 Owner、30 天內刪除的團譜。**補充**（#15）：`{ scores: [...] }`，每一筆是 `id`、`title`、`artist`、`deletedAt`，依 `deletedAt` 由新到舊；不是任何已刪除團譜的 Owner 時是空陣列。只列單獨刪除的；跟著資料夾一起進垃圾筒的不列（[`library.md`](library.md) 第 5 節） | 任何帳號 |
+| `GET /api/scores` | `{ scores: [...] }`：我是成員的樂譜，每一筆是 `id`、`title`、`artist`、`role`、`owner: { accountId, displayName }`、`folderId`（我放在自己的哪個資料夾；最上層、或那個資料夾在垃圾筒裡時是 null）、`updatedAt`、`openedAt`（我上次開啟，沒開過是 null）、`addedAt`（我成為成員的時間），依 `updatedAt` 由新到舊 | 任何帳號 |
+| `GET /api/scores/deleted` | 我是 Owner、30 天內刪除的樂譜。**補充**（#15）：`{ scores: [...] }`，每一筆是 `id`、`title`、`artist`、`deletedAt`，依 `deletedAt` 由新到舊；不是任何已刪除樂譜的 Owner 時是空陣列。只列單獨刪除的；跟著資料夾一起進垃圾筒的不列（[`library.md`](library.md) 第 5 節） | 任何帳號 |
 | `POST /api/scores` | `{ title, parts: [{ preset, count, tuning? }], timeSig, tempo, bars, folderId? }` → 201 `{ id }`。`folderId` 是自己的一個資料夾，不是的話回 404 `not_found`，不建立任何東西；省略時放在最上層。伺服器建立文件與初始內容（[`commands.md`](commands.md) 第 10 節）。**補充**（#11）：`preset` 是 `PART_PRESETS` 的 id；`tuning` 只給 fretted，弦數要和預設相同，不給就是預設的調弦；`title` 以外都可以省略，省略時是一個「吉他 6 弦」、4/4、120、8 小節（`NEW_SCORE`）；第一小節一定寫上 `tempo`。驗證在 contracts 的 `createScoreRequest` | 任何帳號 |
-| `POST /api/scores/import` | M5：`{ score: ScoreJSON, folderId? }` → 201 `{ id }`；`folderId` 同上。伺服器用 zod 驗證後以 `jsonToDoc` 建立（[`import-export.md`](import-export.md)）。**補充**（#70）：body 超過 5 MB 加 64 KB 回 413 `payload_too_large`；團譜超過 5 MB、超過聲部或小節上限、標題是空的或只有空白、不是目前的 `schemaVersion`、zod 不通過，都回 400 `invalid_request`，不建立任何東西。驗證在 contracts 的 `importScoreRequest`（[`import-export.md`](import-export.md) 2.3） | 任何帳號 |
+| `POST /api/scores/import` | M5：`{ score: ScoreJSON, folderId? }` → 201 `{ id }`；`folderId` 同上。伺服器用 zod 驗證後以 `jsonToDoc` 建立（[`import-export.md`](import-export.md)）。**補充**（#70）：body 超過 5 MB 加 64 KB 回 413 `payload_too_large`；樂譜超過 5 MB、超過聲部或小節上限、標題是空的或只有空白、不是目前的 `schemaVersion`、zod 不通過，都回 400 `invalid_request`，不建立任何東西。驗證在 contracts 的 `importScoreRequest`（[`import-export.md`](import-export.md) 2.3） | 任何帳號 |
 | `GET /api/scores/:id` | `{ id, title, artist, role, owner: { accountId, displayName } }` | 成員 |
-| `PATCH /api/scores/:id` | `{ title }`（1–100 字元，去掉前後空白）→ 204：不開啟團譜就改標題。經由伺服器自己的連線改文件（`collab.change`），開著的分頁會看到；團譜被凍結時 409 `score_read_only`；存不進資料庫時 500，這時開著的分頁可能已經看到新標題 | Owner、Editor |
+| `PATCH /api/scores/:id` | `{ title }`（1–100 字元，去掉前後空白）→ 204：不開啟樂譜就改標題。經由伺服器自己的連線改文件（`collab.change`），開著的分頁會看到；樂譜被凍結時 409 `score_read_only`；存不進資料庫時 500，這時開著的分頁可能已經看到新標題 | Owner、Editor |
 | `PUT /api/scores/:id/folder` | `{ folderId: string \| null }` → 204：我把它放在自己的哪個資料夾，不影響其他成員。資料夾不是我的、或在垃圾筒裡時 404 `not_found` | 成員 |
 | `GET /api/scores/:id/preview` | `{ score: ScoreJSON \| null }`：開頭最多 8 個小節、前 3 個聲部、128 KB，畫縮圖用；伺服器讀不了時是 null（[`library.md`](library.md) 2.1） | 成員 |
 | `POST /api/scores/:id/collab-ticket` | `{ opening?: boolean }`（可以沒有 body）→ `{ ticket, role }`（[`collab.md`](collab.md) 第 3 節）。`opening` 是 true 時，記下這名成員上次開啟的時間（`score_members.opened_at`）；斷線重連不帶它，不算開啟。body 的形狀不對時 400 `invalid_request` | 成員 |
-| `DELETE /api/scores/:id` | 軟刪除 → 204。**補充**（#15）：非成員、已刪除的團譜回 404 `not_found`，其他成員回 403 `forbidden` | Owner |
-| `POST /api/scores/:id/restore` | 從垃圾筒還原 → 204；跟著資料夾一起進垃圾筒的也可以單獨還原。**補充**（#15）：Owner 以外的任何人（包含這份團譜的其他成員）、沒有被刪除的團譜、刪除超過 30 天的團譜，一律回 404 `not_found`（[`security.md`](security.md) 第 8 節）。原本放的資料夾在垃圾筒裡時，回到最上層 | Owner |
-| `DELETE /api/scores/deleted/:id` | 永久刪除垃圾筒裡的一份團譜 → 204，不能復原。不在垃圾筒、或不是 Owner，一律 404 `not_found` | Owner |
+| `DELETE /api/scores/:id` | 軟刪除 → 204。**補充**（#15）：非成員、已刪除的樂譜回 404 `not_found`，其他成員回 403 `forbidden` | Owner |
+| `POST /api/scores/:id/restore` | 從垃圾筒還原 → 204；跟著資料夾一起進垃圾筒的也可以單獨還原。**補充**（#15）：Owner 以外的任何人（包含這份樂譜的其他成員）、沒有被刪除的樂譜、刪除超過 30 天的樂譜，一律回 404 `not_found`（[`security.md`](security.md) 第 8 節）。原本放的資料夾在垃圾筒裡時，回到最上層 | Owner |
+| `DELETE /api/scores/deleted/:id` | 永久刪除垃圾筒裡的一份樂譜 → 204，不能復原。不在垃圾筒、或不是 Owner，一律 404 `not_found` | Owner |
 | `POST /api/scores/:id/transfer` | `{ accountId }`：轉移擁有權 → 204。**補充**（#13）：對方不是成員回 404 `not_found`；對方是自己或是停用的帳號回 400 `invalid_request`（設定頁不提供這兩種） | Owner |
-| `POST /api/scores/:id/leave` | 離開團譜 → 204。Owner 回 409 `owner_cannot_leave` | Editor、Viewer |
+| `POST /api/scores/:id/leave` | 離開樂譜 → 204。Owner 回 409 `owner_cannot_leave` | Editor、Viewer |
 
 ### 3.3.1 資料夾與垃圾筒
 
@@ -114,10 +114,10 @@
 | `POST /api/folders` | `{ name, parentId? }` → 201，回這個資料夾。超過 1000 個回 422 `limit_exceeded`，`params.limit` 是 `"folders"` |
 | `PATCH /api/folders/:id` | `{ name?, parentId? }`（至少一個）→ 200，回這個資料夾。移進自己或自己的子資料夾回 400 `invalid_request`，`params.issues` 的路徑是 `parentId` |
 | `DELETE /api/folders/:id` | 連同裡面的東西移到垃圾筒 → 204 |
-| `GET /api/folders/deleted` | `{ folders: [...] }`：垃圾筒裡還能還原的資料夾，每一筆是 `id`、`name`、`deletedAt`、`scoreCount`（跟著進來的團譜數）；跟著上層資料夾一起進來的不列 |
+| `GET /api/folders/deleted` | `{ folders: [...] }`：垃圾筒裡還能還原的資料夾，每一筆是 `id`、`name`、`deletedAt`、`scoreCount`（跟著進來的樂譜數）；跟著上層資料夾一起進來的不列 |
 | `POST /api/folders/:id/restore` | 還原，連同跟著它進來的 → 204。不在垃圾筒、或超過 30 天，404 |
 | `DELETE /api/folders/deleted/:id` | 永久刪除，連同跟著它進來的 → 204 |
-| `DELETE /api/trash` | 清空我的垃圾筒：資料夾與團譜全部永久刪除 → 204 |
+| `DELETE /api/trash` | 清空我的垃圾筒：資料夾與樂譜全部永久刪除 → 204 |
 
 ### 3.4 成員
 
@@ -128,11 +128,11 @@
 | `PATCH /api/scores/:id/members/:accountId` | `{ role: "editor" \| "viewer" }` → 200，回這名成員 | Owner |
 | `DELETE /api/scores/:id/members/:accountId` | 移除成員 → 204 | Owner |
 
-- **補充**（#13）：`:accountId` 不是這份團譜的成員時回 404 `not_found`。Owner 的角色只能經由轉移改變：對 Owner 自己那一筆 `PATCH` 或 `DELETE` 回 409 `owner_cannot_leave`。
+- **補充**（#13）：`:accountId` 不是這份樂譜的成員時回 404 `not_found`。Owner 的角色只能經由轉移改變：對 Owner 自己那一筆 `PATCH` 或 `DELETE` 回 409 `owner_cannot_leave`。
 - **補充**（#13）：先檢查角色，再檢查內容：不是 Owner 的成員一律 403 `forbidden`、非成員一律 404，不論內容對不對。加入成員的速率限制只計 Owner 送出的、內容合法的查詢，找到帳號的也算（[`security.md`](security.md) 第 4 節）。
 - **補充**（#13）：加入成員時，帳號名稱和登入時一樣讀法：去掉前後空白、轉成小寫（`Ben` 就是 `ben`）。
-- **補充**（#13）：改變成員的每個操作都在一筆交易裡先鎖住這份團譜的列，所以同時送到的兩個操作不會讓團譜沒有 Owner。轉移時接收者的帳號列以 `FOR SHARE` 鎖住，同時被停用的帳號不會成為 Owner；轉移沒有恰好改到兩筆時整筆交易撤回。之後會動 `score_members` 的操作（admin 的轉移）共用同一個入口（`members.ts` 的 `changeMembers`）。
-- **補充**（#13）：角色改變時（降級與升級都是）、被移除、離開、轉移（雙方），伺服器在交易完成後關閉該帳號對這份團譜的連線（[`accounts.md`](accounts.md) 第 9 節）。升級也關，是為了讓連線的唯讀與否永遠等於放行當時的角色。
+- **補充**（#13）：改變成員的每個操作都在一筆交易裡先鎖住這份樂譜的列，所以同時送到的兩個操作不會讓樂譜沒有 Owner。轉移時接收者的帳號列以 `FOR SHARE` 鎖住，同時被停用的帳號不會成為 Owner；轉移沒有恰好改到兩筆時整筆交易撤回。之後會動 `score_members` 的操作（admin 的轉移）共用同一個入口（`members.ts` 的 `changeMembers`）。
+- **補充**（#13）：角色改變時（降級與升級都是）、被移除、離開、轉移（雙方），伺服器在交易完成後關閉該帳號對這份樂譜的連線（[`accounts.md`](accounts.md) 第 9 節）。升級也關，是為了讓連線的唯讀與否永遠等於放行當時的角色。
 
 ### 3.5 唯讀連結
 
@@ -143,7 +143,7 @@
 | `DELETE /api/scores/:id/link` | 撤銷；關閉使用它的連線 | Owner |
 | `POST /api/s/:token` | 訪客：→ `{ scoreId, title, ticket }`；token 錯誤一律 404（補充：用 POST，讓它經過 Origin 檢查） | 不必登入 |
 
-- **補充**（#136）：`POST`、`DELETE` 走 `members.ts` 的 `changeMembers`（`{ by: "owner" }`）：先鎖住團譜列，再確認呼叫者是 Owner，然後才讀舊 token、寫新 token。和轉移同時送到、等鎖時擁有權已經轉走的請求，回 403 `forbidden`，不寫入、不關閉任何連線；團譜已刪除回 404。`GET` 的 Owner 判斷與 token 在同一個 statement 讀出（同一個快照），前 Owner 讀不到新 Owner 之後產生的 token。只有 Owner 能做、會寫團譜列的操作，一律先鎖住團譜列、再確認 Owner：未刪除的團譜走 `changeMembers`（刪除團譜，#15；唯讀連結）；還原已刪除的團譜不經 `changeMembers`（它找不到已刪除的團譜），由 `deletion.ts` 自己鎖住列、在鎖內查 Owner，是同等的做法。測試：`apps/server/tests/links.test.ts` 的「an Owner who hands the score over as they make or revoke its link …」與「the Owner of a moment ago, reading the link …」。
+- **補充**（#136）：`POST`、`DELETE` 走 `members.ts` 的 `changeMembers`（`{ by: "owner" }`）：先鎖住樂譜列，再確認呼叫者是 Owner，然後才讀舊 token、寫新 token。和轉移同時送到、等鎖時擁有權已經轉走的請求，回 403 `forbidden`，不寫入、不關閉任何連線；樂譜已刪除回 404。`GET` 的 Owner 判斷與 token 在同一個 statement 讀出（同一個快照），前 Owner 讀不到新 Owner 之後產生的 token。只有 Owner 能做、會寫樂譜列的操作，一律先鎖住樂譜列、再確認 Owner：未刪除的樂譜走 `changeMembers`（刪除樂譜，#15；唯讀連結）；還原已刪除的樂譜不經 `changeMembers`（它找不到已刪除的樂譜），由 `deletion.ts` 自己鎖住列、在鎖內查 Owner，是同等的做法。測試：`apps/server/tests/links.test.ts` 的「an Owner who hands the score over as they make or revoke its link …」與「the Owner of a moment ago, reading the link …」。
 
 ### 3.6 版本
 
@@ -156,9 +156,9 @@
 
 - **補充**（#67）：`GET /api/scores/:id/versions` 回 `{ versions: [...] }`，每一筆是 `id`、`createdAt`、`reason`、`name`（自動版本是 null）、`byteSize`，依 `createdAt`（再依 `id`）由新到舊；形狀在 contracts 的 `versionList`。不分頁：自動版本最多 200 個。
 - **補充**（#67）：`GET /api/scores/:id/versions/:versionId` 直接回遷移後的 `ScoreJSON`（`scoreSchema`）。版本比伺服器新、缺遷移步驟、步驟失敗、或內容壞掉（解壓以 `MAX_VERSION_BYTES` 為上限）時回 409 `version_unreadable`，並寫 error log。
-- **補充**（#67）：`POST /api/scores/:id/versions` 目前只收 `{ name: string }`（1–100 字元，去掉前後空白），沒有 `name` 回 400：成員「把目前內容存成命名版本」，`reason = 'manual'`，不論內容是否和最新版本相同都建立新的一筆，回 201 `{ versionId }`，`created_by` 是發起的帳號。內容是伺服器當下的：伺服器以 direct connection 開啟文件（記憶體裡有就用那一份，沒有就照 `onLoadDocument` 載入、遷移），在 `createVersion` 鎖住團譜列之後讀 `docToJson`（`collab.saveVersion`）。鎖住之後、讀內容之前（`createVersion` 的 `admit`）再確認一次：團譜沒有被軟刪除（否則 404）、發起者仍是 Owner 或 Editor（被移除 404、被降成 Viewer 403）；文件不在記憶體、而團譜在請求進來之後被刪除時，載入失敗也回 404。文件被凍結（collab.md 2.1）時回 409 `score_read_only`，不建立。**補充**（#68）：不帶 `name`（body 是 `{}`）是還原前的版本：`reason = 'before_restore'`、`name` 是 null、`created_by` 是發起的帳號，內容同樣由 `collab.saveVersion` 讀伺服器當下的內容，角色與刪除同樣在鎖內再確認一次（`admit`），凍結的文件同樣回 409 `score_read_only`。和最新版本相同時不另建，回 200 與最新版本的 `{ versionId }`；建立時回 201。沒有 body 或 `name: null` 仍是 400。
-- **補充**（#67）：`PATCH` 的 `name` 是 1–100 字元（去掉前後空白）或 null（取消命名），回這個版本（`versionSummary` 的形狀）。在鎖住團譜列的交易裡寫入，並在鎖內再確認一次團譜未刪除與角色，所以和建立版本時的保留刪除不會交錯。取消命名不立刻套用保留規則，下一次建立版本時才算進 200 個。`manual` 版本不能取消命名（409 `version_name_required`），只能改名（collab.md 8.4）。
-- **補充**（#67）：四個 route 都先檢查角色再檢查內容：非成員（含已刪除的團譜）一律 404 `not_found`，Viewer 對 `POST`、`PATCH` 一律 403 `forbidden`。版本不屬於這份團譜、不存在、`:versionId` 不是 UUID 都是 404。
+- **補充**（#67）：`POST /api/scores/:id/versions` 目前只收 `{ name: string }`（1–100 字元，去掉前後空白），沒有 `name` 回 400：成員「把目前內容存成命名版本」，`reason = 'manual'`，不論內容是否和最新版本相同都建立新的一筆，回 201 `{ versionId }`，`created_by` 是發起的帳號。內容是伺服器當下的：伺服器以 direct connection 開啟文件（記憶體裡有就用那一份，沒有就照 `onLoadDocument` 載入、遷移），在 `createVersion` 鎖住樂譜列之後讀 `docToJson`（`collab.saveVersion`）。鎖住之後、讀內容之前（`createVersion` 的 `admit`）再確認一次：樂譜沒有被軟刪除（否則 404）、發起者仍是 Owner 或 Editor（被移除 404、被降成 Viewer 403）；文件不在記憶體、而樂譜在請求進來之後被刪除時，載入失敗也回 404。文件被凍結（collab.md 2.1）時回 409 `score_read_only`，不建立。**補充**（#68）：不帶 `name`（body 是 `{}`）是還原前的版本：`reason = 'before_restore'`、`name` 是 null、`created_by` 是發起的帳號，內容同樣由 `collab.saveVersion` 讀伺服器當下的內容，角色與刪除同樣在鎖內再確認一次（`admit`），凍結的文件同樣回 409 `score_read_only`。和最新版本相同時不另建，回 200 與最新版本的 `{ versionId }`；建立時回 201。沒有 body 或 `name: null` 仍是 400。
+- **補充**（#67）：`PATCH` 的 `name` 是 1–100 字元（去掉前後空白）或 null（取消命名），回這個版本（`versionSummary` 的形狀）。在鎖住樂譜列的交易裡寫入，並在鎖內再確認一次樂譜未刪除與角色，所以和建立版本時的保留刪除不會交錯。取消命名不立刻套用保留規則，下一次建立版本時才算進 200 個。`manual` 版本不能取消命名（409 `version_name_required`），只能改名（collab.md 8.4）。
+- **補充**（#67）：四個 route 都先檢查角色再檢查內容：非成員（含已刪除的樂譜）一律 404 `not_found`，Viewer 對 `POST`、`PATCH` 一律 403 `forbidden`。版本不屬於這份樂譜、不存在、`:versionId` 不是 UUID 都是 404。
 
 ### 3.7 樂句（M4）
 
@@ -205,7 +205,7 @@
 | `account_not_found` | 404 | 加入成員時帳號名稱不存在 |
 | `already_member`、`username_taken`、`identity_taken`、`cannot_disable_self`、`owner_cannot_leave` | 409 | |
 | `revision_conflict` | 409 | 樂句的 `baseRevision` 不符 |
-| `score_read_only` | 409 | 團譜被凍結（collab.md 2.1），不能存成版本（補充，#67），也不能改標題 |
+| `score_read_only` | 409 | 樂譜被凍結（collab.md 2.1），不能存成版本（補充，#67），也不能改標題 |
 | `version_unreadable` | 409 | 這台伺服器讀不了這個版本，不能預覽或還原（補充，#67） |
 | `version_name_required` | 409 | 成員手動存下的版本（`manual`）不能取消命名（補充，#67） |
 | `recognition_in_progress` | 409 | 自己已有一件辨識在跑 |
