@@ -7,7 +7,7 @@ import type { Rect, ScoreRenderer } from "@studio/score-render";
 import { type Ref, ref, shallowRef } from "vue";
 
 import { useLyricEntry } from "./lyricEntry";
-import { clearOf, entryRect, markBoxesOf, type Span, structuralEnds, structureBoxesOf } from "./overlay";
+import { clearOf, entryRect, type MarkBox, markBoxesOf, type Span, structuralEnds, structureBoxesOf } from "./overlay";
 import { selectionBoxes } from "./presence";
 
 export interface EditorOverlayOptions {
@@ -32,7 +32,7 @@ export function useEditorOverlay({ session, renderer, reserved, scroller, tell, 
   /** Where the selection is drawn: a box for each system it is on. */
   const selectionRects = shallowRef<Rect[]>([]);
   /** Where the mark selected is drawn; none without one. */
-  const markRects = shallowRef<Rect[]>([]);
+  const markRects = shallowRef<MarkBox[]>([]);
   /** Where the bars a structural command works on are drawn, dashed over every part. */
   const structureRects = shallowRef<Rect[]>([]);
   /** The box the text of a beat is typed in, while it is open: what it asked for and where it is. */

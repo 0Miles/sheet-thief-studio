@@ -4,9 +4,11 @@
 // after it: taking it back puts back what was there, but where another member wrote since; notes they
 // took away or wrote over are theirs, and nothing older comes back in their place. Yjs's own
 // UndoManager knows whose an item is, not what a beat is: it writes over what others put on one, and
-// loses its way in what they took away. A bar or a part a step put in the score stays, whole, once
-// another member wrote in it.
-import { barsOf, type BeatDuration, dropLooseTies, giveWay, keysAfter, lengthOf, LOCAL, metaOf, ordered, partsOf, positionOf, sortedByOrder, type Tuplet, type VoiceAddress } from "@studio/score-model";
+// loses its way in what they took away. A bar or a part is never taken away, only marked as out of
+// the score (docs/spec/schema.md, section 1): one a step put in stays, whole, once another member
+// wrote in it, and a step whose work is out of the score, under a version another restored, or in
+// music another divided into other bars, waits until that is undone.
+import { allBars, allParts, type BeatDuration, contentMapOf, divideBack, type Division, divisionsOf, dropLooseTies, giveWay, isInScore, lastDivision, lastRestore, leftBy, lengthOf, LOCAL, metaOf, newId, OUT, type OutMark, positionOf, restoresOf, saysMoved, saysOut, seenIn, type Tuplet, turnedRound, type VoiceAddress, writeOutMark } from "@studio/score-model";
 import * as Y from "yjs";
 
 /** Whether there is a step to undo, and one to redo. */
@@ -15,22 +17,22 @@ export interface HistoryState {
   canRedo: boolean;
 }
 
-/** What undoing or redoing did. */
-export interface StepTaken<Place> {
-  /** Where typing was after the step and goes back to, before it; the other way round for a redo. Null when nobody kept that, or nothing changed. */
-  places: { from: Place; to: Place } | null;
-  /** Whether a bar or a part it would have taken away stays, because another member wrote in it. */
-  othersWrote: boolean;
+/** Where typing was after a step and goes back to, before it; the other way round for a redo. */
+export interface PlacesOf<Place> {
+  from: Place;
+  to: Place;
+  /** How it divided music into other bars. */
+  division?: Division | undefined;
 }
 
 export interface History<Place> {
   state(): HistoryState;
   /** Called each time there comes or ceases to be a step to undo or to redo. */
   onChange(listener: (state: HistoryState) => void): () => void;
-  /** Undo or redo a step. */
-  step(effect: "undo" | "redo"): StepTaken<Place>;
-  /** Run a command, and keep where typing was before and after it with the step it made, if it made one; `places` null keeps nothing. */
-  keep(run: () => { before: Place; after: Place } | null): void;
+  /** Undo or redo a step; null when nobody kept its places, or nothing changed. */
+  step(effect: "undo" | "redo"): PlacesOf<Place> | null;
+  /** Run a command, and keep where typing was before and after it with the step it made, if it made one, and the music it divided into other bars; null keeps nothing. */
+  keep(run: () => { before: Place; after: Place; division?: Division | undefined } | null): void;
   /** Run a change that joins the step of the one before it, if that made one: the second digit of a fret. */
   join(change: () => void): void;
   destroy(): void;
@@ -47,13 +49,6 @@ interface HeldMap {
 const isMap = (held: Held | undefined): held is HeldMap => held !== undefined && "map" in held;
 const valueOf = (held: Held | undefined): unknown => (held === undefined || isMap(held) ? undefined : held.value);
 
-/** A voice brought back with beats another member wrote since in it: which beats came back, and which are theirs. */
-interface Mixed {
-  keys: readonly string[];
-  back: string[];
-  since: string[];
-}
-
 /** What one transaction did at a key of a map that was there before it: undefined for nothing there. */
 interface Change {
   on: Shared;
@@ -65,25 +60,26 @@ interface Change {
 /** A place of a voice. */
 type Spot = VoiceAddress & { at: string };
 
-/** The bars and the parts that stay, by id. */
-interface Kept {
-  bars: Set<string>;
-  parts: Set<string>;
-}
-
 /** How long the beats of a voice last, by position (`lasting`). */
 type Lengths = ReadonlyMap<string, string>;
+
+/** What a transaction did to a bar or a part: whether it was in the score before it and after it, and what it held then, when it came. */
+interface Move {
+  was: boolean;
+  is: boolean;
+  held?: HeldMap;
+}
 
 /**
  * What one transaction did, how long the beats of the voices it wrote in lasted before it, and after
  * it, with the positions where it left the rest of a beat it wrote over, the notes maps it left
- * empty, and the ids of the bars and the parts in score order before it and after it, when it wrote any.
+ * empty, and the bars and the parts it put in the score or took out of it.
  */
 interface Changes {
   changes: Change[];
   stood: Map<Shared, { before: Lengths; after: Lengths; rests: ReadonlySet<string> }>;
   emptied: Set<Shared>;
-  orders: Map<Shared, { before: string[]; after: string[] }>;
+  moved: Map<Shared, Move>;
 }
 
 /** A beat, through the maps it is written in one after the other: taken away and brought back, it is another map, and steps that wrote in the first mean the last. */
@@ -105,21 +101,41 @@ interface Cut {
 interface Step<Place> {
   /** One, but for a change that joined it. */
   made: Changes[];
+  /** When the version restored last was, once it was made (`lastRestore`). */
+  under: number;
+  /** The bars it is in, and the last division of the music in them, once it was made (`lastDivision`): the places it wrote at are those of the music only under that one. */
+  bars: ReadonlySet<Shared>;
+  within: ReturnType<typeof lastDivision>;
+  /** Whether it wrote in no music that was there, only whole bars and what is on them: it can be taken back without that division too. */
+  onBars: boolean;
   places?: { before: Place; after: Place };
+  /** Music it divided into other bars. */
+  division?: Division | undefined;
 }
 
-/** What a map holds at a key, down to the last field, by the item that says so there; undefined for none. The score is made of nothing but maps and plain values. */
-function heldAt(itemAt: (map: Shared, key: string) => Y.Item | null, map: Shared, key: string): Held | undefined {
+/** How many maps are in one another from a part down: the part, its content, a bar, a voice, a beat, its notes. */
+const LEVELS = 6;
+
+/** What a map holds at a key, down to the last field, by the item that says so there; undefined for none, and for a beat that is not there (`isLeftBehind`). The score is made of nothing but maps, no more in one another than `LEVELS`, and plain values. */
+function heldAt(itemAt: (map: Shared, key: string) => Y.Item | null, map: Shared, key: string, levels = LEVELS): Held | undefined {
   const content = itemAt(map, key)?.content;
   if (content === undefined) return undefined;
   if (!(content instanceof Y.ContentType)) return { value: content.getContent().at(-1) };
   const inside: unknown = content.type;
-  if (!(inside instanceof Y.Map)) return undefined;
+  if (!(inside instanceof Y.Map) || levels === 0) return undefined;
   const fields = [...inside._map.keys()].flatMap((name): [string, Held][] => {
-    const field = heldAt(itemAt, inside as Shared, name);
+    const field = heldAt(itemAt, inside as Shared, name, levels - 1);
     return field === undefined ? [] : [[name, field]];
   });
-  return { map: inside as Shared, fields: new Map(fields) };
+  const held = { map: inside as Shared, fields: new Map(fields) };
+  return isLeftBehind(held) ? undefined : held;
+}
+
+/** Whether something held is a beat music divided into other bars left behind, as `isMoved` has it now. */
+function isLeftBehind({ fields }: HeldMap): boolean {
+  const notes = fields.get("notes");
+  const names = [...fields.keys()];
+  return names.some(saysMoved) && isMap(notes) && notes.fields.size === 0 && names.every((name) => saysMoved(name) || ["notes", ...LENGTH].includes(name));
 }
 
 const itemNow = (map: Shared, key: string): Y.Item | null => {
@@ -149,6 +165,7 @@ type Tieable = { tie?: true } | undefined;
 const sameButTie = (a: unknown, b: unknown): boolean => a !== undefined && b !== undefined && sameValue({ ...(a as object), tie: undefined }, { ...(b as object), tie: undefined });
 /** Whether a note is the one left there but for its tie: that goes when something comes before the note, a bar or another's note, and says nothing of who wrote this one. */
 const isUntied = (now: unknown, left: unknown): boolean => (left as Tieable)?.tie === true && (now as Tieable)?.tie !== true && sameButTie(now, left);
+const withoutTie = (note: unknown): unknown => Object.fromEntries(Object.entries(note as object).filter(([field]) => field !== "tie"));
 /** Whether what is there reads as it was left, though others may have taken the ties off its notes. */
 const readsAsLeft = (now: Held | undefined, left: Held | undefined): boolean => reads(now, left, (is, was) => sameValue(is, was) || isUntied(is, was));
 
@@ -162,13 +179,7 @@ function writtenSince(now: Held | undefined, left: Held | undefined): boolean {
   return [...now.fields].some(([name, held]) => writtenSince(held, isMap(left) ? left.fields.get(name) : undefined));
 }
 
-/** A map in the score, and the keys down to it from the top; undefined for none there. */
-function mapAt(top: unknown, keys: readonly string[]): Shared | undefined {
-  const map = keys.reduce((around, key) => (around instanceof Y.Map ? (around as Shared).get(key) : undefined), top);
-  return map instanceof Y.Map ? (map as Shared) : undefined;
-}
-
-/** The map a map is in, and the keys down to it from the top of the score; that of a voice has four: its part, "content", its bar, its voice. */
+/** The map at the top of the score a map is in, and the keys down to it; that of a voice has four: its part, "content", its bar, its voice. */
 function pathOf(map: Shared): { top: unknown; keys: string[] } {
   const keys: string[] = [];
   let top: Y.AbstractType<unknown> = map as Y.AbstractType<unknown>;
@@ -198,11 +209,13 @@ function unitsOf(lasts: string | undefined): number {
   return value === undefined ? 0 : lengthOf({ value, dots: dots ?? 0, ...(tuplet && { tuplet }) });
 }
 
-export function createHistory<Place>(doc: Y.Doc): History<Place> {
-  const bars = barsOf(doc);
-  const parts = partsOf(doc);
-  // The title of the score is undone too.
-  const tops: unknown[] = [bars, parts, metaOf(doc)];
+/** Undo and redo in a score; `othersWrote` is told when a bar or a part undo or redo would have taken out stays, or comes back, because another member wrote in it. */
+export function createHistory<Place>(doc: Y.Doc, othersWrote: () => void): History<Place> {
+  const bars = allBars(doc) as unknown as Shared;
+  const parts = allParts(doc) as unknown as Shared;
+  const divisions = divisionsOf(doc);
+  // The title of the score is undone too, and that a version was restored, or music divided.
+  const tops: unknown[] = [bars, parts, metaOf(doc), restoresOf(doc), divisions];
   const undoable: Step<Place>[] = [];
   const redoable: Step<Place>[] = [];
   const listeners = new Set<(state: HistoryState) => void>();
@@ -222,24 +235,22 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
     beats.set(map, beat);
     return beat;
   }
-  /** Beats of steps that others took away, as they were then: brought back, they are the same. */
-  const away = new Map<Beat, HeldMap>();
-  /** What each part held in the bars it last lost, or was itself taken away with, as far as this page saw, and the map it was in: a bar and a part taken away one after the other come back with it whichever comes first. */
-  const lost = new Map<string, { content: Shared; bars: Map<string, HeldMap> }>();
+  /** Beats of steps that others took away, as they were each time: brought back as any of those, they are the same. */
+  const away = new Map<Beat, HeldMap[]>();
+  /** The bars and the parts undo took out, each with the id of its mark: the server puts them back when another member wrote in them meanwhile (`putBackWritten`). */
+  const takenOut = new Map<Shared, string>();
 
   /** Whether a map is a voice of the score, whose keys are positions. */
   const isVoice = (map: Shared): boolean => {
     const { top, keys } = pathOf(map);
     return top === parts && keys.length === 4 && keys[1] === "content";
   };
-  /** What a map is now. A beat, and its notes, are followed from map to map (`Beat`); a voice, a bar, a part is whatever is in its place. */
+  /** What a map is now; undefined once it is gone. A beat, and its notes, are followed from map to map (`Beat`). */
   function current(map: Shared): Shared | undefined {
     if (!map._item?.deleted) return map;
     if (voiceAround(map) !== undefined) return beatOf(map).map;
     const around = map._item.parent as Shared;
-    if (voiceAround(around) !== undefined) return mapAt(beatOf(around).map, [map._item.parentSub!]);
-    const { top, keys } = pathOf(map);
-    return mapAt(top, keys);
+    return voiceAround(around) === undefined ? undefined : (beatOf(around).map.get(map._item.parentSub!) as Shared | undefined);
   }
 
   /** The voice whose beat a map is; undefined for any other map. */
@@ -251,11 +262,37 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
   /** Whether a map holds the notes of a beat. */
   const isNotes = (map: Shared): boolean => map._item?.parentSub === "notes" && voiceAround(map._item.parent as Shared) !== undefined;
 
-  /** Whether a map holds what a part has in each bar. */
-  const isContent = (map: Shared): boolean => {
-    const { top, keys } = pathOf(map);
-    return top === parts && keys.length === 2 && keys[1] === "content";
-  };
+  /** The bar or the part a map holds the marks of; undefined for any other map. */
+  function markedBy(map: Shared): Shared | undefined {
+    const item = map._item?.parent as Shared | undefined;
+    return map._item?.parentSub === OUT && (item?._item?.parent === bars || item?._item?.parent === parts) ? item : undefined;
+  }
+
+  /** The part and the bar a key of a map is of or in, those there are. */
+  function itemsAround({ on, key }: Change): (Shared | undefined)[] {
+    const { top, keys } = pathOf(on);
+    const [id, field, barId] = [...keys, key];
+    if (top === bars) return [bars.get(id!) as Shared | undefined];
+    if (top !== parts) return [];
+    return [parts.get(id!) as Shared | undefined, ...(field === "content" && barId !== undefined ? [bars.get(barId) as Shared | undefined] : [])];
+  }
+
+  /** The bar or the part there is now where one was: the one another member put there with the same id, dividing the same music as this one did at the same moment. */
+  const inPlaceOf = (item: Shared): Shared => (item._item!.deleted ? (((item._item!.parent as Shared).get(item._item!.parentSub!) as Shared | undefined) ?? item) : item);
+
+  /** Whether a change is one the score shows: not to what is in a bar or a part taken out of it. Whether one is out is shown. */
+  const isSeen = (change: Change): boolean => itemsAround(change).every((item) => item !== undefined && (isInScore(item) || markedBy(change.on) === item));
+
+  /** All that is in a bar, in whichever part, or in a part: but whether it is in the score, and where a bar stands, as no member moves one. */
+  function holding(item: Shared): HeldMap {
+    const isBar = item._item!.parent === bars;
+    const own = [...item._map.keys()].filter((name) => name !== OUT && !(isBar && name === "order")).map((name): [string, Held | undefined] => [name, heldNow(item, name)]);
+    const inParts = isBar ? [...allParts(doc)].flatMap(([partId, part]): [string, Held | undefined][] => {
+      const content = contentMapOf(part);
+      return content ? [[`part ${partId}`, heldNow(content as Shared, item._item!.parentSub!)]] : [];
+    }) : [];
+    return { map: item, fields: new Map([...own, ...inParts].filter((field): field is [string, Held] => field[1] !== undefined)) };
+  }
 
   /** Whether a key of a map says how long a beat lasts. */
   const isLength = (map: Shared, key: string): boolean => LENGTH.includes(key) && voiceAround(map) !== undefined;
@@ -269,17 +306,6 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
   }
 
   const lengthsOf = (itemAt: (map: Shared, key: string) => Y.Item | null, voice: Shared): Lengths => new Map([...voice._map.keys()].map((at) => [at, lasting(heldAt(itemAt, voice, at))]));
-
-  /** The bars or the parts there were before a transaction, in score order. */
-  function orderBefore(before: ReturnType<typeof itemBefore>, top: Shared): string[] {
-    return sortedByOrder(
-      [...top._map.keys()].flatMap((id): [string, string][] => {
-        const content = before(top, id)?.content;
-        const order: unknown = content instanceof Y.ContentType ? before(content.type as Shared, "order")?.content.getContent().at(-1) : undefined;
-        return typeof order === "string" ? [[order, id]] : [];
-      }),
-    );
-  }
 
   /** Where a transaction left the rest of a beat of a voice it wrote over: on beats it made in the time of that beat, of its notes. */
   function restsIn(before: ReturnType<typeof itemBefore>, voice: Shared, was: Lengths, is: Lengths): ReadonlySet<string> {
@@ -301,7 +327,7 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
     const changes: Change[] = [];
     const stood: Changes["stood"] = new Map();
     const emptied: Changes["emptied"] = new Set();
-    const orders: Changes["orders"] = new Map();
+    const moved: Changes["moved"] = new Map();
     for (const [type, keys] of transaction.changed) {
       const on: unknown = type;
       if (!(on instanceof Y.Map) || !tops.includes(pathOf(on as Shared).top)) continue;
@@ -313,65 +339,17 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
         const [was, is] = [lengthsOf(before, voice), lengthsOf(itemNow, voice)];
         stood.set(voice, { before: was, after: is, rests: restsIn(before, voice, was, is) });
       }
-      for (const top of [bars, parts]) if (map === (top as unknown)) orders.set(map, { before: orderBefore(before, map), after: ordered(top) });
+      const marked = markedBy(map);
+      if (marked !== undefined) moved.set(marked, { was: !saysOut([...map._map.keys()].map((step) => [step, before(map, step)?.content.getContent().at(-1)])), is: isInScore(marked) });
     }
     for (const change of changes) {
+      if ((change.on === bars || change.on === parts) && isMap(change.after)) moved.set(change.after.map, { was: false, is: true });
       const beat = beatIn(change);
       if (beat !== undefined) beatOf(beat.map);
       if (isVoice(change.on) && isMap(change.before)) beatOf(change.before.map);
     }
-    return { changes: [...changes, ...comingWith(changes)], stood, emptied, orders };
-  }
-
-  /** A part brought back, with what it held in the bars it lost too: they may come back after it. */
-  function withLost(change: Change): Change {
-    const { on, key, before, after } = change;
-    const bars = lost.get(key)?.bars;
-    const content = isMap(after) ? after.fields.get("content") : undefined;
-    if ((on as unknown) !== parts || before !== undefined || !isMap(after) || !isMap(content) || bars === undefined) return change;
-    return { ...change, after: { ...after, fields: new Map([...after.fields, ["content", { ...content, fields: new Map([...bars, ...content.fields]) }]]) } };
-  }
-
-  /**
-   * What the parts hold in the bars some changes brought into the score, and did not write: a part
-   * brought back by another member had it already, or has it once it is brought back. It came with
-   * the bar, and goes with it.
-   */
-  function comingWith(changes: readonly Change[]): Change[] {
-    const came = changes.filter(({ on, before, after }) => (on as unknown) === bars && before === undefined && isMap(after)).map(({ key }) => key);
-    /** Whether the part itself was put there, or taken away: that says what it held. */
-    const isWritten = (partId: string) => changes.some(({ on, key }) => (on as unknown) === parts && key === partId);
-    return came.flatMap((barId) =>
-      [...new Set([...parts.keys(), ...lost.keys()])].flatMap((partId): Change[] => {
-        const on = mapAt(parts, [partId, "content"]) ?? lost.get(partId)?.content;
-        if (on === undefined || isWritten(partId) || changes.some((change) => change.key === barId && change.on === on)) return [];
-        const after = parts.has(partId) ? heldNow(on, barId) : lost.get(partId)!.bars.get(barId);
-        return after === undefined ? [] : [{ on, key: barId, before: undefined, after }];
-      }),
-    );
-  }
-
-  /** Remember what a transaction took away of what parts hold in bars (`lost`). */
-  function rememberLost(transaction: Y.Transaction): void {
-    const before = itemBefore(transaction);
-    const lose = (partId: string, content: Shared, fields: Iterable<[string, Held | undefined]>): void => {
-      const bars = lost.get(partId)?.bars ?? new Map<string, HeldMap>();
-      for (const [barId, held] of fields) if (isMap(held)) bars.set(barId, held);
-      if (bars.size > 0) lost.set(partId, { content, bars });
-    };
-    for (const [type, keys] of transaction.changed) {
-      const on: unknown = type;
-      if (!(on instanceof Y.Map)) continue;
-      const map = on as Shared;
-      const changed = [...keys].filter((key) => key !== null);
-      if ((on as unknown) === parts) {
-        for (const partId of changed) {
-          const part = heldAt(before, map, partId);
-          const content = isMap(part) ? part.fields.get("content") : undefined;
-          if (isMap(content)) lose(partId, content.map, content.fields);
-        }
-      } else if (isContent(map)) lose(pathOf(map).keys[0]!, map, changed.map((barId) => [barId, heldAt(before, map, barId)]));
-    }
+    for (const [item, move] of moved) if (move.is && !move.was) move.held = holding(item);
+    return { changes, stood, emptied, moved };
   }
 
   /** The beats of steps in something held. */
@@ -391,20 +369,19 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
   }
 
   /** After a transaction, the beats it took away that are there again, whoever put them there, reading as they did: they are the beats the steps wrote. */
-  function follow(taken: readonly [Beat, HeldMap][], among: Map<Beat, HeldMap>): void {
-    for (const [beat, held] of taken) if (beat.map._item?.deleted) among.set(beat, held);
+  function follow(taken: readonly [Beat, HeldMap][], among: Map<Beat, HeldMap[]>): void {
+    const add = (beat: Beat, held: readonly HeldMap[]) => among.set(beat, held.reduce((all: HeldMap[], each) => (all.some((one) => reads(one, each)) ? all : [...all, each]), among.get(beat) ?? []));
+    for (const [beat, held] of taken) if (beat.map._item?.deleted) add(beat, [held]);
     for (const [beat, held] of among) {
-      if (beat.map._item?.deleted) {
-        const { top, keys } = pathOf(beat.map);
-        const around = mapAt(top, keys.slice(0, -1));
-        const now = around && heldNow(around, keys.at(-1)!);
-        if (!isMap(now) || !reads(now, held)) continue;
-        if (beats.has(now.map)) {
-          beat.into = beatOf(now.map);
-          beat.into.cut ??= beat.cut;
-        } else beats.set((beat.map = now.map), beat);
-      }
-      among.delete(beat);
+      if (!beat.map._item?.deleted) continue;
+      const now = heldNow(beat.map._item.parent as Shared, beat.map._item.parentSub!);
+      if (!isMap(now) || !held.some((each) => reads(now, each))) continue;
+      if (beats.has(now.map)) {
+        beat.into = beatOf(now.map);
+        beat.into.cut ??= beat.cut;
+        among.delete(beat);
+        add(beat.into, held);
+      } else beats.set((beat.map = now.map), beat);
     }
   }
 
@@ -444,95 +421,6 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
     return isMap(notes) ? notes.fields.size : 0;
   };
 
-  /** The bars and the parts some changes put in the score that another member has written in since: in a bar, in whichever part. */
-  function keptOf(changes: readonly Change[]): Kept {
-    const added = (top: unknown) => changes.filter(({ on, key, before, after }) => on === top && before === undefined && isMap(after) && on.has(key));
-    const written = ({ on, key, after }: Change): boolean => writtenSince(heldNow(on, key), after);
-    // No member moves a bar: another ordering key is only what puts it in its place (`settle`).
-    const inPlace = ({ on, key, after }: Change): Change => ({ on, key, before: undefined, after: isMap(after) ? { ...after, fields: new Map([...after.fields, ["order", heldNow(on.get(key) as Shared, "order")!]]) } : after });
-    const kept: Kept = { bars: new Set(added(bars).filter((each) => written(inPlace(each))).map(({ key }) => key)), parts: new Set(added(parts).filter(written).map(({ key }) => key)) };
-    const barIds = added(bars).map(({ key }) => key);
-    if (barIds.length === 0) return kept;
-    for (const partId of parts.keys()) {
-      const content = mapAt(parts, [partId, "content"]);
-      if (content === undefined) continue;
-      const part = changes.find(({ on, key }) => (on as unknown) === parts && key === partId)?.after;
-      const whole = isMap(part) ? part.fields.get("content") : undefined;
-      const left = isMap(whole) ? whole.fields : new Map(changes.filter(({ on }) => current(on) === content).map(({ key, after }) => [key, after]));
-      for (const barId of barIds) if (writtenSince(heldNow(content, barId), left.get(barId))) kept.bars.add(barId);
-    }
-    return kept;
-  }
-
-  const orderKeys = (top: Y.Map<Y.Map<unknown>>): Map<string, unknown> => new Map([...top].map(([id, each]) => [id, each.get("order")]));
-
-  /**
-   * Put some bars or parts between those of `order` they stood between, one after the other: right
-   * after the one before them, when they are not. A restored version gives all it holds other
-   * ordering keys, and what another member's step brings back has its own. Where neither of the two
-   * is there, last, or with `loose` where their keys put them.
-   */
-  function settle(top: Y.Map<Y.Map<unknown>>, order: readonly string[], ids: readonly string[], loose: boolean): void {
-    const settled = new Set(ordered(top).filter((id) => !ids.includes(id)));
-    for (const id of ids) {
-      const at = order.indexOf(id);
-      const before = order.slice(0, at).filter((each) => settled.has(each)).at(-1);
-      const next = order.slice(at + 1).find((each) => settled.has(each));
-      settled.add(id);
-      const now = ordered(top);
-      const isPlaced = (before === undefined || now.indexOf(before) < now.indexOf(id)) && (next === undefined || now.indexOf(id) < now.indexOf(next));
-      if (isPlaced && (loose || before !== undefined || next !== undefined)) continue;
-      const others = now.filter((each) => each !== id);
-      const after = before !== undefined ? others.indexOf(before) : next !== undefined ? others.indexOf(next) - 1 : others.length - 1;
-      top.get(id)!.set("order", keysAfter(top, others, after, 1)[0]);
-    }
-  }
-
-  /**
-   * After a step was taken back that brought bars or parts back, or put them in the place of others:
-   * they stand where they did before the step (`before`), and those it did not touch where they did
-   * just now (`was`, with their keys), though all around them has other ordering keys. But where no
-   * other member has put any elsewhere since the step (`after`), all it knew stand as before it.
-   */
-  function settlePlaces(top: Y.Map<Y.Map<unknown>>, { before, after }: { before: readonly string[]; after: readonly string[] }, was: readonly string[], keys: ReadonlyMap<string, unknown>): void {
-    const isMoved = (id: string) => top.get(id)?.get("order") !== keys.get(id);
-    const isAsLeft = sameValue(was.filter((id) => after.includes(id)), after.filter((id) => was.includes(id)));
-    const back = before.filter((id) => top.has(id) && isMoved(id));
-    if (back.length === 0) return;
-    settle(top, before, back, true);
-    if (was.some(isMoved)) settle(top, was, was.filter((id) => !isMoved(id) && !(isAsLeft && before.includes(id))), false);
-  }
-
-  /**
-   * What a part or a bar put in the place of another becomes: what was there before, but where
-   * another member wrote since, and in the bars that stay (`keptBars`). `mixed` is told of each
-   * voice that has beats of both, `put` of each beat that takes the place of one others took ties off.
-   */
-  function merged(keys: readonly string[], before: Held | undefined, after: Held | undefined, now: Held | undefined, keptBars: ReadonlySet<string>, mixed: Mixed[], put: Spot[]): Held | undefined {
-    if (keys.length === 3 && keys[1] === "content" && keptBars.has(keys[2]!)) return now;
-    // The bars that stay are found in the part.
-    if (reads(now, after) && (keys.length > 2 || keptBars.size === 0)) return before;
-    if (keys.length === 5 && readsAsLeft(now, after)) {
-      put.push(spotOf(keys));
-      return before;
-    }
-    // The note goes back to what it was, its tie stays off.
-    if (before !== undefined && isUntied(valueOf(now), valueOf(after))) return { value: Object.fromEntries(Object.entries(valueOf(before) as object).filter(([field]) => field !== "tie")) };
-    // A beat is one thing: another's note is not left on what was there before.
-    if (!isMap(before) || !isMap(after) || !isMap(now) || keys.length === 5) return now;
-    const names = [...new Set([...before.fields.keys(), ...now.fields.keys()])];
-    const fields = new Map(names.flatMap((name): [string, Held][] => {
-      const field = merged([...keys, name], before.fields.get(name), after.fields.get(name), now.fields.get(name), keptBars, mixed, put);
-      return field === undefined ? [] : [[name, field]];
-    }));
-    if (keys.length === 4) {
-      const written = names.filter((at) => fields.has(at) && !reads(before.fields.get(at), now.fields.get(at)));
-      const isTheirs = (at: string) => fields.get(at) === now.fields.get(at);
-      mixed.push({ keys, back: written.filter((at) => !isTheirs(at)), since: written.filter(isTheirs) });
-    }
-    return { map: before.map, fields };
-  }
-
   /** Make a beat that gave way whole again, for a step that knew it so; not when another member wrote on it since. Where it is then. */
   function rejoin(beat: Beat): { voice: Shared; at: string } | undefined {
     const { at, whole, pieces, ...cut } = beat.cut!;
@@ -540,11 +428,53 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
     const [first] = pieces.keys();
     if (voice === undefined || first === undefined) return undefined;
     const now = heldNow(voice, first);
-    if (first === at ? !isMap(now) || now.map !== beat.map || lasting(now) !== lasting(pieces.get(at)) : voice.has(at) || !reads(now, pieces.get(first))) return undefined;
+    if (first === at ? !isMap(now) || now.map !== beat.map || lasting(now) !== lasting(pieces.get(at)) : heldNow(voice, at) !== undefined || !reads(now, pieces.get(first))) return undefined;
     for (const [piece, left] of pieces) if (piece !== at && reads(heldNow(voice, piece), left)) voice.delete(piece);
     if (first !== at) voice.set(at, made(whole));
     else for (const name of LENGTH) beat.map.set(name, valueOf(whole.fields.get(name)));
     return { voice, at };
+  }
+
+  /** Say that undoing takes a bar or a part out of the score, and what the member saw in it. */
+  function takeOut(item: Shared, step: string, mark: Pick<OutMark, "out">): void {
+    writeOutMark(item, step, { ...mark, seen: seenIn(doc, item) });
+    takenOut.set(item, step);
+  }
+
+  /** Whether nobody has a beat in a bar or a part: its music was divided into others. */
+  const isEmpty = (item: Shared): boolean => [...holding(item).fields.values()].every((field) => !isMap(field) || [...field.fields.values()].every((voice) => !isMap(voice) || voice.fields.size === 0));
+  /** Say of all that took a bar out before that what this member wrote in it since goes with it. */
+  function goesWith(item: Shared): void {
+    const own = doc.clientID;
+    const wrote = seenIn(doc, item)[own] ?? 0;
+    const marks = item.get(OUT) as Y.Map<OutMark | null>;
+    for (const [step, mark] of [...marks]) if (mark?.seen !== undefined && (mark.seen[own] ?? 0) < wrote) marks.set(step, { ...mark, seen: { ...mark.seen, [own]: wrote } });
+  }
+  /** Whether a change to a mark is no more than that. */
+  const isOnlySeen = ({ before, after }: Change): boolean => before !== undefined && after !== undefined && (valueOf(before) as OutMark | null)?.out === (valueOf(after) as OutMark | null)?.out;
+
+  /**
+   * Take back what a step did to whether a bar or a part is in the score: its own mark, so that what
+   * other steps said goes on. One the step took out is back, though another took it out at the same
+   * moment; one it put in and undo takes out, or dividing music again, says what the member saw in it
+   * (`putBackWritten`). Where another said otherwise since, that goes on, and what the step said is
+   * gone: nobody could take it back once they undid theirs.
+   */
+  function takeBackMark(item: Shared, step: string, before: Held | undefined, { was, is }: Move, effect: "undo" | "redo"): void {
+    const marks = item.get(OUT) as Y.Map<OutMark>;
+    if (isInScore(item) !== is) {
+      if (marks.get(step)?.out === isInScore(item)) marks.delete(step);
+      return;
+    }
+    const mark = valueOf(before) as OutMark | undefined;
+    const out = mark?.out;
+    // One that made no difference, as another's stood over it, goes back under that.
+    if (was === is && mark !== undefined) marks.set(step, mark);
+    else if (out !== undefined) writeOutMark(item, step, { out });
+    else marks.delete(step);
+    if (was === is || isInScore(item)) return;
+    if (was) writeOutMark(item, step, { out: false });
+    else if (effect === "undo" || mark?.seen !== undefined) takeOut(item, step, { ...(out !== undefined && { out }) });
   }
 
   /**
@@ -553,13 +483,28 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
    * something of, without what the step wrote on it. What comes back gives way to the beats written
    * since in its time, so that a bar is no fuller than it was. `ours` says which notes the step
    * being taken back wrote. A bar or a part the step put in the score that another member wrote in
-   * stays as it is, with the ties and the pickup its coming changed: whether there is one.
+   * stays, with what the step wrote there and the ties and the pickup its coming changed; only what
+   * the step took away in it comes back. Whether there is one.
    */
-  function takeBack({ changes, stood, emptied, orders }: Changes, ours: (map: Shared, key: string) => boolean): boolean {
-    const kept = keptOf(changes);
-    const anyKept = kept.bars.size + kept.parts.size > 0;
-    const was = ([bars, parts] as Y.Map<Y.Map<unknown>>[]).map((top) => ({ top, order: ordered(top), keys: orderKeys(top) }));
-    const stays = ({ on, key }: Change): boolean => ((on as unknown) === parts ? kept.parts : (on as unknown) === bars || isContent(on) ? kept.bars : undefined)?.has(key) ?? false;
+  function takeBack({ changes, stood, emptied, moved }: Changes, effect: "undo" | "redo", ours: (map: Shared, key: string) => boolean): boolean {
+    const kept = [...moved].flatMap(([item, { held }]) => (held !== undefined && isInScore(inPlaceOf(item)) && writtenSince(holding(inPlaceOf(item)), held) ? [inPlaceOf(item)] : []));
+    const barStays = kept.some((item) => item._item!.parent === bars);
+    /** Take back whether the bars and the parts are in the score, those the step put in or those it took out. */
+    const takeBackMoves = (cameIn: boolean): void => {
+      for (const change of changes) {
+        const { on, key, before, after } = change;
+        const added = (on === bars || on === parts) && isMap(after) ? after.map : undefined;
+        const its = added ?? markedBy(on);
+        const move = its && moved.get(its);
+        const item = its && inPlaceOf(its);
+        if (item === undefined || move === undefined || (move.is && !move.was) !== cameIn || item._item!.deleted || kept.includes(item)) continue;
+        if (added === undefined && isOnlySeen(change)) continue;
+        if (added === undefined) takeBackMark(item, key, before, move, effect);
+        else if (isInScore(item)) takeOut(item, newId(), { out: true });
+      }
+    };
+    // What a step wrote in what it put in the score is taken back while it is there.
+    takeBackMoves(false);
     /** The beats brought back, and those given their length back, by voice. */
     const back = new Map<Shared, Map<string, "beat" | "length">>();
     const comesBack = (voice: Shared, at: string, what: "beat" | "length") => back.set(voice, (back.get(voice) ?? new Map<string, "beat" | "length">()).set(at, back.get(voice)?.get(at) ?? what));
@@ -588,32 +533,61 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
       const at = beat._item!.parentSub!;
       return still ? [] : [{ beat, voice, from: positionOf(at)!, to: positionOf(at)! + unitsOf(stood.get(voice)?.before.get(at)) }];
     });
+    /** The beat before the step that a position was in the time of, but not at the start of. */
+    const wholeAt = (voice: Shared, key: string): { at: string; from: number } | undefined => {
+      const units = positionOf(key) ?? 0;
+      return [...(stood.get(voice)?.before ?? [])].map(([at, lasts]) => ({ at, from: positionOf(at) ?? 0, lasts: unitsOf(lasts) })).find(({ from, lasts }) => from < units && from + lasts > units);
+    };
+    /** Whether what the step wrote on a beat is still there, or the rest it left of that beat after it is: the beat comes back as long as it was, whatever another made of the length of what the step wrote. */
+    const isWrittenOver = (beat: Shared): boolean => {
+      const voice = voiceAround(beat)!;
+      return played.get(beat) === true || [...(stood.get(voice)?.rests ?? [])].some((key) => wholeAt(voice, key)?.at === beat._item!.parentSub);
+    };
+    /** Whether a place holds the rest the step left of a beat, after what another wrote in the time of that beat since: they wrote over the beat too, and that stays of it. */
+    const isAfterTheirs = ({ on, key }: Change): boolean => {
+      const lengths = stood.get(on);
+      const whole = lengths?.rests.has(key) ? wholeAt(on, key) : undefined;
+      return whole !== undefined && [...(current(on)?.keys() ?? [])].some((at) => !lengths!.before.has(at) && !lengths!.after.has(at) && positionOf(at)! > whole.from && positionOf(at)! < positionOf(key)!);
+    };
     /** Whether a change is as the step left it. */
-    const standing = ({ on, key, before, after }: Change): boolean => {
+    const standing = (change: Change): boolean => {
+      const { on, key, before, after } = change;
       const map = current(on);
       if (map === undefined || map._item?.deleted) return false;
+      // That a division left a beat behind is of that division alone, whatever is on the beat.
+      if (saysMoved(key)) return asLeft(map, key, after);
       if (over.some(({ beat }) => beat === on || beat === on._item?.parent)) return false;
       if (before === undefined && over.some(({ voice, from, to }) => voice === on && positionOf(key)! > from && positionOf(key)! < to)) return false;
-      return isLength(on, key) ? lasted.get(on) === true : asLeft(map, key, after);
+      if (isAfterTheirs(change)) return false;
+      return isLength(on, key) ? lasted.get(on) === true || isWrittenOver(on) : asLeft(map, key, after);
     };
-    const mixed: Mixed[] = [];
     /** The beats that stay for what others wrote on them, by the map of each: what comes back gives way to them too. */
     const theirs = new Set<Shared>();
-    /** Where notes are tied over the end of bars that may not all go, or come back though others took off the ties of those in their place: they are untied when nothing before them goes on. */
+    /** Where notes are tied over the end of bars that may not all go, or are to be again, or come back though others took off the ties of those in their place: they are untied when nothing before them goes on. */
     const tied: Spot[] = [];
-    for (const change of changes.filter((each) => !stays(each) && standing(each))) {
+    /** Whether the step was one on whole bars, which takes ties off only because of those. */
+    const isOnBars = moved.size > 0 || changes.some(({ on }) => on._item?.parent === bars);
+    /** Whether another divided the music at the same moment, and left the beat of a change behind too: it stays so until they undo that. */
+    const isLeftToo = (change: Change): boolean => {
+      const beat = beatIn(change)?.map;
+      return beat !== undefined && !saysMoved(change.key) && [...beat.keys()].some((name) => saysMoved(name) && !changes.some(({ on, key }) => on === beat && key === name));
+    };
+    for (const change of changes.filter((each) => standing(each) && !isLeftToo(each))) {
       const { on, key, before, after } = change;
       const map = current(on)!;
-      if (kept.bars.size > 0) {
+      const there = heldNow(map, key);
+      const voice = isVoice(map);
+      // The bars, the parts and the places in them stay, whoever made them: marks say what is in the score.
+      if (markedBy(on) !== undefined || (!voice && isMap(there))) continue;
+      if (after !== undefined && itemsAround(change).some((item) => item !== undefined && kept.includes(item))) continue;
+      if (barStays) {
         if (key === "anacrusis") continue;
         if (isNotes(map) && isTieOnly(change)) {
           tied.push(spotOf(pathOf(map).keys));
           continue;
         }
       }
-      const there = heldNow(map, key);
-      const voice = isVoice(map);
-      if (voice && isMap(there) && isMap(after)) {
+      if (isMap(there) && isMap(after)) {
         const said = saidOn(there.map, before, after);
         const own = said.filter((each) => asLeft(each.map, each.key, each.left));
         if (own.length < said.length || (before !== undefined && notesOf(after) > 0 && notesOf(there) === 0)) {
@@ -628,20 +602,14 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
           continue;
         }
       }
-      const put = voice || before === undefined ? before : merged([...pathOf(map).keys, key], before, after, there, kept.bars, mixed, tied);
-      if (put !== undefined && !reads(there, after) && voice) tied.push(spotOf([...pathOf(map).keys, key]));
-      if (put !== undefined) map.set(key, made(put));
-      else if (there !== undefined) map.delete(key);
+      if (before !== undefined) {
+        if (voice && !reads(there, after)) tied.push(spotOf([...pathOf(map).keys, key]));
+        if (isOnBars && isNotes(map) && isTieOnly(change)) tied.push(spotOf(pathOf(map).keys));
+        // A note goes back to what it was, but its tie stays off when that is all others did to it.
+        map.set(key, isUntied(valueOf(there), valueOf(after)) ? withoutTie(valueOf(before)) : made(before));
+      } else if (there !== undefined) map.delete(key);
       if (voice && before !== undefined) comesBack(map, key, "beat");
       if (isLength(map, key)) comesBack(voiceAround(map)!, map._item!.parentSub!, "length");
-    }
-    // A part brought back has not what it held in the bars that were not there when it was taken away, nor a bar what the parts that were not held in it.
-    const cameBack = (top: unknown, id: string) => changes.some(({ on, key, before }) => on === top && key === id && before !== undefined);
-    for (const [partId, { bars: held }] of lost) {
-      const content = mapAt(parts, [partId, "content"]);
-      for (const [barId, what] of content === undefined ? [] : held) {
-        if (bars.has(barId) && !content!.has(barId) && (cameBack(parts, partId) || cameBack(bars, barId))) content!.set(barId, made(what));
-      }
     }
     for (const [on, { before, after }] of stood) {
       const voice = current(on);
@@ -654,13 +622,31 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
       };
       letGiveWay(voice!, beats, [...voice!.keys()].filter((at) => theirs.has(voice!.get(at) as Shared) || isSince(at)), ours);
     }
-    for (const { keys, back: ats, since } of mixed) letGiveWay(mapAt(parts, keys)!, new Map(ats.map((at) => [at, "beat"])), since, ours);
-    for (const { top, order, keys } of was) {
-      const stoodIn = orders.get(top as unknown as Shared);
-      if (stoodIn !== undefined) settlePlaces(top, stoodIn, order, keys);
-    }
+    takeBackMoves(true);
+    for (const item of [...moved.keys()].map(inPlaceOf)) if (!isInScore(item) && isEmpty(item)) goesWith(item);
     dropLooseTies(doc, tied);
-    return anyKept;
+    return kept.length > 0;
+  }
+
+  /**
+   * Take the music a division put in the bars it added out of them, but what another wrote there:
+   * it is in the bars there were again. The beats are left behind, as those of any bar a division
+   * takes away, so that a bar another wrote in too late to be seen comes back with only that.
+   */
+  function emptyAdded({ moved }: Changes, division: string): void {
+    const mapsIn = (held: Held | undefined): [string, HeldMap][] => (isMap(held) ? [...held.fields].filter((field): field is [string, HeldMap] => isMap(field[1])) : []);
+    for (const [, voice] of [...moved.values()].flatMap(({ held }) => mapsIn(held)).flatMap(([, part]) => mapsIn(part))) {
+      for (const [at, left] of mapsIn(voice)) {
+        const now = heldNow(voice.map, at);
+        if (!isMap(now)) continue;
+        const said = saidOn(now.map, undefined, left);
+        const own = said.filter((each) => asLeft(each.map, each.key, each.left));
+        for (const each of own) each.map.delete(each.key);
+        if (own.length < said.length) continue;
+        for (const name of ["grace", "slur"]) now.map.delete(name);
+        now.map.set(leftBy(division), true);
+      }
+    }
   }
 
   /** Let beats that came back give way to those others wrote since (`giveWay`), and remember what is left of each. */
@@ -675,49 +661,106 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
     }
   }
 
-  /** Whether what was done one after the other left the score any different: the second digit of a fret may be the fret there was. */
-  const differs = (made: readonly Changes[]): boolean => {
+  /** What some changes, one after the other, did in all: the second digit of a fret may be the fret there was. */
+  function netOf(made: readonly Changes[]): Change[] {
     const net = new Map<Shared, Map<string, Change>>();
     for (const change of made.flatMap(({ changes }) => changes)) {
       const keys = net.get(change.on) ?? new Map<string, Change>();
       net.set(change.on, keys.set(change.key, { ...change, before: (keys.get(change.key) ?? change).before }));
     }
-    return [...net.values()].some((keys) => [...keys.values()].some(({ before, after }) => !reads(before, after)));
-  };
+    return [...net.values()].flatMap((keys) => [...keys.values()]);
+  }
+  /** Whether some changes left the score any different: a bar or a part that others hold in it, or out of it, is not. */
+  const differs = (made: readonly Changes[]): boolean =>
+    netOf(made).some(({ on, before, after }) => markedBy(on) === undefined && on !== divisions && !reads(before, after)) || made.some(({ moved }) => [...moved.values()].some(({ was, is }) => was !== is));
+
+  /** Whether all a step did is as it left it. */
+  function isWhole(made: readonly Changes[]): boolean {
+    const isLeft = ({ on, key, after }: Change): boolean => {
+      const map = current(on);
+      return map !== undefined && !map._item?.deleted && (markedBy(on) !== undefined || asLeft(map, key, after));
+    };
+    const isThere = ([item, { is, held }]: [Shared, Move]): boolean => isInScore(inPlaceOf(item)) === is && (held === undefined || !writtenSince(holding(inPlaceOf(item)), held));
+    return netOf(made).every(isLeft) && made.every(({ moved }) => [...moved].every(isThere));
+  }
 
   /**
-   * Take back the last step that still changes something; one that others left nothing of is passed
-   * over. One that would only take away what others wrote in is used up, and no other is taken
-   * instead: what was undone before it can still be done again.
+   * Whether a step cannot be taken back now, but may be later: another member restored a version
+   * over what it did, and has not undone that; or all it did is in bars and parts out of the score.
+   * What was undone is done again only on the version it was undone on. And either only in the bars
+   * the music was in then: another divided it since, or undid what they had divided; that is all the
+   * same to a step on whole bars.
    */
-  function take(effect: "undo" | "redo"): { places?: Step<Place>["places"]; othersWrote: boolean } {
+  function isWaiting({ made, under, bars, within, onBars }: Step<Place>, effect: "undo" | "redo"): boolean {
+    const division = lastDivision(doc, bars);
+    if (division?.id !== within?.id && !(onBars && (division?.at ?? 0) < (within?.at ?? 0))) return true;
+    const now = lastRestore(doc);
+    if ((effect === "undo" ? now > under : now !== under) && !isWhole(made)) return true;
+    return !made.some(({ changes }) => changes.some(isSeen));
+  }
+  /** A step that some changes were made in. */
+  function stepOf(made: Changes[]): Step<Place> {
+    const inBars = new Set(made.flatMap(({ changes }) => changes.flatMap(itemsAround)).filter((item): item is Shared => item?._item?.parent === bars));
+    /** Whether a change is to the music of a bar that was there: more than the ties that go with those before it. */
+    const isMusic = ({ moved }: Changes, change: Change): boolean => (isVoice(change.on) || beatIn(change) !== undefined) && !isTieOnly(change) && !itemsAround(change).some((item) => item && moved.get(item)?.held !== undefined);
+    const onBars = made.every((each) => !each.changes.some((change) => isMusic(each, change)));
+    return { made, under: lastRestore(doc), bars: inBars, within: lastDivision(doc, inBars), onBars };
+  }
+  /** Where the last step that is not waiting is; -1 for none. */
+  function nextOf(steps: readonly Step<Place>[], effect: "undo" | "redo"): number {
+    let next = steps.length - 1;
+    while (next >= 0 && isWaiting(steps[next]!, effect)) next--;
+    return next;
+  }
+
+  /**
+   * Take back the last step that is not waiting and still changes something; one that others left
+   * nothing of is passed over. One that would only take away what others wrote in is used up, and no
+   * other is taken instead: what was undone before it can still be done again. Music it divided that
+   * others wrote in is divided again as it was, with what they wrote (`divideBack`). The places it kept.
+   */
+  function take(effect: "undo" | "redo"): Pick<Step<Place>, "places" | "division"> | undefined {
     const [from, to] = effect === "undo" ? [undoable, redoable] : [redoable, undoable];
-    for (let step = from.pop(); step !== undefined; step = from.pop()) {
+    for (let next = nextOf(from, effect); next >= 0; next = nextOf(from, effect)) {
+      const [{ made, places, division }] = from.splice(next, 1) as [Step<Place>];
       taken = null;
-      const { made: steps, places } = step;
-      let othersWrote = false;
+      let stays = false;
+      let divided: Division | undefined;
       const start = Y.getState(doc.store, doc.clientID);
       const ours = (map: Shared, key: string): boolean => {
         const id = itemNow(map, key)?.id;
         return id?.client === doc.clientID && id.clock >= start;
       };
       doc.transact(() => {
-        for (const each of [...steps].reverse()) othersWrote = takeBack(each, ours) || othersWrote;
+        divided = division && divideBack(doc, division, isWhole(made));
+        if (divided !== undefined) return addBarsTo(from, division!, divided);
+        if (division !== undefined) for (const each of made) emptyAdded(each, division.id);
+        for (const each of [...made].reverse()) stays = takeBack(each, effect, ours) || stays;
       }, TAKING);
+      if (stays) othersWrote();
       const did = taken as Changes | null;
-      const back = places && { places };
-      if (did !== null && (differs([did]) || !differs(steps))) {
-        // What comes back later to the bars of a part an undo brought back goes with it again: nobody wrote it since.
-        to.push({ made: [effect === "undo" ? { ...did, changes: did.changes.map(withLost) } : did], ...back });
-        return { ...back, othersWrote };
+      if (did !== null && (differs([did]) || !differs(made))) {
+        const step = { ...stepOf([did]), ...(places && { places }), division: divided ?? (division && turnedRound(doc, division)) };
+        to.push(step);
+        return step;
       }
-      if (othersWrote) return { othersWrote };
+      if (stays) return undefined;
     }
-    return { othersWrote: false };
+    return undefined;
+  }
+
+  /** Bars more than those a division goes back to, which its music needs with what others wrote in it, are among the bars the last step before it had divided too. */
+  function addBarsTo(steps: readonly Step<Place>[], { was }: Division, { is }: Division): void {
+    const end = was.bars.at(-1)!.id;
+    const step = [...steps].reverse().find(({ division }) => division?.is.bars.some(({ id }) => id === end));
+    if (step?.division === undefined) return;
+    const { bars } = step.division.is;
+    const next = bars.findIndex(({ id }) => id === end) + 1;
+    step.division = { ...step.division, is: { ...step.division.is, bars: [...bars.slice(0, next), ...is.bars.slice(was.bars.length), ...bars.slice(next)] } };
   }
 
   let told: HistoryState = { canUndo: false, canRedo: false };
-  const state = (): HistoryState => ({ canUndo: undoable.length > 0, canRedo: redoable.length > 0 });
+  const state = (): HistoryState => ({ canUndo: nextOf(undoable, "undo") >= 0, canRedo: nextOf(redoable, "redo") >= 0 });
   const tell = (): void => {
     const now = state();
     if (now.canUndo === told.canUndo && now.canRedo === told.canRedo) return;
@@ -725,14 +768,28 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
     for (const listener of listeners) listener(now);
   };
 
+  /** After a change of another member's: what it did to the beats of steps, whether it put back what undo took out, and which steps wait. */
+  function followOthers(transaction: Y.Transaction): void {
+    if (undoable.length + redoable.length > 0) follow(takenAway(transaction), away);
+    for (const [item, step] of takenOut) {
+      if (!isInScore(item)) continue;
+      takenOut.delete(item);
+      // One the server dropped for good has no marks any more.
+      const marks = item.get(OUT) as Y.Map<OutMark> | undefined;
+      if (marks?.get(step)?.out === false) othersWrote();
+    }
+    tell();
+  }
+
   /** After each change of this member's: a new step, unless it joins the one before. */
   const record = (transaction: Y.Transaction): void => {
-    rememberLost(transaction);
     if (transaction.origin !== LOCAL && transaction.origin !== TAKING) {
-      if (undoable.length + redoable.length > 0) follow(takenAway(transaction), away);
+      if (transaction.changed.size > 0) followOthers(transaction);
       return;
     }
     const did = changesOf(transaction);
+    // One this member brought back is no news to them.
+    for (const [item, { is }] of did.moved) if (is) takenOut.delete(item);
     follow(did.changes.flatMap(({ before }) => beatsIn(before)), new Map());
     if (did.changes.length === 0) return;
     if (transaction.origin === TAKING) {
@@ -740,7 +797,7 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
       return;
     }
     const last = joining ? undoable.at(-1) : undefined;
-    if (last === undefined) undoable.push({ made: [did] });
+    if (last === undefined) undoable.push(stepOf([did]));
     else last.made.push(did);
     redoable.length = 0;
     tell();
@@ -754,17 +811,19 @@ export function createHistory<Place>(doc: Y.Doc): History<Place> {
       return () => listeners.delete(listener);
     },
     step(effect) {
-      const { places, othersWrote } = take(effect);
+      const { places, division } = take(effect) ?? {};
       tell();
-      if (places === undefined) return { places: null, othersWrote };
-      return { places: effect === "undo" ? { from: places.after, to: places.before } : { from: places.before, to: places.after }, othersWrote };
+      if (places === undefined) return null;
+      return { ...(effect === "undo" ? { from: places.after, to: places.before } : { from: places.before, to: places.after }), division };
     },
     keep(run) {
       const last = undoable.at(-1);
       const places = run();
       const step = undoable.at(-1);
       fresh = step !== last;
-      if (places !== null && step !== undefined && fresh) step.places = places;
+      if (places === null || step === undefined || !fresh) return;
+      step.places = { before: places.before, after: places.after };
+      step.division = places.division;
     },
     join(change) {
       joining = fresh;

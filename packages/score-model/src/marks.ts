@@ -49,8 +49,8 @@ export const isBarMark = isIn(BAR_MARKS);
 export const isNoteMark = isIn(NOTE_MARKS);
 /** Drawn on each note by itself. */
 const isOfEachNote = isIn(["tie", "slideIn", "slideOut", "bend"]);
-/** Drawn as one line over the beats in a row that have it. */
-const isLine = isIn(["hairpin", "slur", "legato", "vibrato", "letRing", "palmMute", "harmonic"]);
+/** One over all the beats in a row that have it. Hammer-ons and harmonics are drawn as one line too, and are each their own. */
+const isLine = isIn(["hairpin", "slur", "vibrato", "letRing", "palmMute"]);
 
 /** The marks a part of a kind holds and the page does not show: alphaTab draws no slur nor articulation on a TAB, and drums have no key. */
 const NOT_DRAWN: Partial<Record<PartKind, ReadonlySet<MarkKind>>> = {
@@ -237,14 +237,6 @@ export function readMarks(score: ScoreJSON): ScoreMarks {
     );
   }
 
-  /** Whether two beats next to each other with a mark of a kind are of one line: a hairpin going the same way, a harmonic played the same, anything else always. */
-  function isSameLine(kind: MarkKind, a: Spot, b: Spot): boolean {
-    if (kind === "hairpin") return a.beat.hairpin === b.beat.hairpin;
-    if (kind !== "harmonic") return true;
-    const played = ({ beat }: Spot) => Object.values(beat.notes).flatMap(({ harmonic }) => harmonic ?? []);
-    return played(a).some((harmonic) => played(b).includes(harmonic));
-  }
-
   /** Whether a line goes on over a beat that has not its mark: one of let ring or palm mutes over a rest, a vibrato over the notes tied on. */
   function goesOver(kind: MarkKind, spot: Spot): boolean {
     if (kind === "letRing" || kind === "palmMute") return isRest(spot);
@@ -255,10 +247,9 @@ export function readMarks(score: ScoreJSON): ScoreMarks {
   function alongLine(kind: BeatMark | NoteMark, spot: Spot, step: 1 | -1): Spot | undefined {
     let next = beside(spot, step);
     while (next !== undefined && !hasMark(kind, next) && goesOver(kind, next)) next = beside(next, step);
-    if (next === undefined || !hasMark(kind, next) || !isSameLine(kind, next, spot)) return undefined;
-    // One arc goes on over a note on its string only.
-    if (kind === "legato" && !keysWith(kind, next).some((key) => keysWith(kind, spot).includes(key))) return undefined;
-    return next;
+    if (next === undefined || !hasMark(kind, next)) return undefined;
+    // A hairpin goes one way.
+    return kind === "hairpin" && next.beat.hairpin !== spot.beat.hairpin ? undefined : next;
   }
 
   /** The beats of a mark that is on one, in order. */
@@ -305,8 +296,6 @@ export function readMarks(score: ScoreJSON): ScoreMarks {
     // On every staff at its time, the one it was found on is as good as any.
     if (kind === "fermata") return mark;
     const first = spotsOf(kind, spot)[0]!;
-    // No arc starts on a rest.
-    if (kind === "slur" && isRest(first)) return null;
     const keys = isOfEachNote(kind) && key === undefined ? keysWith(kind as NoteMark, spot) : [];
     return { ...mark, ...placeOf(first), ...(keys.length === 1 && { key: keys[0] }) };
   }
@@ -324,8 +313,10 @@ export function readMarks(score: ScoreJSON): ScoreMarks {
         ...BEAT_MARKS.map((kind) => ({ ...own, kind })),
         ...NOTE_MARKS.flatMap((kind): Mark[] => (isOfEachNote(kind) ? keysWith(kind, spot).map((key) => ({ ...own, kind, key })) : [{ ...own, kind }])),
       ];
-      // Of one over several beats, the first has it.
+      // Of one over several beats, the first has it. A slur from a rest is not drawn but past the break
+      // of a system: only the page knows (`drawnAt`).
       return marks.filter((mark) => {
+        if (mark.kind === "slur" && isRest(spot)) return false;
         const there = now(mark);
         return there !== null && there.barId === own.barId && there.at === own.at;
       });

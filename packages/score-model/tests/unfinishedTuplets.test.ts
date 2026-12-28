@@ -1,6 +1,6 @@
-// Tuplets some of whose beats are missing: schema 1 let a member stop in the middle of one, and what
-// came after it then started between the positions plain beats have (docs/adr/0007). Old scores and
-// old phrases hold such bars; members editing at once leave some too. What is not in the tuplet is
+// Tuplets some of whose beats are missing: a file may stop in the middle of one, and what comes after
+// it then starts between the positions plain beats have (docs/adr/0007). Members editing at once
+// leave some too. What is not in the tuplet is
 // never lost with it, and nothing goes past the bar for its sake.
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
@@ -18,8 +18,8 @@ import {
   fragmentToScore,
   lengthTo,
   makeTupletAt,
-  migrateDoc,
   moveByBeat,
+  type NoteValue,
   pasteRange,
   placesOf,
   readScore,
@@ -30,22 +30,20 @@ import {
   writeBeat,
   writeTied,
 } from "../src/index";
-import { EIGHTH, editing, fret, HALF, over, QUARTER, typeNotes, WHOLE } from "./editing";
-import { docV1, guitarV1 } from "./fixtures/scoreV1";
+import { EIGHTH, editing, fret, HALF, importedGuitar, over, QUARTER, typeNotes, WHOLE } from "./editing";
 import { accepted, beatsOf, drawn, transactionsOf } from "./support";
 
 const TRIPLET = { actual: 3, normal: 2 };
 
-/** A beat of schema 1: its value ("8", "4.", "8t" of a triplet) and its fret, none for a rest. */
-function beatV1(text: string, number: number | undefined, index: number) {
+/** A beat of a file: its value ("8", "4.", "8t" of a triplet) and its fret, none for a rest. */
+function beatOf(text: string, number: number | undefined) {
   const [, value, dots, tuplet] = /^(\d+)(\.*)(t?)$/.exec(text)!;
-  return { id: `x${index}`, value: Number(value), dots: dots!.length, ...(tuplet && { tuplet: TRIPLET }), notes: number === undefined ? {} : fret(number) };
+  return { value: Number(value) as NoteValue, dots: dots!.length as 0 | 1 | 2, ...(tuplet && { tuplet: TRIPLET }), notes: number === undefined ? {} : fret(number) };
 }
 
-/** A score of schema 1 with these beats in its first bar, brought up to date. */
-function migrated(...beats: [string, number?][]) {
-  const doc = docV1(guitarV1(beats.map(([text, number], index) => beatV1(text, number, index))));
-  migrateDoc(doc);
+/** An imported score with these beats in its first bar. */
+function imported(...beats: [string, number?][]) {
+  const doc = importedGuitar(beats.map(([text, number]) => beatOf(text, number)));
   const at = (position: string, barId = "b1"): Cursor => ({ partId: "p1", barId, voice: "0:0", at: position, line: 1 });
   return { doc, at, shown: () => ["b1", "b2"].map((barId) => drawn(doc, at("0", barId))).join(" | ") };
 }
@@ -53,11 +51,11 @@ function migrated(...beats: [string, number?][]) {
 const overfull = (doc: Y.Doc) => flagsOf(docToJson(doc)).filter(({ kind }) => kind === "overfull");
 
 /** One eighth of a triplet, then three quarters. */
-const cutShort = () => migrated(["8t", 1], ["4", 2], ["4", 3], ["4", 4]);
+const cutShort = () => imported(["8t", 1], ["4", 2], ["4", 3], ["4", 4]);
 
 describe("reading", () => {
   test("a tuplet cut short is finished with rests of its own, and plain ones go on from its end", () => {
-    const { doc, at, shown } = migrated(["8t", 1]);
+    const { doc, at, shown } = imported(["8t", 1]);
     expect(shown()).toBe("s1=1/8t _/4t _/4 _/2 | ");
     setFret(doc, at("1/12"), 5);
     expect(shown()).toBe("s1=1/8t s1=5/4t _/4 _/2 | ");
@@ -91,7 +89,7 @@ describe("removing a tuplet", () => {
   });
 
   test("with room for it, it goes as a whole one does, and the rest of the bar stays", () => {
-    const { doc, at, shown } = migrated(["2", 1], ["8t", 2]);
+    const { doc, at, shown } = imported(["2", 1], ["8t", 2]);
     typeNotes(doc, at("3/4"), [fret(4)]);
     expect(removeTuplet(doc, at("1/2"))).toBe(true);
     expect(shown()).toBe("s1=1/2 s1=2/4 s1=4/4 | ");
@@ -142,7 +140,7 @@ describe("writing", () => {
   });
 
   test("a beat longer than what is left of the tuplet stops at the tuplet's end, though other beats are there already", () => {
-    const { doc, at, shown } = migrated(["8t", 1], ["8t", 2], ["4", 3], ["4", 4]);
+    const { doc, at, shown } = imported(["8t", 1], ["8t", 2], ["4", 3], ["4", 4]);
     writeBeat(doc, at("1/12"), { value: 1, dots: 1 }, fret(9));
     expect(shown()).toBe("s1=1/8t s1=9/4t s1=3/4t s1=4/4 _/2t | ");
     expect(overfull(doc)).toEqual([]);
@@ -171,7 +169,7 @@ describe("writing", () => {
     ["a longer duration over a selection", (doc, cursor) => changeLengths(doc, over(cursor, cursor), HALF)],
     ["a tie on from the beat before", (doc, cursor) => writeTied(doc, cursor, HALF)],
   ])("at the end of a bar in an unfinished tuplet, %s goes no further than the bar", (_, change) => {
-    const { doc, at } = migrated(["2", 2], ["4.", 13], ["8t"]);
+    const { doc, at } = imported(["2", 2], ["4.", 13], ["8t"]);
     change(doc, at("7/8"));
     expect(overfull(doc)).toEqual([]);
     expect(beatsOf(doc, at("0", "b2"))).toEqual([]);
@@ -206,7 +204,7 @@ describe("copying", () => {
   });
 
   test("a phrase of such a bar has each note where it is in the score", () => {
-    const { doc, at } = migrated(["8t", 1], ["4", 2]);
+    const { doc, at } = imported(["8t", 1], ["4", 2]);
     writeBeat(doc, at("1/2"), QUARTER, fret(7));
     const phrase = fragmentToScore(fragmentOfBars(docToJson(doc), { partId: "p1", anchorBarId: "b1", focusBarId: "b1" })!);
     const where = (score: typeof phrase) => score.parts[0]!.content[score.bars[0]!.id]!["0:0"]!.flatMap(({ at: position, notes }) => (notes.s1 ? [[position, notes.s1.fret]] : []));

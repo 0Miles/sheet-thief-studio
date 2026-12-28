@@ -27,6 +27,7 @@ import {
   deleteAt,
   deleteBarsAt,
   deleteSelection,
+  type Division,
   docToJson,
   dotToggle,
   dottedStep,
@@ -73,10 +74,12 @@ import {
   type NoteToggle,
   onNote,
   type PartRefusal,
+  placeNow,
   type PlainDuration,
   type RangeHint,
   type RangeRefusal,
   readMarks,
+  type RebarRefusal,
   removeMark,
   removeTuplet,
   repeatAt,
@@ -115,7 +118,7 @@ import {
 import type * as Y from "yjs";
 
 import type { EditorAction, InputState } from "./actions";
-import type { StepTaken } from "./history";
+import type { PlacesOf } from "./history";
 import { noteSetter, slapPopSetter, strokeSetter } from "./marks";
 import { drawnIn, durationAt, focusOf, hasNotes, kindAt, onANote, placeAfter, samePlace, selectionOver, startOf, targetBeats, targetOf, type Typed, typingAt } from "./places";
 
@@ -127,9 +130,11 @@ import { drawnIn, durationAt, focusOf, hasNotes, kindAt, onANote, placeAfter, sa
  *   (`TupletRefusal`), a note not taken to the string beside (`MoveRefusal`), or what is selected
  *   not repeated (`RangeRefusal`), or not all of it, or on other strings (`RangeHint`);
  * - why the mark selected was not taken away (`MarkRefusal`);
- * - `othersWrote`: undo or redo left a bar or a part that another member wrote in (docs/spec/commands.md, section 9).
+ * - why music was not divided into bars of another time signature (`RebarRefusal`), or `barMarksMoved`:
+ *   what was written on its bars is on others now, or gone (docs/spec/commands.md, section 6);
+ * - `othersWrote`: undo or redo left a bar or a part that another member wrote in, or it came back (docs/spec/commands.md, section 9).
  */
-export type SessionHint = "oneVoice" | "endOfScore" | "othersWrote" | BarRefusal | PartRefusal | TupletRefusal | MoveRefusal | RangeRefusal | RangeHint | MarkRefusal;
+export type SessionHint = "oneVoice" | "endOfScore" | "othersWrote" | "barMarksMoved" | BarRefusal | PartRefusal | TupletRefusal | MoveRefusal | RangeRefusal | RangeHint | MarkRefusal | RebarRefusal;
 
 /**
  * Enter on a beat (docs/spec/keymap.md, 6.1): the shell opens a box there for its text, filled
@@ -181,6 +186,8 @@ export interface Outcome {
   input?: Partial<InputState>;
   /** A digit that may be the first of two. */
   digit?: number;
+  /** Music it divided into other bars, to undo it whatever others write in it. */
+  division?: Division | undefined;
   done?: false;
 }
 
@@ -216,7 +223,7 @@ export interface Desk {
   askText(request: TextRequest): void;
   askLyric(request: LyricRequest): void;
   /** Undo or redo this member's last step. */
-  step(effect: "undo" | "redo"): StepTaken<StepPlace>;
+  step(effect: "undo" | "redo"): PlacesOf<StepPlace> | null;
   /** Run a change that joins the undo step of the one before. */
   join(change: () => void): void;
 }
@@ -259,16 +266,17 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
     changes: true,
     history: true,
     run() {
-      const { places: kept, othersWrote } = step(effect);
-      if (othersWrote) hint("othersWrote");
+      const kept = step(effect);
       if (here === null) return { cursor: cursorless(), selection: null };
-      const { cursor } = here;
+      // Music divided into other bars goes along with its time.
+      const moved = <Place extends { barId: string; at: string }>(place: Place): Place => (kept?.division ? placeNow(kept.division, place) : place);
+      const cursor = moved(here.cursor);
       if (here.input.mode === "normal") {
         // The cursor is on what is selected, which stays so: on the note the step moved, or took out of its chord, it goes along to the line that note is back on.
         const [from, to] = [kept?.from, kept?.to].map((place) => place && workedOn(place, cursor));
         const along = from && to && samePlace(from, cursor) && from.line === cursor.line && samePlace(to, cursor);
         // A mark the step took away is selected again, as before it.
-        const mark = (kept && samePlace(kept.from.cursor, cursor) && kept.to.mark) || here.mark;
+        const mark = (kept && samePlace(kept.from.cursor, here.cursor) && kept.to.mark) || (here.mark && moved(here.mark));
         return { cursor: onNote(doc, settled(along ? to : cursor)), selection: null, mark };
       }
       // Typing goes on from where the step was typed.

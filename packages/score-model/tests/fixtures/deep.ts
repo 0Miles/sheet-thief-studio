@@ -6,6 +6,18 @@ export function nested(levels: number): string {
   return `${'{"in":'.repeat(levels)}1${"}".repeat(levels)}`;
 }
 
+/** Put maps in one another in a field of a map of a document, `levels` deep. */
+export function nestMaps(map: Y.Map<unknown>, field: string, levels: number): void {
+  map.doc!.transact(() => {
+    let [inside, name] = [map, field];
+    for (let level = 0; level < levels; level++) {
+      const next = new Y.Map<unknown>();
+      inside.set(name, next);
+      [inside, name] = [next, "in"];
+    }
+  });
+}
+
 /** What lib0's writeAny writes for a short ASCII string, its tag first: its length fits one byte. */
 function anyString(text: string): number[] {
   return [119, text.length, ...[...text].map((char) => char.charCodeAt(0))];

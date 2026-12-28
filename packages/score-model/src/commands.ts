@@ -1,7 +1,27 @@
 // Editing commands: each changes the document in one transaction of this member's (one undo step),
 // and those the cursor moves with return where it is afterwards. They never touch the DOM or the
 // renderer. What each may write when members edit at once is said where it is defined.
-export * from "./bars";
+export {
+  appendBar,
+  type BarRefusal,
+  type BarSide,
+  deleteBarsAt,
+  dropTakenOut,
+  fillMissingContent,
+  insertBarAt,
+  insertBars,
+  type NewBars,
+  putBackWritten,
+  type RepeatChange,
+  seenIn,
+  setKeySig,
+  setRepeat,
+  setSection,
+  setTempo,
+  setVoltas,
+  structuralRange,
+  toggleAnacrusis,
+} from "./bars";
 export * from "./beatMarkings";
 export * from "./cursor";
 export * from "./deleting";
@@ -54,4 +74,6 @@ export {
   type Written,
 } from "./overwrite";
 export * from "./parts";
+export type { RebarRefusal } from "./rebar";
+export * from "./timeSig";
 export * from "./voiceMoves";

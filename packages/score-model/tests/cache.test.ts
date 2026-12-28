@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 
 import { beatToY } from "../src/build";
-import { type BeatJSON, contentOf, cursorAt, docToJson, insertBars, jsonToDoc, kindSchemas, partsOf, readScore, SCHEMA_VERSION, type ScoreJSON, setFret, deleteAt, writeBeat } from "../src/index";
+import { allParts, type BeatJSON, contentOf, cursorAt, docToJson, insertBars, jsonToDoc, kindSchemas, partsOf, readScore, SCHEMA_VERSION, type ScoreJSON, setFret, deleteAt, writeBeat } from "../src/index";
 
 const BARS = ["b1", "b2", "b3"];
 const QUARTERS = ["0", "1/4", "1/2", "3/4"];
@@ -97,7 +97,7 @@ test("a read inside a transaction, or from an observer that was there first, see
   const fret = () => docToJson(doc).parts[0]!.content.b2!["0:0"]![1]!.notes.s6!.fret;
   const seen: (number | undefined)[] = [];
   // Registered before the first read, so before anything the reader listens to.
-  partsOf(doc).observeDeep(() => seen.push(fret()));
+  allParts(doc).observeDeep(() => seen.push(fret()));
   expect(fret()).toBe(3);
   doc.transact(() => {
     setFret(doc, { ...cursorAt(doc, "gtr", "b2", 6), at: "1/4" }, 7);
@@ -138,7 +138,7 @@ test("an observer reading while transactions it opened are still to be ended see
   docToJson(doc); // every beat checked and kept
   const seen: (number | undefined)[] = [];
   let calls = 0;
-  partsOf(doc).observeDeep(() => {
+  allParts(doc).observeDeep(() => {
     calls++;
     if (calls === 1) {
       // Two transactions of their own, both ended only after this observer returns.

@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 
 import {
-  barsOf,
+  allBars,
   beatsIn,
   type Cursor,
   deletePart,
@@ -169,7 +169,7 @@ describe("after a change", () => {
     const parts = over(at("0"), at("0", { part: 2 }));
     const bars = wholeBars(at("0"), at("0", { bar: 2 }));
     deletePart(doc, partIds[1]!);
-    barsOf(doc).delete(barIds[1]!);
+    allBars(doc).delete(barIds[1]!);
     expect(settleSelection(doc, parts)).toBe(parts);
     expect(selectionRange(doc, parts)!.staves).toEqual([
       { partId: partIds[0], staff: 0 },
@@ -177,7 +177,7 @@ describe("after a change", () => {
     ]);
     expect(selectedBarIds(doc, bars)).toEqual([barIds[0], barIds[2]]);
     deletePart(doc, partIds[2]!);
-    barsOf(doc).delete(barIds[2]!);
+    allBars(doc).delete(barIds[2]!);
     for (const selection of [parts, bars]) {
       expect(settleSelection(doc, selection)).toBeNull();
       expect(selectionRange(doc, selection)).toBeNull();

@@ -9,11 +9,13 @@ import {
   type DrumPieceName,
   type FilledBeat,
   filledBeats,
+  fillMissingContent,
   insertBars,
   type KeySignature,
   type NoteJSON,
   type NoteValue,
   type PartKind,
+  putBackWritten,
   type Selection,
   setKeySig,
   type Staff,
@@ -210,6 +212,23 @@ export function another(mine: Member, options: Partial<EditorSessionOptions> = {
   const theirs = member({ score: { ...mine, doc }, ...options });
   const hand = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)), "remote");
   return { ...theirs, send: () => hand(doc, mine.doc), receive: () => hand(mine.doc, doc), sync: () => (hand(doc, mine.doc), hand(mine.doc, doc)) };
+}
+
+/** What the server does to a score its members changed (docs/spec/collab.md, section 4). */
+export function upkeep(doc: Y.Doc): void {
+  putBackWritten(doc);
+  fillMissingContent(doc);
+}
+
+/** Numbers from 0 up to 1, the same for the same seed (mulberry32). */
+export function randomOf(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
+  };
 }
 
 /** Count the transactions that changed the document from now on. */

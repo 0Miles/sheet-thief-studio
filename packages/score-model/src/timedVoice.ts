@@ -127,7 +127,7 @@ export function goesOnAt(groups: readonly TupletGroup[], at: number): boolean {
   return !isPlain(at) || groups.some(({ from, end }) => from < at && at < end);
 }
 
-/** The beats that overlap one before them, or go on past the end of the bar: only members writing at once, or a shorter time signature, leave any. */
+/** The beats that overlap one before them, or go on past the end of the bar: only members writing at once, or an import, leave any. */
 export function overlapping(beats: readonly TimedBeat[], timeSig: BarJSON["timeSig"]): TimedBeat[] {
   const room = barLength(timeSig);
   let end = 0;

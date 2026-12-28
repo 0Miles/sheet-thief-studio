@@ -144,15 +144,20 @@ interface TooDeep {
   value: unknown;
 }
 
-/** The values nested too deep in a shared type and in those it holds, down to the last. */
-function tooDeepIn(type: SharedType, found: TooDeep[]): void {
-  for (const item of [...type._map.values(), ...itemsOf(type)]) {
-    if (item.deleted) continue;
-    if (item.content instanceof Y.ContentType) tooDeepIn(item.content.type, found);
-    valuesOf(item.content).forEach((value, offset) => {
-      if (!nestsWithin(value, MAX_VALUE_DEPTH)) found.push({ item, offset, value });
-    });
+/** The values nested too deep in some shared types and in those they hold, down to the last: not one call in another, as a client may have put types in one another without end. */
+function tooDeepIn(shared: Iterable<SharedType>): TooDeep[] {
+  const found: TooDeep[] = [];
+  const types = [...shared];
+  for (const type of types) {
+    for (const item of [...type._map.values(), ...itemsOf(type)]) {
+      if (item.deleted) continue;
+      if (item.content instanceof Y.ContentType) types.push(item.content.type);
+      valuesOf(item.content).forEach((value, offset) => {
+        if (!nestsWithin(value, MAX_VALUE_DEPTH)) found.push({ item, offset, value });
+      });
+    }
   }
+  return found;
 }
 
 /** The items of a list, in its order, deleted ones too. */
@@ -205,8 +210,7 @@ export function dropTooDeep(doc: Y.Doc): string[] {
     if (type._start === null) doc.getMap(name);
     else if (type._map.size === 0 && itemsOf(type).every((item) => LIST_CONTENTS.some((kind) => item.content instanceof kind))) doc.getArray(name);
   }
-  const found: TooDeep[] = [];
-  for (const type of doc.share.values()) tooDeepIn(type, found);
+  const found = tooDeepIn(doc.share.values());
   if (found.length === 0) return [];
   const paths = found.map(({ item, offset }) => pathOf(item, offset));
   doc.transact((transaction) => {

@@ -8,5 +8,7 @@ export default defineConfig({
   test: {
     globalSetup: ["./tests/globalSetup.ts"],
     fileParallelism: false,
+    // For one that hangs, not for a busy machine.
+    testTimeout: 30_000,
   },
 });

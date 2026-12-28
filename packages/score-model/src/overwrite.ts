@@ -12,7 +12,7 @@ import { tieContinues } from "./flags";
 import type { FragmentBeat } from "./phrases";
 import { spellCarriedTo } from "./pitch";
 import { durationLasting, isPlain, lengthOf, onGrid, type Piece, positionKey, positionOf, splitLength, tupletOver } from "./positions";
-import { type BeatFields, readBeatFields, readsAsBeat } from "./read";
+import { type BeatFields, isMoved, leftBy, readBeatFields, readsAsBeat, saysMoved } from "./read";
 import { type BeatDuration, beatFieldFits, beatSchema, type Duration, LOCAL, type NoteJSON, type NoteValue, NOTE_VALUES, type PartKind, type VoiceAddress, type YBeat } from "./schema";
 import { placedIn, selectedVoices } from "./selected";
 import { hasTime, movedBy, offsetAt, piecesOver, reachOf, sameTuplet, type Span, spansOf, timeOfTuplet, tupletAt, type TupletGroup, tupletsIn } from "./timedVoice";
@@ -76,7 +76,7 @@ export function untiedNotes(notes: Notes): Record<string, NoteJSON> {
 }
 
 /** The notes stored on a beat, each its own fields as every member reads them; what cannot be copied is left out. */
-function notesOn(beat: YBeat): Record<string, NoteJSON> {
+export function notesOn(beat: YBeat): Record<string, NoteJSON> {
   const notes: unknown = beat.get("notes");
   if (!(notes instanceof Y.Map)) return {};
   return Object.fromEntries(
@@ -88,7 +88,7 @@ function notesOn(beat: YBeat): Record<string, NoteJSON> {
 }
 
 /** The markings of a beat as reading reads them. */
-function markingsOn({ reader }: TimedBar, beat: YBeat): BeatMarkings {
+export function markingsOn({ reader }: TimedBar, beat: YBeat): BeatMarkings {
   const fields = readBeatFields(reader.kind, reader.strings, beat);
   return Object.fromEntries(MARKING_FIELDS.flatMap((field) => (fields?.[field] === undefined ? [] : [[field, fields[field]]])));
 }
@@ -133,6 +133,8 @@ export function dropChordMarkings(beat: YBeat): void {
 function putBeat({ beats, reader }: TimedBar, { piece, notes, markings, carried }: Entry): void {
   const key = positionKey(piece.at);
   const stored: unknown = beats.get(key);
+  // One left behind when music moved (`moveOut`) is there again: what another member writes on it at the same time is kept with this.
+  if (stored instanceof Y.Map) for (const field of [...stored.keys()].filter(saysMoved)) stored.delete(field);
   const rest = Object.keys(notes).length === 0;
   if (!readsAsBeat(reader.kind, stored)) {
     const beat: YBeat = new Y.Map();
@@ -152,6 +154,25 @@ function putBeat({ beats, reader }: TimedBar, { piece, notes, markings, carried 
   else if (rest) dropChordMarkings(stored);
   else setField(stored, "grace", undefined);
   for (const [field, value] of Object.entries(carried ?? {})) setField(stored, field, value);
+}
+
+/** Take all there is off a beat, and leave it behind as one that is not there (`isMoved`), by a division of the music. */
+function moveOut(beat: YBeat, division: string): void {
+  const notes = beat.get("notes") as Y.Map<NoteJSON>;
+  for (const key of [...notes.keys()]) notes.delete(key);
+  for (const field of MARKING_FIELDS) setField(beat, field, undefined);
+  beat.set(leftBy(division), true);
+}
+
+/**
+ * Make a voice hold just these beats, in the transaction of a division of the music: only what differs is
+ * written, and a beat that goes is left behind empty rather than deleted, so that what another
+ * member writes on it at the same time stays.
+ */
+export function holdOnly(bar: TimedBar, entries: readonly Entry[], division: string): void {
+  const kept = new Set(entries.map(({ piece }) => positionKey(piece.at)));
+  for (const { at, beat } of spansOf(bar.beats, bar.reader.kind)) if (!kept.has(positionKey(at))) moveOut(beat, division);
+  for (const entry of entries) putBeat(bar, { markings: {}, ...entry });
 }
 
 /** What of the markings of a beat holds for all of its time, however many beats that is written as: the hairpin over it, and the slur from it, which goes on from its last. */
@@ -243,10 +264,10 @@ function clear(stretch: Stretch): void {
     if (at < from) for (const piece of endAt(bar, spans, index, from)) kept.add(positionKey(piece.at));
     else if (at > from || !changed) beats.delete(positionKey(at));
   }
-  // What reading leaves out in that time goes too: it is written over, though nobody saw it.
-  for (const key of [...beats.keys()]) {
+  // What reading leaves out in that time goes too: it is written over, though nobody saw it. Not what is left behind (`isMoved`): that is nothing.
+  for (const [key, beat] of [...beats]) {
     const at = positionOf(key);
-    if (at !== undefined && (at > from || (at === from && !changed)) && at < gone && !kept.has(key)) beats.delete(key);
+    if (at !== undefined && !isMoved(beat) && (at > from || (at === from && !changed)) && at < gone && !kept.has(key)) beats.delete(key);
   }
 }
 
@@ -484,7 +505,7 @@ export interface RunsWritten {
 }
 
 /** Whether an entry is only time without notes: a rest that says nothing a rest nobody wrote does not. */
-function isSilence({ piece, notes, markings, carried }: Entry): boolean {
+export function isSilence({ piece, notes, markings, carried }: Entry): boolean {
   return piece.duration.tuplet === undefined && [notes, markings ?? {}, carried ?? {}].every((fields) => Object.keys(fields).length === 0);
 }
 

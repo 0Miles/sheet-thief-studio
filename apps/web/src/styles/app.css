@@ -7,6 +7,9 @@
   --accent-bg: rgba(194, 65, 12, 0.12);
   --accent-text: #c2410c;
   --accent-text-strong: #9a3412;
+
+  /* The outline of what is selected on a score. */
+  --selected: #2563eb;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -15,6 +18,7 @@
     --accent-bg: rgba(249, 115, 22, 0.16);
     --accent-text: #fdba74;
     --accent-text-strong: #fed7aa;
+    --selected: #60a5fa;
   }
 }
 
@@ -23,6 +27,7 @@
   --accent-bg: rgba(249, 115, 22, 0.16);
   --accent-text: #fdba74;
   --accent-text-strong: #fed7aa;
+  --selected: #60a5fa;
 }
 
 body {

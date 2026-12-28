@@ -22,6 +22,7 @@
   - **補充**（#132）：替身的播放器多了 `soundFontLoadFailed`（音色檔拿不到，alphaTab 1.9 只由播放器回報），替身的 API 多了 `loadSoundFont`（記下 `loadSoundFont:<網址>:<append>`，不自己回報結果）。測試的起點除了「第一個聲音已經好、paused」（`start`），還有「worker 已經起來、第一個聲音已經產生，但音色檔還沒到」（`withoutSoundFont`，狀態 loading）；之後由測試送出 `soundFontFailed`（失敗）或 `soundFontIn`（alphaTab 的 `readyForPlayback`，即 `playerReady`）。`browserWith` 也把 `window` 換成一個 `EventTarget`，`backOnline` 在上面送 `online`。
 - **補充**：`compose.dev.yaml` 的 Postgres 與 Redis 是 M1a 第一張 server 票建立的；伺服器測試用獨立的資料庫名稱，每個測試檔自己清資料。
   - **補充**（#114）：遷移只在 vitest 的 `globalSetup`（`apps/server/tests/globalSetup.ts`）跑一次，每個測試檔開頭用 `TRUNCATE ... RESTART IDENTITY CASCADE` 清空（`tests/support.ts` 的 `freshDatabase`），不再每檔重建 schema（CPU 忙碌時重建會超過 hook 的 10 秒上限）。測試檔共用一個資料庫與一個 Redis database，所以 server 的測試檔依序執行（`fileParallelism: false`）。`migrations.test.ts` 在自己的資料庫（`<測試資料庫>_migrations`，跑完刪掉）從零遷移，不影響其他檔。等待「之後不會再寫入」的測試用 fake timer 推過去，不用真的 sleep。
+  - 會等文件補齊與儲存（改動之後好幾秒）的測試檔，把每個測試的時限設成 `tests/support.ts` 的 `STORES_TIMEOUT`（20 秒）；vitest 預設的 5 秒在機器忙碌時不夠。
   - **補充**（#116）：CLI（`apps/server/src/cli.ts`）的 seam 是 `runCli(args, io, { sequelize })`：給了連線就直接用（models 必須已綁到它），不讀環境變數、不另外連線、不關閉。測試平常用 `tests/support.ts` 的 `cli(sequelize, args, input)`，在測試行程內、用測試檔自己的連線跑；它給 CLI 的環境變數一讀就丟例外，以免測試連到開發用的資料庫。只有要確認「以 `cli` script 啟動的行程」本身（argv、`DATABASE_URL`、管線 stdin、exit code）時才用 `cliProcess(args, input)` 開子行程；每個子行程都要冷啟動 Node 與 tsx，CPU 忙碌時要好幾秒，所以 `cli.test.ts` 只留一個這樣的測試，而且不同時開兩個。
   - **補充**（PR 150 的紅燈）：速率限制是依牆鐘時間切的固定時間窗（[`security.md`](security.md) 第 4 節），計數 key 的 Redis TTL 則照真實時間倒數。所以凡是要數到上限的測試，開頭都要呼叫 `apps/server/tests/clock.ts` 的 `holdClock()`：它只 fake `Date`，把時鐘對齊到時間窗的開頭並停住，直到測試結束。不這樣做，請求跨過窗的邊界、或 TTL 在窗尾提早到期時，超過上限的那一次都會被放行。時鐘停住時，用 `while (Date.now() < until)` 等待的 helper 永遠不會結束，同一個測試不要用。這個 helper 不放在 `tests/support.ts`，因為 e2e 腳本會在 vitest 外 import 那個檔。
   - **補充**（#138）：同一台機器上可以同時跑好幾份 server 的測試（例如好幾個 worktree），彼此不碰對方的資料。`globalSetup` 先佔一個「位置」（slot）：在 `studio_test` 資料庫開一個 transaction，用 `pg_try_advisory_xact_lock` 鎖住第一個沒人鎖的號碼（3–15），一直開到這次執行結束。號碼決定這次執行專用的 Postgres 資料庫 `studio_test_run<號碼>`（在 `globalSetup` 建立並遷移，結束時刪掉）與 Redis database index `<號碼>`（0 是開發用、1 是舊的預設、2 是 e2e），再用 `TEST_DATABASE_URL`、`TEST_REDIS_URL` 交給測試檔（`tests/support.ts`）。執行中途被砍掉的話，鎖跟著連線一起放掉，下一次拿到同一個號碼的執行會先刪掉留下的資料庫。明確設了 `TEST_DATABASE_URL` 或 `TEST_REDIS_URL` 時照用，不另外建：設的資料庫照舊原地重建，沒設的那一項仍然用位置。`migrations.test.ts` 的資料庫跟著變成 `studio_test_run<號碼>_migrations`，所以也不會撞。13 個位置都被佔走時 `globalSetup` 直接失敗。
@@ -57,7 +58,7 @@
 | `recognizer` | 建置辨識服務的 Docker image，在裡面跑 pytest 與契約 fixture 的測試 |
 | `deploy` | 部署檔（[`DEPLOYMENT.md`](../DEPLOYMENT.md)）：兩種模式的 `docker compose config`（用 `deploy/.env.example`）、建置 server 的 image 並確認它載入得了 server 的程式、兩份 nginx 範例在 nginx 官方 image 裡通過 `nginx -t` |
 
-- 完整的 e2e 只在 Chromium 跑。編輯介面在其中的：`noteInput`、`mouse`、`drumPads`、`palette`、`panels`、`phraseTools`（樂句編輯器裡同樣的工具）與 `olderScore`（schema 1 的團譜開啟時遷移）；其餘的 spec 一個檔案一個主題，檔名與開頭的註解說明各自檢查什麼。
+- 完整的 e2e 只在 Chromium 跑。編輯介面在其中的：`noteInput`、`mouse`、`drumPads`、`palette`、`panels`與 `phraseTools`（樂句編輯器裡同樣的工具）；其餘的 spec 一個檔案一個主題，檔名與開頭的註解說明各自檢查什麼。
 - 瀏覽器支援：打譜是最新版的 Chromium 系（Chrome、Edge）、Firefox 與桌面 Safari（owner 在 2026-11-13 裁定）；Read view 另外支援 iOS Safari 與 Android Chrome。
 - CI 的 e2e job 跑在 Playwright 官方 image `mcr.microsoft.com/playwright:v<版本>-noble` 裡，版本由 `playwright-version` job 從 `pnpm-lock.yaml` 的 `@playwright/test` 讀出，瀏覽器與它們要的系統套件都在 image 裡，不再從 Ubuntu mirror 用 `--with-deps` 安裝（#145：mirror 慢的時候，單是安裝就吃掉整個 job 的時間）。容器以 runner 的 uid 1001 執行（Firefox 不肯以 root 跑）。容器裡的 service containers 用名稱與原本的 port 連（`postgres:5432`、`redis:6379`），由 `E2E_DATABASE_URL`、`E2E_REDIS_URL` 交給 `apps/web/e2e/environment.ts`；沒設時用 `compose.dev.yaml` 的 `localhost:5438`、`localhost:6388`。時間預算分開：`pnpm install` 5 分鐘、瀏覽器檢查 3 分鐘、e2e 本身 20 分鐘、整個 job 30 分鐘。本機第一次要自己裝瀏覽器，見 `README.md`。
 - **補充**（#38）：smoke test 在 `apps/web/e2e/smoke/`，由 Playwright project `firefox`（`typing.spec.ts`）與 `webkit`（`typing.spec.ts`、`read.spec.ts`、`mac.spec.ts`）執行，`chromium` project 不跑。WebKit 的 project 改向第三個 server（port 8033，`WEB_ROOT` 指向剛建好的 `dist`，`INSECURE_COOKIES=1`）取網頁與登入，所以同一次 `pnpm --filter @studio/web test:e2e` 裡 Chromium 與 Firefox 仍用 `__Host-` cookie。CI 的 `e2e`、`e2e-firefox`、`e2e-webkit` 是同一個 job 的 matrix，各自用 `--project` 只跑自己的 project。
@@ -106,7 +107,7 @@
 | 4 | alphaTab 匯入匯出的 round-trip | M5 第一張匯入匯出的票：GP5、GP7、MusicXML 的樣本「匯入 → `ScoreJSON` → 投影 → 匯出 → 再匯入」，斷言支援範圍內的內容不變，不支援的列進匯入報告（[`import-export.md`](import-export.md)） | 修正對照；做不到的列進報告 |
 | 5 | S2 重新量測 | 見第 4 節 | 只有證明是瓶頸才改成增量；在成員筆電上量是人工項目 |
 | 6 | M3 的游標幾何 | M3 的第一張票：兩個譜表、第二條聲線的游標定位，做法同 S3，並和 alphaTab 回報的音符頭位置比對（這兩種情況都沒有試過，`spike-report.md:215`） | 修正 `geometry.ts` 的公式 |
-| 7 | 刪除小節的復原行為 | vitest 鎖住「刪除當下的內容會回來、之後別人同時送到的不會」（`packages/score-editor/tests/undoTogether.test.ts`） | — |
+| 7 | 刪除小節的復原行為 | vitest 鎖住「刪除當下的內容與別人同時送到的都會回來」（`packages/score-editor/tests/undoTogether.test.ts`、`takenOut.test.ts`） | — |
 | 8 | 聲道分配 | 用 `sound.test.ts` 的寫法，斷言 16 個聲部（其中 15 個非鼓）都拿到獨立的主聲道，鼓都在第 9 聲道 | — |
 | 9 | alphaTab 標記不被遮蓋 | e2e 在捲動位置 0 時，斷言所有疊層與 `reservedRects()` 不相交；包含編輯視圖、Read view、窄螢幕、樂句預覽 | 移開疊層，不是遮住標記 |
 
@@ -134,11 +135,13 @@
 - 讀取時容錯：每一種讀不懂的節點都產生 `invalidContent`，`docToJson` 不丟例外（[`schema.md`](schema.md) 第 11 節）。
 - 兩人同時在同一小節的不同位置輸入，兩邊的拍點都在各自的位置（[`commands.md`](commands.md) 第 2、9 節；`packages/score-model/tests/coediting.test.ts`）。
 - 任何指令之後，自己的小節不重疊、不超出，存下的拍點與補上的休止剛好填滿小節（`packages/score-model/tests/invariants.test.ts`、`rangeInvariants.test.ts`，隨機的一連串指令）；隨機的一連串按鍵之後也是，兩位成員輪流操作與復原時也是（`packages/score-editor/tests/random.test.ts`）。
+- 刪除、還原與復原不弄丟任何人的內容（[`commands.md`](commands.md) 第 8、9 節）：`packages/score-editor/tests/takenOut.test.ts` 是指定的情況，包含兩人先後還原版本之後、每一種長度 4 的復原與重做順序；`apart.test.ts` 是隨機的，兩三位成員與一份伺服器複本，延遲、離線、重新開啟分頁，最後全部復原，原本的音樂要都在；其中四種設定有人改拍號，比對的是響的音與它持續多久。`timeSig.test.ts` 的兩個隨機測試是一個人連續改拍號、還原與打譜時復原幾步再全部重做，和別人每次都看過再打字時改拍號、復原與重做，響的音都不變。seed 固定，失敗訊息寫出 seed 與每一步；改到這些規則時，把 `RUNS` 暫時調到幾千再跑一次。
 - 鍵位表和綁定逐鍵一致，macOS 欄也是：測試直接讀 [`keymap.md`](keymap.md) 的表（1.3）。
 - 成員隱藏的聲部不會被選取範圍的動作改到（[`views.md`](views.md) 第 6 節；`packages/score-editor/tests/hidden.test.ts`）。
 - 每一種記號都找得到（[`views.md`](views.md) 2.2）。用同一份含有每種記號的團譜（`packages/score-render/tests/fixtures/everyMark.ts`）測兩次：
-  - `packages/score-render/tests/marks.test.ts` 用真的 alphaTab 排版（不需要瀏覽器）：從 JSON 列出的記號和找到的完全相同；窄頁時跨行的線條在每個 system 都有一段；記號散在各處的隨機譜（休止、裝飾音、兩條聲線都有），列出的也就是畫出來的；找過之後再畫一次，畫出來的一樣。這裡讀的是 alphaTab 沒有公開的版面物件，升版改了名稱時就會失敗。
-  - `apps/web/e2e/marks.spec.ts` 在 Chromium 用真的滑鼠點每一種的墨水，100% 與 75% 各一次，跨行的每一段都點；另外測刪除、復原、換值、點兩下、觸控、Viewer 與樂句編輯器。
+  - `packages/score-render/tests/marks.test.ts` 用真的 alphaTab 排版（不需要瀏覽器）：從 JSON 列出的記號和找到的完全相同；窄頁時跨行的線條在每個 system 都有一段；記號散在各處的隨機譜（休止、裝飾音、兩條聲線都有），列出的也就是畫出來的；找過之後再畫一次，畫出來的一樣。這裡讀的是 alphaTab 沒有公開的版面物件，升版改了名稱時就會失敗。 墨水先經過 `structuredClone`，和 worker 送來的一樣是純資料；alphaTab 的標記也在這裡找，和畫出來的比到像素，100%、50% 與 200% 各一次。
+  - `apps/web/e2e/marks.spec.ts` 在 Chromium 用真的滑鼠點每一種的墨水，100% 與 75% 各一次，跨行的每一段都點；另外測刪除、復原、換值、點兩下、觸控、Viewer 與樂句編輯器。另外在 50% 與 200% 走過每一種記號，確認它的框不碰到保留區域，並在淺色與深色主題量邊框和譜紙的對比。
+  - `apps/web/e2e/read.spec.ts` 測 Read view 的點記號：手機（觸控、轉向、換聲部、還沒畫出來的 system）、900 px 寬（縮放、`Esc`）、訪客（別人拿掉那個記號）；`e2e/smoke/read.spec.ts` 在 WebKit 測一次，`served.spec.ts` 在真的 CSP 底下測一次。
 - 放置與貼上小節段時，同時在別的位置輸入的拍點留下來（[`commands.md`](commands.md) 5.7）。
 - 伺服器主動斷線的每一種事件（[`accounts.md`](accounts.md) 第 9 節）；訪客收不到 awareness（[`collab.md`](collab.md) 第 5 節）。
 - 樂句儲存的 409 兩種情況與 413（[`phrases.md`](phrases.md) 5.1）。

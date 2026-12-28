@@ -27,6 +27,12 @@ import { Score } from "../src/db/models";
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "";
 export const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "";
 
+/**
+ * The limit of a test in a file whose tests wait for documents to be filled in and stored, which
+ * comes seconds after a change: 5 seconds, vitest's own, is not enough for them on a busy machine.
+ */
+export const STORES_TIMEOUT = 20_000;
+
 /** A fragment of `bytes` or more of JSON in UTF-8, made of beats whose text is three bytes a character. */
 export function fragmentOfAtLeast(bytes: number): BarsFragment {
   const beat = { value: 64 as const, dots: 0 as const, notes: {}, text: "譜".repeat(64) };

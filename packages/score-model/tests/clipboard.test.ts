@@ -43,7 +43,6 @@ test("text without the prefix, of another version, not JSON or not a fragment ho
     json,
     "",
     "hello",
-    // Version 1 had beats put in between others.
     `sheet-thief-studio/fragment@1\n${json}`,
     `sheet-thief-studio/fragment@2${json}`,
     `sheet-thief-studio/fragment@20\n${json}`,

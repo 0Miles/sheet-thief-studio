@@ -5,9 +5,8 @@
 // score. Neither carries what the bars of a score share (tempo, key, repeats, sections) nor the capo.
 import { z } from "zod";
 
-import { grouped } from "./grouping";
 import { newId } from "./order";
-import { barLength, isPlain, lengthOf, positionKey, positionOf } from "./positions";
+import { isPlain, lengthOf, positionKey, positionOf } from "./positions";
 import {
   beatSchema,
   type BeatJSON,
@@ -24,7 +23,6 @@ import {
   SCHEMA_VERSION,
   type ScoreJSON,
   timeSigSchema,
-  tupletRatioSchema,
   voiceKey,
   voiceKeys,
 } from "./schema";
@@ -38,11 +36,8 @@ function none<const Fields extends readonly string[]>(fields: Fields): { [Field 
   return Object.fromEntries(fields.map((field) => [field, z.never().optional()])) as { [Field in Fields[number]]: z.ZodOptional<z.ZodNever> };
 }
 
-/** A tuplet as a fragment may come: a phrase or a clipboard of an earlier version, and what the recognizer gives, say no more than the ratio. */
-const looseTupletSchema = tupletRatioSchema.and(z.object({ start: positionSchema.optional(), end: positionSchema.optional() }));
-
 /** A beat as a fragment holds it: anything a beat of a score has but its position, which it must not have, nor an id. */
-const fragmentBeatSchema = beatSchema.omit({ at: true }).extend({ ...none(["id", "at"]), tuplet: looseTupletSchema.optional() });
+const fragmentBeatSchema = beatSchema.omit({ at: true }).extend(none(["id", "at"]));
 /** The time of its tuplet counts from the start of its bar in a fragment of bars, from the start of the range in a range. */
 export type FragmentBeat = Omit<BeatJSON, "at">;
 
@@ -86,11 +81,7 @@ export const barsFragmentSchema = z
       }
     });
   })
-  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`)
-  .transform((fragment) => ({
-    ...fragment,
-    bars: fragment.bars.map((bar) => ({ ...bar, voices: Object.fromEntries(Object.entries(bar.voices).map(([voice, beats]) => [voice, grouped(beats, barLength(bar.timeSig))])) })),
-  }));
+  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`);
 export type BarsFragment = z.infer<typeof barsFragmentSchema>;
 
 /**
@@ -105,7 +96,7 @@ const notOfRangeStaff = none(["id", "capo", "staves"]);
 
 /**
  * How long the beats of a voice of a range last in all; undefined unless they end where plain beats
- * can start. A tuplet cut short, as old scores have them, may be among them: what comes after it is
+ * can start. A tuplet cut short, as files have them, may be among them: what comes after it is
  * there up to where it is made up for.
  */
 function timeOfVoice(beats: readonly Parameters<typeof lengthOf>[0][]): number | undefined {
@@ -149,8 +140,7 @@ export const rangeFragmentSchema = z
       });
     });
   })
-  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`)
-  .transform((fragment) => ({ ...fragment, staves: fragment.staves.map((staff) => ({ ...staff, voices: staff.voices.map((beats) => grouped(beats)) })) }));
+  .refine(withinSize, `more than ${MAX_FRAGMENT_BYTES} bytes of JSON`);
 export type RangeFragment = z.infer<typeof rangeFragmentSchema>;
 
 /** What the clipboard may hold: either fragment, told apart by `kind`. */
@@ -212,8 +202,8 @@ export function fragmentOfBars(score: ScoreJSON, range: BarRange): BarsFragment 
 /**
  * A fragment as a score of a single part, the way the phrase editor edits it: every id made
  * anew, in the form docToJson gives (each staff's first voice always there, its second only when
- * it has beats). A phrase saved when bars could be other than full opens too: what its beats leave
- * of a bar is a rest, and those too many for it stand past its end, flagged (`inPlace`). The bars carry their time signatures only; the part has no name and the
+ * it has beats). What the beats leave of a bar is a rest, and those too many for it stand past its
+ * end, flagged (`inPlace`). The bars carry their time signatures only; the part has no name and the
  * program of its kind.
  */
 export function fragmentToScore(fragment: BarsFragment): ScoreJSON {

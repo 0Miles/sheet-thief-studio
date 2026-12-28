@@ -3,8 +3,9 @@ import * as alphaTab from "@coderline/alphatab";
 import { type Cursor, type Mark, type PartKind, positionOf, type ScoreJSON, type Selection, selectionRange } from "@studio/score-model";
 
 import { channelMixOf, NEUTRAL_MIX, type PartMix } from "./channels";
-import { barRangeRects, cursorRect, type DrawnExtent, hitAt, noteHeads, type PartShape, playbackRect, reservedRects, selectionRects, type StaffMetrics } from "./geometry";
-import { type DrawnMarks, drawnMarks, type LaidOut } from "./marks";
+import { barRangeRects, cursorRect, hitAt, noteHeads, type PartShape, playbackRect, selectionRects, type StaffMetrics } from "./geometry";
+import { type InkMessage, inkOf, type LaidOut, type SystemInk } from "./ink";
+import { type DrawnMarks, drawnMarks, type DrawnSystem } from "./marks";
 import { playerUsable } from "./playerState";
 import { type Projection, projectScore, replaceBars, ticksInto } from "./projection";
 import { barAtTick, placeAtTick, tickAtPlace } from "./ticks";
@@ -65,6 +66,9 @@ const NO_TIMINGS: RenderTimings = { project: 0, finish: 0, render: 0 };
 
 /** The room above and below each system, at scale 1. */
 const SYSTEM_PADDING = 22;
+
+/** How far overlays stay from alphaTab's own mark, in pixels of the page. */
+const ATTRIBUTION_MARGIN = 1;
 
 /** A CSS colour as alphaTab has it; null when alphaTab cannot read it. */
 function colorOf(css: string): alphaTab.model.Color | null {
@@ -284,6 +288,12 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   private parts = new Map<string, PartShape>();
   /** The marks of the drawing on the page (`drawnMarks`), once asked for. */
   private marks: DrawnMarks | null = null;
+  /** The systems a worker laid out, by the names of their pieces, in the order of the page. */
+  private pieces = new Map<string, { y: number; height: number }>();
+  /** The ink of those it has painted (alphaTab.worker.ts); one drawn again as it was keeps its piece, and is not told again. */
+  private inks = new Map<string, SystemInk>();
+  /** Where alphaTab's own mark is, on the surface: where it was, until a new drawing tells. */
+  private attribution: Rect | null = null;
   /** Parts to show; null shows all of them. */
   private shown: readonly string[] | null = null;
   /**
@@ -300,6 +310,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   private waiting: Request | null = null;
   private rendered = new Listeners<RenderedEvent>();
   private painted = new Listeners<string[]>();
+  private marksTold = new Listeners<void>();
   private states = new Listeners<PlayerState>();
   private positions = new Listeners<PlayerPosition>();
   private finished = new Listeners<void>();
@@ -447,6 +458,14 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
         if (!this.failed) this.handleRendered();
       }),
     );
+    api.renderer.preRender.on(live(() => this.pieces.clear()));
+    api.renderer.partialLayoutFinished.on(
+      live(({ id, y, height, firstMasterBarIndex }) => {
+        const { scale } = settings.display;
+        // The title and what else has no bars is no system.
+        if (firstMasterBarIndex >= 0) this.pieces.set(id, { y: y / scale, height: height / scale });
+      }),
+    );
     api.renderer.partialRenderFinished.on(
       live((piece) => {
         const barIds = this.projection?.barIds.slice(Math.max(piece.firstMasterBarIndex, 0), piece.lastMasterBarIndex + 1) ?? [];
@@ -522,7 +541,17 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     }
     // alphaTab makes the worker that lays out first (in its constructor), then the player's.
     const [layout, synth] = settings.core.useWorkers ? workers : [undefined, ...workers];
-    if (layout) this.unwatch.push(onStartFailure(layout, live(() => this.fail("layout"))));
+    if (layout) {
+      this.unwatch.push(onStartFailure(layout, live(() => this.fail("layout"))));
+      layout.addEventListener(
+        "message",
+        live(({ data }: MessageEvent<InkMessage | undefined>) => {
+          if (data?.cmd !== "studio.ink") return;
+          this.inks.set(data.resultId, data.ink);
+          this.marksTold.emit();
+        }),
+      );
+    }
     if (synth && this.hasPlayer) this.unwatch.push(onStartFailure(synth, live(() => this.fail("synth"))));
     if (fonts && others) {
       const sources = settings.core.smuflFontSources ?? alphaTab.CoreSettings.buildDefaultSmuflFontSources(options.fontDirectory);
@@ -657,30 +686,39 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     return hitAt(lookup, this.projection, this.parts, x - origin.x, y - origin.y, options, this.metrics());
   }
 
-  markAt(x: number, y: number): Mark | null {
+  markAt(x: number, y: number, reach?: number): Mark | null {
     const origin = this.surfaceOrigin();
-    return this.marksDrawn()?.at(x - origin.x, y - origin.y) ?? null;
+    return this.marksDrawn()?.at(x - origin.x, y - origin.y, reach) ?? null;
   }
 
   boundsOfMark(mark: Mark): Rect[] {
     return (this.marksDrawn()?.boundsOf(mark) ?? []).map((rect) => this.fromSurface(rect));
   }
 
-  /** The marks on the page; null when nothing is drawn, or a worker laid it out: the layout is there. */
+  /** The marks on the page; null when nothing is drawn. */
   private marksDrawn(): DrawnMarks | null {
-    // The API's own renderer has the one that draws in it: not in alphaTab's types.
-    const renderer = (this.api.renderer as unknown as { instance?: Partial<LaidOut> }).instance;
-    if (this.projection === null || this.api.boundsLookup === null || !renderer?.layout) return null;
-    this.marks ??= drawnMarks(renderer as LaidOut, this.projection, this.parts);
+    if (this.projection === null || this.api.boundsLookup === null) return null;
+    this.marks ??= drawnMarks(this.systemsDrawn(), this.api.settings.display.scale, this.projection, this.parts);
     return this.marks;
   }
 
+  /** The systems on the page: as they are laid out on this thread, or as a worker told of them. */
+  private systemsDrawn(): DrawnSystem[] {
+    // The API's own renderer has the one that draws in it, or the one that asks a worker to: not in alphaTab's types.
+    const renderer = (this.api.renderer as unknown as { instance?: LaidOut | { layout?: undefined } }).instance;
+    if (!renderer?.layout) return [...this.pieces].map(([id, place]) => ({ ...place, ink: () => this.inks.get(id) }));
+    return renderer.layout.systems.map((system) => {
+      let ink: SystemInk | undefined;
+      return { y: system.y, height: system.height, ink: () => (ink ??= inkOf(system, renderer)) };
+    });
+  }
+
   reservedRects(): Rect[] {
-    const lookup = this.api.boundsLookup;
-    const projection = this.projection;
-    if (lookup === null || projection === null) return [];
-    const drawn: DrawnExtent = { barCount: projection.barIds.length, trackCount: this.trackIndexes(projection).length };
-    return reservedRects(lookup, drawn, this.api.settings.display.scale).map((rect) => this.fromSurface(rect));
+    const known = this.marksDrawn()?.attribution();
+    if (known !== undefined) this.attribution = known;
+    if (this.attribution === null) return [];
+    const { x, y, width, height } = this.fromSurface(this.attribution);
+    return [{ x: x - ATTRIBUTION_MARGIN, y: y - ATTRIBUTION_MARGIN, width: width + 2 * ATTRIBUTION_MARGIN, height: height + 2 * ATTRIBUTION_MARGIN }];
   }
 
   onRendered(listener: (event: RenderedEvent) => void): Unsubscribe {
@@ -689,6 +727,10 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
 
   onPainted(listener: (barIds: string[]) => void): Unsubscribe {
     return this.painted.add(listener);
+  }
+
+  onMarksTold(listener: () => void): Unsubscribe {
+    return this.marksTold.add(listener);
   }
 
   /** Tell the page the score is drawn, unless it cannot be (`failed`): then no drawing is told. */
@@ -700,6 +742,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     const running = this.running;
     this.running = null;
     this.marks = null;
+    for (const id of this.inks.keys()) if (!this.pieces.has(id)) this.inks.delete(id);
     const timings = running ? { ...running.timings, render: performance.now() - running.startedAt } : { ...NO_TIMINGS };
     this.tellRendered({ partial: running?.partial ?? false, timings });
     const waiting = this.waiting;
@@ -720,7 +763,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     window.removeEventListener("online", this.onOnline);
     this.stopWatching();
     // What alphaTab's workers report after this is told to no one.
-    for (const listeners of [this.rendered, this.painted, this.states, this.positions, this.finished, this.drawFailures, this.startsOver]) listeners.clear();
+    for (const listeners of [this.rendered, this.painted, this.marksTold, this.states, this.positions, this.finished, this.drawFailures, this.startsOver]) listeners.clear();
     this.api.destroy();
   }
 
@@ -1064,6 +1107,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   private drawNothing(): void {
     this.projection = null;
     this.marks = null;
+    this.attribution = null;
     this.layoutChanged = false;
     const surface = this.element.querySelector<HTMLElement>(".at-surface");
     surface?.replaceChildren();

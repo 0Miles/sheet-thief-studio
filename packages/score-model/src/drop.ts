@@ -6,7 +6,7 @@ import * as Y from "yjs";
 import type { z } from "zod";
 
 import { insertBars } from "./bars";
-import { beatToY } from "./build";
+import { clearVoice, placeBeat } from "./build";
 import { writableCopy } from "./depth";
 import { type BarsFragment, barsFragmentSchema, type FragmentBeat, inPlace } from "./phrases";
 import {
@@ -103,8 +103,8 @@ export function fitOn(part: YPart, kind: PartKind, from: { kind: PartKind; tunin
 
 /** Empty a voice and put beats in it, those of a fragment one after the other (`inPlace`), in the transaction of the drop. */
 function refill(voice: YVoice, beats: readonly FragmentBeat[]): void {
-  for (const key of [...voice.keys()]) voice.delete(key);
-  for (const beat of inPlace(beats)) voice.set(beat.at, beatToY(beat));
+  clearVoice(voice);
+  for (const { at, ...beat } of inPlace(beats)) placeBeat(voice, at, beat);
 }
 
 /**

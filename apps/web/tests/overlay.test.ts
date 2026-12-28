@@ -1,9 +1,9 @@
 // Overlays move out of the reserved areas (docs/spec/views.md, section 9).
-import type { Cursor, Flag, Selection } from "@studio/score-model";
-import type { NoteHead } from "@studio/score-render";
+import type { Cursor, Flag, Mark, Selection } from "@studio/score-model";
+import type { NoteHead, Rect } from "@studio/score-render";
 import { expect, test } from "vitest";
 
-import { barsOfPart, clearOf, clearPieces, ENTRY_BOX, entryRect, flagMarksOf, overlaps, STRUCTURE_STROKE, structuralEnds, structureBoxesOf } from "../src/overlay";
+import { barsOfPart, clearOf, clearPieces, ENTRY_BOX, entryRect, flagMarksOf, MARK_STROKE, markBoxesOf, outlineOf, overlaps, STRUCTURE_STROKE, structuralEnds, structureBoxesOf } from "../src/overlay";
 
 /** A reserved area 100 px wide above a staff whose first line is at y 40. */
 const AREA = { x: 200, y: 10, width: 100, height: 30 };
@@ -47,6 +47,24 @@ test("a box over a whole system is cut only under an area: the rest of it keeps 
   const pieces = clearPieces(system, areas);
   expect(pieces).toHaveLength(5);
   for (const piece of pieces) for (const area of areas) expect(overlaps(piece, area)).toBe(false);
+});
+
+test("the box of a mark has all of its ink in it and nothing of a reserved area, its stroke with it: less margin beside the area, or round its corner", () => {
+  const mark: Mark = { kind: "bend", partId: "gtr", barId: "b", voice: "0:0", at: "0" };
+  const boxOf = (ink: Rect) => {
+    const [box, ...more] = markBoxesOf({ boundsOfMark: () => [ink] }, mark, [AREA]);
+    expect(more).toEqual([]);
+    return box!;
+  };
+  const half = MARK_STROKE / 2;
+  // Nowhere near; just under the area; just left of it: two pixels of margin, but on that side.
+  expect(boxOf({ x: 100, y: 60, width: 20, height: 10 })).toEqual({ x: 98 + half, y: 58 + half, width: 24 - 2 * half, height: 14 - 2 * half });
+  expect(boxOf({ x: 250, y: 41, width: 40, height: 10 })).toEqual({ x: 248 + half, y: 40 + half, width: 44 - 2 * half, height: 13 - 2 * half });
+  expect(boxOf({ x: 150, y: 15, width: 49, height: 10 })).toEqual({ x: 148 + half, y: 13 + half, width: 52 - 2 * half, height: 14 - 2 * half });
+  // Up beside it, and on under it to past its end: the outline goes round the area.
+  const box = boxOf({ x: 150, y: 20, width: 151, height: 50 });
+  expect(outlineOf(box)).toBe(`M148.5 18.5H199.5V40.5H302.5V71.5H148.5Z`);
+  expect(outlineOf(boxOf({ x: 100, y: 60, width: 20, height: 10 }))).toBe("M98.5 58.5H121.5V58.5H121.5V71.5H98.5Z");
 });
 
 // Flags on the page (docs/spec/flags.md, section 4): a box on a bar, a mark on a note, out of the reserved areas.

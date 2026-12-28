@@ -3,23 +3,12 @@
 // reads with every bar as long as it is to be, the cursor and the selection stand on places that
 // are there, those listening were told, and undo goes back through what was done one command at a
 // time. The seeds are fixed: a run that failed fails again.
-import { barLength, cursorAt, docToJson, drawnBeatAt, filledBeats, fillMissingContent, flagsOf, isPlain, lengthOf, MAX_FRET, newId, placesOf, positionOf, readMarks, readScore, sameTuplet, type ScoreJSON, scoreSchema, settleCursor, settleSelection } from "@studio/score-model";
+import { barLength, cursorAt, docToJson, drawnBeatAt, filledBeats, flagsOf, isPlain, lengthOf, MAX_FRET, newId, placesOf, positionOf, readMarks, readScore, sameTuplet, type ScoreJSON, scoreSchema, settleCursor, settleSelection } from "@studio/score-model";
 import { expect, test, vi } from "vitest";
 import type * as Y from "yjs";
 
 import { type EditorAction, type InputState, KEY_BINDINGS, type LocalPresence, TWO_DIGIT_WINDOW } from "../src/index";
-import { another, type Instrument, member, type Member, type MemberOptions } from "./support";
-
-/** Numbers from 0 up to 1, the same for the same seed (mulberry32). */
-function randomOf(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
-  };
-}
+import { another, type Instrument, member, type Member, type MemberOptions, randomOf, upkeep } from "./support";
 
 /** The keys of the tables, those of each context, as pressed on Windows; and those typing is mostly made of. */
 const KEYS = KEY_BINDINGS.flatMap((binding) => (binding.action === undefined ? [] : binding.keymap.other.map((combo) => ({ combo, effect: binding.action.effect, context: binding.context }))));
@@ -412,7 +401,11 @@ test("two members taking turns, who add, delete and restore bars and parts too: 
       const versions = [mine.json()];
       /** Who wrote each thing, by a command of their own and not by undoing one. */
       const writers = new Map<string, Set<Member>>();
-      /** What each took away by such a command, or what came since with a bar or a part brought back, whoever wrote it: done again, it goes again. */
+      /**
+       * What each took away by such a command, what their undoing brought back (a version takes away
+       * what is in a part that is out of the score too), and what came since with a bar or a part
+       * brought back, whoever wrote it: done again, it goes again.
+       */
       const tookAway = new Map<Member, Set<string>>([mine, theirs].map((each) => [each, new Set()]));
       for (let turn = 0; turn < 80; turn++) {
         const [each, other, who] = random() < 0.5 ? ([mine, theirs, "mine"] as const) : ([theirs, mine, "theirs"] as const);
@@ -441,6 +434,7 @@ test("two members taking turns, who add, delete and restore bars and parts too: 
             const isTheOthers = (thing: string) => writers.get(thing)?.has(other) && !writers.get(thing)!.has(each) && !(redone && tookAway.get(each)!.has(thing));
             expect(gone.filter(isTheOthers)).toEqual([]);
             for (const thing of came.filter(isWithNew)) for (const again of tookAway.values()) again.add(thing);
+            if (!redone) for (const thing of came) tookAway.get(each)!.add(thing);
           } else {
             for (const thing of came) writers.set(thing, (writers.get(thing) ?? new Set()).add(each));
             for (const thing of taken) tookAway.get(each)!.add(thing);
@@ -461,7 +455,7 @@ test("two members taking turns, who add, delete and restore bars and parts too: 
         }
         theirs.sync();
         server.receive();
-        fillMissingContent(server.doc);
+        upkeep(server.doc);
         server.send();
         theirs.receive();
         expect(theirs.json()).toEqual(mine.json());

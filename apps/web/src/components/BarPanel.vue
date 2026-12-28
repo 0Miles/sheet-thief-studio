@@ -5,7 +5,7 @@
 // Keys in its fields are theirs; Enter applies a field (the form's submit).
 import { AppButton, AppTextField } from "@karyl-chan/ui";
 import { barSchema, type KeySignature, keySigSchema, MAX_SECTION_NAME, type RepeatChange, type TimeSignature, timeSigSchema } from "@studio/score-model";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
 import { strings } from "../strings";
 
@@ -77,13 +77,11 @@ const passes = ref<number[]>([...props.voltas]);
 const unplayedPasses = computed(() => [...passes.value].sort((a, b) => a - b).filter((pass) => pass > props.voltaRepeatTimes));
 
 // The bar's values as they are now: after the cursor moved, or someone changed them.
-watch(
-  () => [props.timeSig.numerator, props.timeSig.denominator, props.bar] as const,
-  ([beats, unit]) => {
-    numerator.value = beats;
-    denominator.value = unit;
-  },
-);
+function showTimeSig(): void {
+  numerator.value = props.timeSig.numerator;
+  denominator.value = props.timeSig.denominator;
+}
+watch(() => [props.timeSig.numerator, props.timeSig.denominator, props.bar] as const, showTimeSig);
 watch(
   () => [props.tempo, props.bar] as const,
   ([written]) => {
@@ -135,8 +133,11 @@ function applyVoltas(): void {
   emit("voltas", [...passes.value].sort((a, b) => a - b));
 }
 
-function applyTimeSig(): void {
+async function applyTimeSig(): Promise<void> {
   emit("timeSig", { numerator: numerator.value, denominator: denominator.value });
+  // Refused (a tuplet a barline would cross), the bar has the one it had.
+  await nextTick();
+  showTimeSig();
 }
 
 function applyTempo(): void {
@@ -166,7 +167,7 @@ function applyTempo(): void {
           </select>
         </label>
       </div>
-      <p class="bar-panel__note">{{ range ? text.timeSigRange : text.timeSigOnward }}</p>
+      <p class="bar-panel__note">{{ range && range.first !== range.last ? text.timeSigRange : text.timeSigOnward }}</p>
       <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
     </form>
     <template v-if="!phrase">

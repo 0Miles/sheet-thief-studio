@@ -9,7 +9,7 @@ import { type CloseEvent, Forbidden, ResetConnection, Unauthorized } from "@hocu
 import { type Connection, type ConnectionConfiguration, Hocuspocus, IncomingMessage, MessageType } from "@hocuspocus/server";
 import crossws from "crossws/adapters/node";
 import type { CollabNotice, ReadOnlyNotice } from "@studio/contracts";
-import { docToJson, dropTooDeep, fillMissingContent, isNewerSchema, metaOf, migrateDoc, type Migration, MIGRATIONS, MissingMigration, readScore, SCHEMA_VERSION, updateWithinDepth } from "@studio/score-model";
+import { docToJson, dropTakenOut, dropTooDeep, fillMissingContent, isNewerSchema, metaOf, migrateDoc, type Migration, MIGRATIONS, MissingMigration, putBackWritten, readScore, SCHEMA_VERSION, updateWithinDepth } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import { literal } from "sequelize";
 import * as Y from "yjs";
@@ -27,6 +27,13 @@ export const COLLAB_PATH = "/collab";
 
 /** How long a document stays unchanged before the server fills in what it misses (docs/spec/collab.md, section 4). */
 export const FILL_DEBOUNCE_MS = 1000;
+
+/**
+ * How long a bar or a part taken out of a score stays in its document, for whoever may still undo
+ * that (docs/spec/collab.md, section 4). By the clock of the member who took it out: far longer than
+ * any clock is wrong by.
+ */
+export const TAKEN_OUT_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** How long a store waits for more changes, and the longest it waits however many come (docs/spec/collab.md, section 1). */
 export const STORE_DEBOUNCE_MS = 2000;
@@ -475,12 +482,15 @@ export function attachCollab(app: FastifyInstance, { tickets, sessions, migratio
       if (frozen.has(documentName)) return;
       // What was taken out is stored, like what the migration changed.
       if (trimmed) changed = true;
-      // What the last members left missing, when they all left before the debounced fill ran.
+      // What the last members left missing, when they all left before the debounced fill ran; and
+      // what has been out of the score so long that nobody will bring it back.
       const filled = () => {
         changed = true;
       };
       document.on("update", filled);
       try {
+        putBackWritten(document);
+        dropTakenOut(document, Date.now() - TAKEN_OUT_FOR_MS);
         fillMissingContent(document);
       } catch (error) {
         // The score still opens; the fill is tried again after the next change.
@@ -505,6 +515,11 @@ export function attachCollab(app: FastifyInstance, { tickets, sessions, migratio
       if (frozen.has(documentName)) return;
       // At once, before any store: the fill, a second later, would come after the last member's.
       keepSchema(document);
+      try {
+        putBackWritten(document);
+      } catch (error) {
+        app.log.error({ scoreId: documentName, error }, "putting back what others wrote in failed");
+      }
       cancelFill(documentName);
       fills.set(
         documentName,

@@ -97,7 +97,7 @@ test("a beat has its marks in one order: what is written on the bar, on the beat
   const marks = readMarks(EVERY);
   const kindsAt = (partId: string, barId: string, at: string, voice = "0:0") => marks.at({ partId, barId, voice, at }).map(({ kind, key }) => (key ? `${kind} ${key}` : kind));
   expect(kindsAt("guitar", "b0", "0")).toEqual(["clef", "section", "tempo", "timeSig", "repeatStart", "dynamic", "text", "stroke", "legato"]);
-  expect(kindsAt("guitar", "b0", "1/4")).toEqual([]);
+  expect(kindsAt("guitar", "b0", "1/4")).toEqual(["legato"]);
   expect(kindsAt("guitar", "b0", "3/4")).toEqual(["slideIn s3", "bend s3"]);
   expect(kindsAt("singer", "b0", "0")).toEqual(["clef", "section", "tempo", "keySig", "timeSig", "repeatStart", "hairpin", "slur", "lyric", "staccato", "accent"]);
   expect(kindsAt("singer", "b1", "0")).toEqual(["tempo", "voltas", "tuplet"]);
@@ -182,7 +182,7 @@ test("a fermata goes from every part at its time but those the member does not s
   expect(removeMark(other, docToJson(other), singer("fermata", "b2", "1/4"), ["guitar"])).toBe("fermataHidden");
 });
 
-test.each(["palmMute", "letRing", "vibrato", "legato"] as const)("a line of %s is one mark over notes with and without a harmonic, and goes as one", (kind) => {
+test.each(["palmMute", "letRing", "vibrato"] as const)("a line of %s is one mark over notes with and without a harmonic, and goes as one", (kind) => {
   const score = every();
   delete score.parts[0]!.content["b1"];
   score.parts[0]!.content["b2"]!["0:0"] = beats([on(5, { [kind]: true })], [on(7, { [kind]: true, harmonic: "natural" })], [on(9, { [kind]: true, harmonic: "pinch" })], [on(5)]);
@@ -194,6 +194,23 @@ test.each(["palmMute", "letRing", "vibrato", "legato"] as const)("a line of %s i
   const doc = jsonToDoc(score);
   removeMark(doc, docToJson(doc), guitar(kind, "b2", "1/2"));
   expect(docToJson(doc).parts[0]!.content["b2"]!["0:0"]!.flatMap(({ notes }) => Object.values(notes).map((note) => note[kind]))).toEqual([undefined, undefined, undefined, undefined]);
+});
+
+test.each([
+  ["legato", { legato: true }],
+  ["harmonic", { harmonic: "natural" }],
+] as const)("of a row of %s each is a mark by itself, and goes alone", (kind, field) => {
+  const score = every();
+  delete score.parts[0]!.content["b1"];
+  score.parts[0]!.content["b2"]!["0:0"] = beats([on(5, field)], [on(7, field)], [on(9, field)], [on(5)]);
+  const marks = readMarks(score);
+  for (const at of ["0", "1/4", "1/2"]) {
+    expect(marks.beatsOf(guitar(kind, "b2", at)).map((place) => place.at)).toEqual([at]);
+    expect(marks.now(guitar(kind, "b2", at))).toEqual(guitar(kind, "b2", at));
+  }
+  const doc = jsonToDoc(score);
+  removeMark(doc, docToJson(doc), guitar(kind, "b2", "1/4"));
+  expect(docToJson(doc).parts[0]!.content["b2"]!["0:0"]!.flatMap(({ notes }) => Object.values(notes).map((note) => note[kind] !== undefined))).toEqual([true, false, true, false]);
 });
 
 test("a mark that is written but not drawn is none: nothing to select, nor to take away unseen", () => {
@@ -216,9 +233,10 @@ test("a mark that is written but not drawn is none: nothing to select, nor to ta
   expect(kindsIn("guitar", "b2")).toEqual(["tie 1/4", "bend 1/2"]);
   guitarBars["b2"]!["0:0"] = beats([on(5)], [on(5, { tie: true }), { grace: { type: "acciaccatura", notes: on(3) } }]);
   expect(kindsIn("guitar", "b2")).toEqual(["grace 1/4"]);
-  // Nothing is over a slur that starts on a rest.
+  // Nothing says of a slur that starts on a rest whether it is drawn, but what is drawn: it is there past the break of a system.
   singerBars["b2"] = { "0:0": beats([n(72)], [{}, { slur: true }], [n(72)]) };
   expect(kindsIn("singer", "b2")).toEqual([]);
+  expect(readMarks(score).drawnAt(singer("slur", "b2", "1/4"))).toEqual(singer("slur", "b2", "1/4"));
   // A fermata is drawn over the first voices only.
   guitarBars["b2"] = { "0:0": [{ at: "0", value: 1, dots: 0, notes: on(5) }] };
   singerBars["b2"] = { "0:0": [{ at: "0", value: 1, dots: 0, notes: n(72) }], "0:1": beats([n(60)], [n(60), { fermata: true }]) };

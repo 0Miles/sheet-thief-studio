@@ -7,6 +7,7 @@ import type { z } from "zod";
 import type { InvalidContentFlag } from "./flags";
 import { positionOf } from "./positions";
 import {
+  allParts,
   barSchema,
   type BarJSON,
   type BeatJSON,
@@ -33,6 +34,7 @@ import {
   contentMapOf,
   type YBeat,
 } from "./schema";
+import type { InScore } from "./takenOut";
 
 /** Where something stands in the score, as far as it is known. */
 type Place = Omit<InvalidContentFlag, "kind" | "what">;
@@ -97,7 +99,7 @@ function barContentAbove(type: YType, parts: object): YType | null {
 function watch(doc: Y.Doc): void {
   if (watched.has(doc)) return;
   watched.add(doc);
-  const parts = partsOf(doc);
+  const parts = allParts(doc);
   const pending = new Set<Y.Transaction>();
   unsettled.set(doc, pending);
   followTransactions(doc, (transaction) => pending.add(transaction), (transaction) => {
@@ -127,14 +129,28 @@ function readField<T>(schema: z.ZodType<T>, value: unknown, fallback: T, invalid
   return fallback;
 }
 
-/** The fields of a beat but its notes, as they are in the document: only those present. One that is undefined is not: a command writes that for no tuplet (`setDuration`). */
+/** The fields of a beat but its notes, as they are in the document: only those present. One that is undefined is not: a command writes that for no tuplet (`setDuration`). Nor is what says that a division left it behind, which is nothing of a beat that is there (`isMoved`). */
 function fieldsOf(beat: YBeat): Record<string, unknown> {
   const fields: [string, unknown][] = [];
   beat.forEach((value, name) => {
-    if (name !== "notes" && value !== undefined) fields.push([name, value]);
+    if (name !== "notes" && !saysMoved(name) && value !== undefined) fields.push([name, value]);
   });
   // Built from entries, so that a field named __proto__ is a field like any other.
   return Object.fromEntries(fields);
+}
+
+/** The field of a beat that says a division of the music left it behind, by the id of that: each has one of its own, so that undoing one leaves what another at the same moment did. */
+export const leftBy = (division: string): string => `moved:${division}`;
+export const saysMoved = (field: string): boolean => field.startsWith("moved:");
+
+/**
+ * Whether a beat is what dividing music into other bars left behind (`leftBy`; docs/spec/schema.md,
+ * section 6), with nothing on it since but how long it lasts: it is not there. One another member
+ * wrote on at the same moment is, so that what they wrote is not lost.
+ */
+export function isMoved(beat: unknown): boolean {
+  const notes: unknown = beat instanceof Y.Map ? beat.get("notes") : undefined;
+  return beat instanceof Y.Map && [...beat.keys()].some(saysMoved) && notes instanceof Y.Map && notes.size === 0 && Object.keys(fieldsOf(beat)).every((name) => ["value", "dots", "tuplet"].includes(name));
 }
 
 /** The fields of a beat but its notes as reading takes them: commands never put slap and pop on one beat; when co-editing does, slap stays and pop is dropped. */
@@ -172,10 +188,10 @@ function withGrace(kind: PartKind, strings: number, { grace, ...fields }: z.outp
  * The fields of a beat but its notes, on a part of `kind` with `strings` strings, as reading reads
  * them (pop dropped when slap is there too, the notes of the grace chord that cannot be read left
  * out); undefined when reading leaves the beat out (docs/spec/schema.md, section 11): its own
- * fields do not fit the kind, or its notes are not a map.
+ * fields do not fit the kind, or its notes are not a map; and for one that is not there (`isMoved`).
  */
 export function readBeatFields(kind: PartKind, strings: number, beat: unknown): BeatFields | undefined {
-  if (!(beat instanceof Y.Map) || !(beat.get("notes") instanceof Y.Map)) return undefined;
+  if (!(beat instanceof Y.Map) || !(beat.get("notes") instanceof Y.Map) || isMoved(beat)) return undefined;
   const parsed = parsePlainFields(kindSchemas[kind].beat, beatFieldsOf(beat).fields);
   return parsed.success ? withGrace(kind, strings, parsed.data, () => {}) : undefined;
 }
@@ -202,6 +218,7 @@ function readBeats(beats: Y.Map<unknown>, fit: Fit, voicePlace: Place, invalid: 
   // What stands at no position, or is no beat at all. In sorted order, as every member's map can be in another.
   const strays: string[] = [];
   beats.forEach((beat, at) => {
+    if (isMoved(beat)) return;
     const units = positionOf(at);
     if (units !== undefined && beat instanceof Y.Map) placed.push({ at, units, beat });
     else strays.push(at);
@@ -301,15 +318,15 @@ function readBar(id: string, bar: Y.Map<unknown>, first: boolean, invalid: Inval
 }
 
 /** Bars or parts in score order; flags those that cannot be placed in it (not maps, or without an ordering key). */
-function inOrder<T>(map: Y.Map<T>, what: "bar" | "part", invalid: InvalidContentFlag[]): [string, Y.Map<unknown>][] {
-  const ids = ordered(map);
+function inOrder(items: InScore<Y.Map<unknown>>, what: "bar" | "part", invalid: InvalidContentFlag[]): [string, Y.Map<unknown>][] {
+  const ids = ordered(items);
   const placed = new Set(ids);
-  map.forEach((item, id) => {
-    if (placed.has(id)) return;
+  for (const [id, item] of items) {
+    if (placed.has(id)) continue;
     const place: Place = what === "bar" ? { barId: id } : { partId: id };
     invalid.push(flag(place, item instanceof Y.Map ? `${what}.order` : what));
-  });
-  return ids.map((id) => [id, map.get(id) as Y.Map<unknown>]);
+  }
+  return ids.map((id) => [id, items.get(id) as Y.Map<unknown>]);
 }
 
 export interface ScoreRead {

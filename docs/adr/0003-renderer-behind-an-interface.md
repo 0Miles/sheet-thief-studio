@@ -13,7 +13,7 @@ alphaTab 有兩個讓我們不想被它綁住的地方。第一，它沒有官�
 - **版面用 Page，開著 `core.enableLazyLoading`。** 少了任何一個，`firstChangedMasterBar` 就無效，會退回整份重排。
 - **兩種編輯視圖不用 worker**（`core.useWorkers = false`）。Read view 與樂句預覽可以用 worker。
 - **版本鎖在精確的 1.9.0。** `@coderline/alphatab`（`packages/score-render/package.json`）與 `@coderline/alphatab-vite`（`apps/web/package.json`）同版，都是 MPL-2.0。agent 不得自行升版；升版要開 `ready-for-human` 票，並重跑 S1 與 S3，因為游標幾何依賴 alphaTab 沒有保證的內部行為（`BarBounds` 的上緣就是第一條譜線）。
-- **標記不得被遮住。** `ScoreRenderer.reservedRects(): Rect[]` 回傳疊層不得覆蓋的區域，也就是第一行譜最後一個小節上方、標記所在的位置；名稱不提 alphaTab。游標、名牌、選取框、Flag 框、預覽、固定的播放列都不得畫進這些區域。
+- **標記不得被遮住。** `ScoreRenderer.reservedRects(): Rect[]` 回傳疊層不得覆蓋的區域，也就是標記的墨水與四周 1 px；名稱不提 alphaTab。游標、名牌、選取框、Flag 框、預覽、固定的播放列都不得畫進這些區域。
 
 考慮過、沒採用的做法：
 
@@ -28,9 +28,10 @@ alphaTab 有兩個讓我們不想被它綁住的地方。第一，它沒有官�
 - 不用 worker 時，排版會卡住網頁的執行緒：五個聲部改第 3 小節約 27 ms，第一次畫整份譜約 200–230 ms。譜比 100 × 5 大很多時要重新量。
 - `replaceBars` 要自己接好小節之間的鏈結（前後拍點、連結線）；每加一種技巧，都要確認就地換小節後仍然正確。
 - **alphaTab 自己推測的兩件事改成照團譜的**（`score-render/src/alphaTabModel.ts`）：哪些拍點共用一個連音括號（`TupletGroup.check`），以及鼓的連結線從哪個音來（`Note.findTieOrigin`，alphaTab 只看前一個拍點裡同一個順序的音，不看是不是同一個鼓件）。做法是替換 alphaTab 公開模型上的這兩個函式，因為它們在 `finish()` 裡執行，而 worker 收到譜之後會再做一次，事後改模型會遺失。所以 worker 的進入點也是我們自己的（`alphaTab.worker.ts`：先載入 `alphaTabModel.ts`，再載入 alphaTab 的 worker）；連音的結尾以會跟著送過去的 `beamingMode` 標出。升版時要重新確認這兩個函式；`tuplets.test.ts`、`drumTies.test.ts` 與 e2e 的 `tuplets.spec.ts` 會抓到。
-- **記號畫在哪裡，alphaTab 不說**：`boundsLookup` 只有小節、拍點與音符頭。所以 `score-render/src/marks.ts` 用它自己的版面物件把一個 system 再畫一次，畫在只記下位置、什麼都不畫的 `ICanvas` 上；畫的時候暫時換掉每個 glyph 的 `paint`，記下現在畫的是誰，畫完還原。它讀的版面物件沒有公開型別：`layout.systems`、`barRenderers`、`_paintHeader`、`_postBeatGlyphs`、`topEffects`／`bottomEffects` 的 `bands`、`voiceContainer` 的 `beatGlyphs` 與 `tupletGroups`、`ties`、`multiSystemSlurs`、`slurEffectId`、`_notes`、`_startNote`、`_paintBendVibrato`，全部寫在那個檔案開頭的介面裡。升版時要重新確認；`marks.test.ts` 與 e2e 的 `marks.spec.ts` 會抓到。考慮過從畫出的 SVG 找（多數記號沒有自己的元素，沒捲到的 system 根本沒有 SVG），或從拍點的位置推算（等於重做一次它的排版），都不採用。
+- **記號畫在哪裡，alphaTab 不說**：`boundsLookup` 只有小節、拍點與音符頭。所以 `score-render/src/ink.ts` 用它自己的版面物件把一個 system 再畫一次，畫在只記下位置、什麼都不畫的 `ICanvas` 上；畫的時候暫時換掉每個 glyph 的 `paint`，記下現在畫的是誰，畫完還原。alphaTab 自己的標記也這樣找到，`reservedRects()` 就是它。它讀的版面物件沒有公開型別：`layout.systems`、`barRenderers`、`_paintHeader`、`_postBeatGlyphs`、`paintBeamHelper`、`topEffects`／`bottomEffects` 的 `bands`、`voiceContainer` 的 `beatGlyphs` 與 `tupletGroups`、`ties`、`multiSystemSlurs`、`slurEffectId`、`_notes`、`_startNote`、`_paintBendVibrato`、`attribution`、`getBeatX`、`_systemPartialIds`，全部寫在那個檔案開頭的介面裡。升版時要重新確認；`marks.test.ts` 與 e2e 的 `marks.spec.ts` 會抓到。考慮過從畫出的 SVG 找（多數記號沒有自己的元素，沒捲到的 system 根本沒有 SVG），或從拍點的位置推算（等於重做一次它的排版），都不採用。
+- **用 worker 排版時，記號在 worker 裡找**：版面物件留在 worker，不能送出來。所以 `alphaTab.worker.ts` 包住 `ScoreRenderer.renderResult`，每畫一個 system 之前先送一則 `studio.ink`：這個 system 的墨水，只有座標與小節、拍點、音的索引。引擎用自己的投影把索引變成團譜的 id（`marks.ts`，兩種視圖同一份）。`markAt`、`boundsOfMark`、`reservedRects` 因此在兩種視圖都是同步的，只多一個事件 `onMarksTold`。考慮過每次點擊都問 worker：介面會變成非同步，縮放與捲動時框會慢一步，不採用。
 - alphaTab 自己的捲動關掉了，播放時的跟隨由殼來做，所以 `ScoreRenderer` 有一個「由播放位置（tick）查座標」的方法。
-- 平台自用，譜面上有標記可以接受；不以違反授權的方式移除、隱藏、遮住或裁掉它。標記和譜線畫在同一條 path 裡，沒有自己的 DOM 元素，所以 e2e 只能在捲動位置 0 時斷言疊層和 `reservedRects()` 不相交；目視確認仍是人工項目。
+- 平台自用，譜面上有標記可以接受；不以違反授權的方式移除、隱藏、遮住或裁掉它。標記和譜線畫在同一條 path 裡，沒有自己的 DOM 元素，所以 e2e 斷言的是疊層和 `reservedRects()` 不相交；`marks.test.ts` 確認 `reservedRects()` 就是標記畫出來的地方；目視確認仍是人工項目。
 - 若日後授權變得不能接受，就固定在 1.9.0（MPL-2.0），或在介面後面換掉引擎。
 
 ## 修訂了什麼

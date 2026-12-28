@@ -4,8 +4,8 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 
 import {
+  allBars,
   addPart,
-  barsOf,
   changeLengthAt,
   type Cursor,
   cursorAt,
@@ -31,7 +31,6 @@ import {
   placesOf,
   type ScoreChange,
   setFret,
-  setTimeSig,
   settleCursor,
   startLine,
   startOfScore,
@@ -40,11 +39,11 @@ import {
   writeBeat,
 } from "../src/index";
 import { copyOf, EIGHTH, editing, fret, HALF, QUARTER, typeNotes, wholeBars, WHOLE } from "./editing";
-import { transactionsOf, undoOf } from "./support";
+import { measureAs, transactionsOf, undoOf } from "./support";
 
 /**
  * A guitar over five bars: two quarters, nothing, a dotted half and a quarter, four quarters in a
- * bar then made 2/4 (two of them past its end), and one quarter.
+ * bar of 2/4 (two of them past its end), and one quarter.
  */
 function score() {
   const made = editing({ bars: 5 });
@@ -54,8 +53,7 @@ function score() {
   typeNotes(doc, at("3/4", { bar: 2 }), [fret(4)]);
   typeNotes(doc, at("0", { bar: 3 }), [fret(5), fret(6), fret(7), fret(8)]);
   typeNotes(doc, at("0", { bar: 4 }), [fret(9)]);
-  setTimeSig(doc, at("0", { bar: 3 }), wholeBars(at("0", { bar: 3 })), { numerator: 2, denominator: 4 });
-  setTimeSig(doc, at("0", { bar: 4 }), wholeBars(at("0", { bar: 4 })), { numerator: 4, denominator: 4 });
+  measureAs(doc, made.barIds[3]!, 2, 4);
   return made;
 }
 
@@ -167,7 +165,7 @@ describe("along the staff", () => {
   test("a cursor whose bar is gone stays where it is, rather than jump to the first bar; no move writes anything", () => {
     const { doc, at, barIds } = score();
     const cursor = at("0", { bar: 2 });
-    barsOf(doc).delete(barIds[2]!);
+    allBars(doc).delete(barIds[2]!);
     const transactions = transactionsOf(doc);
     for (const step of [1, -1] as const) {
       expect(moveByBar(doc, cursor, step)).toEqual(cursor);
@@ -338,7 +336,7 @@ describe("after a change", () => {
     expect(settleCursor(doc, at("0", { voice: "2:0" }))).toBeNull();
     deletePart(doc, partIds[1]!);
     expect(settleCursor(doc, at("0", { part: 1 }))).toBeNull();
-    barsOf(doc).delete(barIds[1]!);
+    allBars(doc).delete(barIds[1]!);
     expect(settleCursor(doc, at("0", { bar: 1 }))).toBeNull();
     // It then goes to the start of the score, on the line it had there last.
     expect(startOfScore(doc, new Map([[partIds[0]!, 5]]))).toEqual(at("0", { line: 5 }));

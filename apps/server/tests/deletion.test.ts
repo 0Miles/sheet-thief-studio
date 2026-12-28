@@ -17,7 +17,9 @@ import { FILL_DEBOUNCE_MS, STORE_MAX_DEBOUNCE_MS } from "../src/collab";
 import { Score, ScoreMember, Version } from "../src/db/models";
 import { PURGE_INTERVAL_MS, purgeDeletedScores } from "../src/deletion";
 import { createVersion, VERSION_INTERVAL_MS } from "../src/versions";
-import { apiCall, askTicket, COOKIE, createMembers, createScore, freshDatabase, freshRedis, listen, nextSyncStatus, type OpenScore, openScore, ORIGIN, sessionOf, socketClosed, testConfig, ticketFor } from "./support";
+import { apiCall, askTicket, COOKIE, createMembers, createScore, freshDatabase, freshRedis, listen, nextSyncStatus, type OpenScore, openScore, ORIGIN, sessionOf, socketClosed, STORES_TIMEOUT, testConfig, ticketFor } from "./support";
+
+vi.setConfig({ testTimeout: STORES_TIMEOUT });
 
 const PASSWORD = "a password long enough";
 

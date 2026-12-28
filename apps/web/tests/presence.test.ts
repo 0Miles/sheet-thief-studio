@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 
 import type { HocuspocusProvider } from "@hocuspocus/provider";
 import type { PresenceState } from "@studio/contracts";
-import { addPart, barsOf, createScore, type Cursor, cursorAt, insertBars, partsOf, type Selection, writeBeat } from "@studio/score-model";
+import { allBars, allParts, addPart, createScore, type Cursor, cursorAt, insertBars, partsOf, type Selection, writeBeat } from "@studio/score-model";
 import type { Rect } from "@studio/score-render";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
@@ -180,9 +180,9 @@ test("another tab's cursor whose place is gone lands on the one that holds its t
   expect(peerCursorOf(doc, { ...on(places[0]!), barId: "gone" })).toBeNull();
   expect(peerCursorOf(doc, { ...on(places[0]!), partId: "gone" })).toBeNull();
   // No bars, then no parts: nothing to place it in, and nothing thrown.
-  for (const barId of barIds) barsOf(doc).delete(barId);
+  for (const barId of barIds) allBars(doc).delete(barId);
   expect(peerCursorOf(doc, on(places[0]!))).toBeNull();
-  partsOf(doc).delete(partId);
+  allParts(doc).delete(partId);
   expect(peerCursorOf(doc, on(places[0]!))).toBeNull();
 });
 

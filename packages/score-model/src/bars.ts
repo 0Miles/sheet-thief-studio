@@ -1,11 +1,14 @@
 // The bars of a score, shared by every part: inserting and deleting them, and what is written on
-// them (docs/spec/commands.md, section 6). Each command is one transaction, one undo step.
+// them (docs/spec/commands.md, section 6), but their time signature (timeSig.ts). Each command is one transaction, one undo step.
 import * as Y from "yjs";
 
 import type { Cursor, Selection } from "./cursor";
 import { startOfScore } from "./navigation";
-import { boundsAfter, keysOfARun, newId } from "./order";
+import { boundsAfter, keysAfter, keysOfARun, newId } from "./order";
+import { isMoved } from "./read";
 import {
+  allBars,
+  allParts,
   barSchema,
   barsOf,
   contentMapOf,
@@ -21,14 +24,14 @@ import {
   partsOf,
   staffCountOf,
   type TimeSignature,
-  timeSigSchema,
   type YBar,
   type YBeat,
+  type YPart,
   voiceKeys,
 } from "./schema";
 import { selectedBarIds } from "./selection";
+import { isInScore, lastMark, OUT, type OutMark, writeOutMark } from "./takenOut";
 import { looseningTiesOver } from "./ties";
-import { keyed } from "./toPositions";
 import { storedAs, writable, writeField } from "./values";
 import { timeSigOf } from "./voices";
 
@@ -60,16 +63,9 @@ export function insertBars(doc: Y.Doc, { after, count, timeSig }: NewBars): stri
     const nextId = order[index + 1];
     const next = nextId === undefined ? undefined : bars.get(nextId);
     // A run of their own: bars two members insert at one place at once each stay together (#58, after #56's review).
-    const keys = keysOfARun(count, ...boundsAfter(bars, order, index));
+    const keys = keysOfARun(count, ...boundsAfter(allBars(doc), order, index));
     const signature = given[0] ?? timeSigOf(before ?? next);
-    ids.forEach((id, i) => {
-      const bar: YBar = new Y.Map();
-      bar.set("order", keys[i]);
-      bar.set("timeSig", { ...signature });
-      bars.set(id, bar);
-      // The member who makes a bar makes its place in every part, in the same transaction.
-      for (const part of partsOf(doc).values()) contentOf(part).set(id, emptyBarContent(staffCountOf(part)));
-    });
+    ids.forEach((id, i) => makeBar(doc, id, keys[i]!, signature));
     // Only the first bar can be a pickup (docs/spec/schema.md, section 3).
     if (before === undefined && next?.has("anacrusis")) next.delete("anacrusis");
   };
@@ -77,6 +73,24 @@ export function insertBars(doc: Y.Doc, { after, count, timeSig }: NewBars): stri
   const beside = order[Math.max(index, 0)];
   doc.transact(() => looseningTiesOver(doc, beside === undefined ? [] : [beside], insert), LOCAL);
   return ids;
+}
+
+/** Make an empty bar, in the transaction of the command. */
+function makeBar(doc: Y.Doc, id: string, order: string, timeSig: TimeSignature): void {
+  const bar: YBar = new Y.Map();
+  bar.set("order", order);
+  bar.set("timeSig", { ...timeSig });
+  bar.set(OUT, new Y.Map());
+  allBars(doc).set(id, bar);
+  // The member who makes a bar makes its place in every part, in the same transaction: in those taken out too, which may come back.
+  for (const part of allParts(doc).values()) contentOf(part).set(id, emptyBarContent(staffCountOf(part)));
+}
+
+/** Make an empty bar of a known id after another, null for first, in the transaction of the command. */
+export function addBar(doc: Y.Doc, after: string | null, id: string, timeSig: TimeSignature): void {
+  const order = ordered(barsOf(doc));
+  const [key] = keysAfter(allBars(doc), order, after === null ? -1 : order.indexOf(after), 1);
+  makeBar(doc, id, key!, timeSig);
 }
 
 /** Why a structural command did nothing: the score would have more than `MAX_BARS` bars, or none left. */
@@ -133,9 +147,9 @@ export function structuralRange(doc: Y.Doc, selection: Selection | null): string
 
 /**
  * Ctrl+Delete: delete the bars of the selection (`structuralRange`), else the cursor's bar, from
- * every part, one command and no question asked: an undo brings them back with what they held
- * then. Beats others send into them meanwhile are lost, the explicit exception to nothing
- * disappearing silently (docs/spec/commands.md, section 9). The cursor moves to the first place of
+ * every part, one command and no question asked. They are marked as out (docs/spec/schema.md,
+ * section 1): an undo brings them back with all they hold, what others send into them meanwhile
+ * too (docs/spec/commands.md, section 9). The cursor moves to the first place of
  * its voice in the bar after them, else in the bar before. `"lastBar"` rather than leave a score
  * with no bars; the cursor as it is when its bars are gone.
  */
@@ -148,49 +162,10 @@ export function deleteBarsAt(doc: Y.Doc, cursor: Cursor, selection: Selection | 
   const first = order.indexOf(range[0] as string);
   const last = order.indexOf(range.at(-1) as string);
   const landing = (order[last + 1] ?? order[first - 1]) as string;
-  const remove = (): void => {
-    for (const barId of range) {
-      bars.delete(barId);
-      for (const part of partsOf(doc).values()) contentMapOf(part)?.delete(barId);
-    }
-  };
+  const step = newId();
+  const remove = (): void => range.forEach((barId) => writeOutMark(bars.get(barId) as YBar, step, { out: true }));
   doc.transact(() => looseningTiesOver(doc, [order[last] as string], remove), LOCAL);
   return firstPlaceIn(cursor, landing);
-}
-
-/**
- * Give bars a time signature, one command (docs/spec/commands.md, section 6): those of the
- * selection (`structuralRange`); without one, the cursor's bar and the bars after it that have
- * the same time signature, up to the next that differs. Only bars whose time signature changes
- * are written. False, and nothing set, for a time signature out of range (docs/spec/schema.md,
- * section 3), or when the cursor's bar is gone.
- */
-export function setTimeSig(doc: Y.Doc, cursor: Cursor, selection: Selection | null, timeSig: TimeSignature): boolean {
-  const valid = parsePlain(timeSigSchema, timeSig);
-  if (!valid.success) return false;
-  const bars = barsOf(doc);
-  const order = ordered(bars);
-  let range = structuralRange(doc, selection);
-  if (range === null) {
-    const start = order.indexOf(cursor.barId);
-    if (start < 0) return false;
-    const was = timeSigOf(bars.get(cursor.barId));
-    const end = order.findIndex((barId, index) => index > start && !sameTimeSig(timeSigOf(bars.get(barId)), was));
-    range = order.slice(start, end < 0 ? undefined : end);
-  }
-  if (range.length === 0) return false;
-  const { numerator, denominator } = valid.data;
-  // A time signature that cannot be read (read as 4/4) is written too.
-  const changed = range.filter((barId) => !storedAs(timeSigSchema, bars.get(barId)?.get("timeSig"), valid.data));
-  if (changed.length > 0) {
-    const write = (): void => changed.forEach((barId) => bars.get(barId)?.set("timeSig", { numerator, denominator }));
-    doc.transact(() => looseningTiesOver(doc, changed, write), LOCAL);
-  }
-  return true;
-}
-
-function sameTimeSig(a: TimeSignature, b: TimeSignature): boolean {
-  return a.numerator === b.numerator && a.denominator === b.denominator;
 }
 
 const tempoSchema = barSchema.shape.tempo.unwrap();
@@ -206,7 +181,6 @@ export function setTempo(doc: Y.Doc, cursor: Cursor, tempo: number | null): bool
   writeField(bar, "tempo", tempoSchema, tempo ?? undefined);
   return true;
 }
-
 
 /**
  * Change the key from the cursor's bar on, written on that bar only, one command; null takes that
@@ -314,29 +288,91 @@ export function toggleAnacrusis(doc: Y.Doc, cursor: Cursor): boolean {
 
 /**
  * Server only: give every part a place for every bar, and every bar every voice of the staves
- * of its part (a bar and a part made at the same time by two members miss each other). Clients
- * never repair, so that they cannot fight over it. A voice that is a list was made, with its bar or
- * its part, by a member still on schema 1 after the document was migrated: it becomes what the
- * migration would have made of it (`keyed`). Opens no transaction when nothing is missing.
+ * of its part (a bar and a part made at the same time by two members miss each other), those taken
+ * out of the score too, which may come back. Clients never repair, so that they cannot fight over
+ * it. Opens no transaction when nothing is missing.
  */
 export function fillMissingContent(doc: Y.Doc): void {
   const gaps: (() => void)[] = [];
-  for (const part of partsOf(doc).values()) {
+  for (const part of allParts(doc).values()) {
     const content = contentMapOf(part);
     if (content === undefined) continue; // not a part that can be read: nothing to fill
     const staves = staffCountOf(part);
     const keys = voiceKeys(staves);
-    for (const [barId, bar] of barsOf(doc)) {
+    for (const barId of allBars(doc).keys()) {
       const voices: unknown = content.get(barId);
       if (voices === undefined) gaps.push(() => content.set(barId, emptyBarContent(staves)));
       else if (voices instanceof Y.Map) {
-        for (const voice of keys) {
-          const beats: unknown = voices.get(voice);
-          if (!voices.has(voice)) gaps.push(() => voices.set(voice, new Y.Map<YBeat>()));
-          else if (beats instanceof Y.Array) gaps.push(() => voices.set(voice, keyed(part.get("kind"), beats, bar.get("timeSig"))));
-        }
+        for (const voice of keys) if (!voices.has(voice)) gaps.push(() => voices.set(voice, new Y.Map<YBeat>()));
       }
     }
   }
   if (gaps.length > 0) doc.transact(() => gaps.forEach((fill) => fill()));
+}
+
+/** The items that say something in a map, but in some of its fields, down to the last field: not the maps in it, which the server fills in too, nor a beat that is not there (`isMoved`). Not one call in another: a client may have put maps in one another without end. */
+function itemsIn(map: Y.Map<unknown>, but: readonly string[] = []): Y.Item[] {
+  const items: Y.Item[] = [];
+  const maps = [map];
+  for (const each of maps) {
+    for (const [name, item] of each._map) {
+      if (item.deleted || (each === map && but.includes(name))) continue;
+      if (!(item.content instanceof Y.ContentType)) items.push(item);
+      else if (item.content.type instanceof Y.Map && !isMoved(item.content.type)) maps.push(item.content.type as Y.Map<unknown>);
+    }
+  }
+  return items;
+}
+
+/** The items that say something in a part, or in a bar, in whichever part: no member moves a bar, so where it stands says nothing. */
+function itemsOf(doc: Y.Doc, item: YBar | YPart): Y.Item[] {
+  if (item.parent !== allBars(doc)) return itemsIn(item, [OUT]);
+  const barId = item._item?.parentSub as string;
+  const contents = [...allParts(doc).values()].map((part) => contentMapOf(part)?.get(barId));
+  return [...itemsIn(item, [OUT, "order"]), ...contents.flatMap((voices) => (voices instanceof Y.Map ? itemsIn(voices) : []))];
+}
+
+/** What a member sees in a bar or a part, to tell what others write in it that has not come yet (`OutMark`): how far the items of each client in it go. */
+export function seenIn(doc: Y.Doc, item: YBar | YPart): Record<string, number> {
+  const seen: Record<string, number> = {};
+  for (const { id } of itemsOf(doc, item)) seen[id.client] = Math.max(seen[id.client] ?? 0, id.clock + 1);
+  return seen;
+}
+
+/**
+ * Server only: put back the bars and the parts that undoing, or music divided into other bars, took
+ * out while another member wrote in them, which whoever took them out had not seen then (docs/spec/commands.md, section 9). On the server, as
+ * either member may have left by the time the two meet. Opens no transaction when there is none.
+ */
+export function putBackWritten(doc: Y.Doc): void {
+  for (const items of [allBars(doc), allParts(doc)]) {
+    for (const item of items.values()) {
+      if (isInScore(item)) continue;
+      const marks = [...(item.get(OUT) as Y.Map<OutMark | null>)];
+      // One taken out in full sight of what is in it stays out, whatever undoing had not seen before that.
+      const since = lastMark(marks, ({ seen }) => !seen)?.[1].at ?? 0;
+      const undone = marks.flatMap(([, mark]) => (mark?.seen && mark.at > since ? [mark.seen] : []));
+      if (undone.length === 0 || itemsOf(doc, item).every(({ id }) => undone.every((seen) => id.clock < (seen[id.client] ?? 0)))) continue;
+      const [step] = lastMark(marks) as [string, OutMark];
+      // What stands after a bar goes on from it now, not from the bar before.
+      const order = ordered(allBars(doc)).filter((barId) => barsOf(doc).has(barId) || allBars(doc).get(barId) === item);
+      const before = order[order.indexOf(item._item?.parentSub as string) - 1];
+      doc.transact(() => looseningTiesOver(doc, before === undefined ? [] : [before], () => writeOutMark(item, step, { out: false })));
+    }
+  }
+}
+
+/** Server only: drop the bars and the parts that have been out of the score since before a time, with all they hold (docs/spec/collab.md, section 4). Opens no transaction when there is none. */
+export function dropTakenOut(doc: Y.Doc, before: number): void {
+  const old = (items: Y.Map<Y.Map<unknown>>): string[] =>
+    [...items].filter(([, item]) => !isInScore(item) && (lastMark(item.get(OUT) as Y.Map<unknown>) as [string, OutMark])[1].at < before).map(([id]) => id);
+  const [bars, parts] = [old(allBars(doc)), old(allParts(doc))];
+  if (bars.length + parts.length === 0) return;
+  doc.transact(() => {
+    for (const partId of parts) allParts(doc).delete(partId);
+    for (const barId of bars) {
+      allBars(doc).delete(barId);
+      for (const part of allParts(doc).values()) contentMapOf(part)?.delete(barId);
+    }
+  });
 }

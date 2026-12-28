@@ -4,12 +4,14 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import { type Browser, type BrowserContextOptions, type ConsoleMessage, expect, type Page, test, type TestInfo } from "@playwright/test";
+import { type Browser, type BrowserContextOptions, type ConsoleMessage, expect, type Locator, type Page, test, type TestInfo } from "@playwright/test";
 import type { Role } from "@studio/contracts";
-import { barLength, type BarsFragment, type BeatJSON, blankFragment, type Cursor, filledBeats, lengthOf, type NewPart, PART_PRESETS, positionOf, type ScoreJSON } from "@studio/score-model";
+import { barLength, type BarsFragment, type BeatJSON, blankFragment, type Cursor, filledBeats, jsonToDoc, lengthOf, type MarkKind, type NewPart, PART_PRESETS, positionOf, type ScoreJSON } from "@studio/score-model";
+import * as Y from "yjs";
 
+import { EVERY_MARK } from "../../../packages/score-render/tests/fixtures/everyMark";
 import { strings } from "../src/strings";
-import { RECOGNIZER_URL, SERVER_ENV } from "./environment";
+import { ADMIN, EDITOR, RECOGNIZER_URL, SERVER_ENV } from "./environment";
 
 /** An answer the test expects the server to refuse: the browser logs it as an error, which it is not here. */
 export interface Refusal {
@@ -146,6 +148,11 @@ export interface ScoreFixture {
  */
 export function seedScore(fixture: ScoreFixture): string {
   return (JSON.parse(runServerScript("score:e2e", fixture, "the score")) as { id: string }).id;
+}
+
+/** A score with every kind of mark there is, for its owner and a Viewer. Returns its id. */
+export function seedMarks(title: string): string {
+  return seedScore({ title, owner: ADMIN.username, members: [{ username: EDITOR.username, role: "viewer" }], state: Buffer.from(Y.encodeStateAsUpdate(jsonToDoc(EVERY_MARK))).toString("base64") });
 }
 
 /** Run one of the server's e2e scripts on the tests' database, the fixture as its input; returns what it printed. */
@@ -423,4 +430,28 @@ export async function cursorBox(page: Page): Promise<Box> {
 /** The middle of a box, or a point `lines` lines of the cursor below it (above it for less than 0). */
 export function middleOf(box: Box, lines = 0, stepsInBox = 2): { x: number; y: number } {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 + (lines * box.height) / stepsInBox };
+}
+
+/** The mark selected: what it is and where it is drawn, on the window. Null for none. */
+export function markSelected(page: Page): Promise<{ kind: MarkKind; boxes: Box[] } | null> {
+  return page.evaluate(() => {
+    const boxes = [...document.querySelectorAll<SVGElement>("[data-mark]")];
+    if (boxes[0] === undefined) return null;
+    const rects = boxes.map((box) => box.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x, y, width, height }));
+    return { kind: boxes[0].dataset["mark"] as MarkKind, boxes: rects };
+  });
+}
+
+/** Words of the drawing, such as the text of a beat: they are painted a moment after they are scrolled to. */
+export function wordsDrawn(page: Page, words: string): Locator {
+  return page.locator("[data-ready] text").filter({ hasText: new RegExp(`^${words}$`) }).first();
+}
+
+/** One box is round the mark selected, and it is these words'. */
+export async function boxOnWords(page: Page, words: string): Promise<void> {
+  const at = middleOf((await wordsDrawn(page, words).boundingBox())!);
+  const boxes = (await markSelected(page))?.boxes ?? [];
+  expect(boxes).toHaveLength(1);
+  const { x, y, width, height } = boxes[0]!;
+  expect(at.x > x && at.x < x + width && at.y > y && at.y < y + height, `${JSON.stringify(boxes[0])} on ${JSON.stringify(at)}`).toBe(true);
 }

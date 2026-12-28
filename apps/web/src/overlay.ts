@@ -71,17 +71,32 @@ const MARK_MARGIN = 2;
 /** The width of its stroke, drawn inside it as a flag's box is. */
 export const MARK_STROKE = 1;
 
+/** The box round a mark, less half its stroke: a rectangle, but for what a reserved area has of its upper right corner. */
+export interface MarkBox extends Rect {
+  corner?: Pick<Rect, "width" | "height">;
+}
+
 /**
- * Where the mark selected is drawn, shrunk by half its stroke: a box for each system and staff it
- * is on, without what a reserved area covers of it; the box goes below one that covers all of it.
+ * Where the mark selected is drawn: a box for each system and staff it is on, always with all of its
+ * ink in it. The reserved area is over the end of a system, and no ink is under it: the box has less
+ * margin on the side it is on; or it goes round the area, where a bend or an arc goes up beside it.
  */
-export function markBoxesOf(renderer: Pick<ScoreRenderer, "boundsOfMark">, mark: Mark, reserved: readonly Rect[]): Rect[] {
-  return renderer.boundsOfMark(mark).flatMap((bounds) => {
-    const box = grow(bounds, MARK_MARGIN);
-    const pieces = clearPieces(box, reserved);
-    const left = pieces.filter((piece) => overlaps(piece, box));
-    return (left.length > 0 ? left : pieces).flatMap((piece) => shrink(piece, MARK_STROKE / 2) ?? []);
+export function markBoxesOf(renderer: Pick<ScoreRenderer, "boundsOfMark">, mark: Mark, reserved: readonly Rect[]): MarkBox[] {
+  return renderer.boundsOfMark(mark).flatMap((ink) => {
+    const box = grow(ink, MARK_MARGIN);
+    const area = reserved.find((each) => overlaps(box, each));
+    const [right, below] = area ? [box.x + box.width - area.x, area.y + area.height - box.y] : [0, 0];
+    const under = below <= MARK_MARGIN;
+    const beside = !under && right <= MARK_MARGIN;
+    const rect = shrink({ x: box.x, y: under ? box.y + below : box.y, width: beside ? box.width - right : box.width, height: under ? box.height - below : box.height }, MARK_STROKE / 2);
+    return rect === null ? [] : [under || beside ? rect : { ...rect, corner: { width: right, height: below } }];
   });
+}
+
+/** The outline of a box, for its stroke to be drawn on. */
+export function outlineOf({ x, y, width, height, corner = { width: 0, height: 0 } }: MarkBox): string {
+  const [right, bottom] = [x + width, y + height];
+  return `M${x} ${y}H${right - corner.width}V${y + corner.height}H${right}V${bottom}H${x}Z`;
 }
 
 /** As much of a part as says where it is drawn: its id and its staves. */

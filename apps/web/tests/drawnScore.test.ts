@@ -10,7 +10,12 @@ import { drawnScore } from "../src/drawnScore";
 function renderer() {
   const drawn: (() => void)[] = [];
   const over: (() => void)[] = [];
+  const told: (() => void)[] = [];
   const made = {
+    onMarksTold: (listener: () => void) => {
+      told.push(listener);
+      return () => {};
+    },
     onRendered: (listener: () => void) => {
       drawn.push(listener);
       return () => {};
@@ -24,6 +29,7 @@ function renderer() {
     made: made as unknown as ScoreRenderer,
     drew: () => drawn.forEach((listener) => listener()),
     startsOver: () => over.forEach((listener) => listener()),
+    toldOfMarks: () => told.forEach((listener) => listener()),
   };
 }
 
@@ -124,6 +130,18 @@ test("a renderer watched after another: what the first says is not shown any mor
   first.startsOver();
   expect(drawing.ready.value).toBe(true);
   expect(state.placed).toEqual([true]);
+});
+
+test("told by a worker where more of the marks are, the page places what it draws over the score again", () => {
+  const { state, drawing } = page();
+  const { made, drew, toldOfMarks } = renderer();
+  drawing.watch(made);
+  drew();
+  toldOfMarks();
+  expect(state.placed).toEqual([true, true]);
+  drawing.watch(renderer().made);
+  toldOfMarks();
+  expect(state.placed).toHaveLength(2);
 });
 
 test("started over by itself while a button shown only of a score drawn has the keyboard: once that leaves the page, the score has it", async () => {

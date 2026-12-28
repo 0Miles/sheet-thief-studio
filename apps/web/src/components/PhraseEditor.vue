@@ -602,7 +602,7 @@ defineExpose({ focus, openParts });
 }
 .phrase__structure {
   fill: none;
-  stroke: rgba(37, 99, 235, 0.8);
+  stroke: var(--selected);
   stroke-dasharray: 6 4;
 }
 /* A phone: what the page puts beside the phrase goes under it instead. */

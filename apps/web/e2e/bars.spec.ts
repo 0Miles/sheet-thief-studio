@@ -160,22 +160,22 @@ test("Insert gives every part one more bar, the panel turns 4/4 into 3/4, and Ct
   for (const part of inserted.parts) expect(part.content[added]).toEqual({ "0:0": [] });
   await synced(page);
 
-  // From the new bar on, up to the next change of time signature: here, every bar after it.
+  // From the new bar on, up to the next change of time signature: here, every bar after it. Three of 4/4 are as long as four of 3/4.
   const panel = page.locator("[data-bar-panel]");
   await expect(page.locator("[data-panel-bar]")).toHaveAttribute("data-bar", "2");
   await panel.locator('input[name="numerator"]').fill("3");
   await panel.locator('input[name="numerator"]').press("Enter");
-  await expect.poll(async () => signatures((await scoreOf(page)).bars)).toEqual(["4/4", "3/4", "3/4", "3/4"]);
+  await expect.poll(async () => signatures((await scoreOf(page)).bars)).toEqual(["4/4", "3/4", "3/4", "3/4", "3/4"]);
   // The tempo of the bar, written on it only; the first bar keeps the tempo the score was made with.
   const first = before.bars[0]!.tempo ?? null;
   await panel.locator('input[name="tempo"]').fill("90");
   await panel.locator('input[name="tempo"]').press("Enter");
-  await expect.poll(async () => (await scoreOf(page)).bars.map((bar) => bar.tempo ?? null)).toEqual([first, 90, null, null]);
+  await expect.poll(async () => (await scoreOf(page)).bars.map((bar) => bar.tempo ?? null)).toEqual([first, 90, null, null, null]);
   await page.keyboard.press("Escape");
   await synced(page);
 
   await page.keyboard.press("Control+z");
-  expect((await scoreOf(page)).bars.map((bar) => bar.tempo ?? null)).toEqual([first, null, null, null]);
+  expect((await scoreOf(page)).bars.map((bar) => bar.tempo ?? null)).toEqual([first, null, null, null, null]);
   await page.keyboard.press("Control+z");
   expect(signatures((await scoreOf(page)).bars)).toEqual(["4/4", "4/4", "4/4", "4/4"]);
   await page.keyboard.press("Control+z");

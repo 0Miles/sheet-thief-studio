@@ -3,6 +3,7 @@
 // making another: a note a member puts on that beat at the same time is kept.
 import * as Y from "yjs";
 
+import { clearVoice } from "./build";
 import type { Cursor, Selection } from "./cursor";
 import { settleCursor } from "./navigation";
 import { notesOnLine } from "./notes";
@@ -88,7 +89,7 @@ export function deleteSelection(doc: Y.Doc, selection: Selection, cursor: Cursor
   const silent = partly.every(({ stored }) => stored.every(isRest));
   doc.transact(() => {
     // Each voice is emptied where it is, not replaced: beats someone writes there meanwhile are kept.
-    for (const { bar } of whole) looseningTies(doc, bar, bar.room, () => [...bar.beats.keys()].forEach((key) => bar.beats.delete(key)));
+    for (const { bar } of whole) looseningTies(doc, bar, bar.room, () => clearVoice(bar.beats));
     for (const { bar, tuplets, stored } of partly) {
       looseningTies(doc, bar, stored.at(-1)!.slot.end, () => {
         for (const { from, end } of tuplets) restTuplet(doc, bar, from, end);

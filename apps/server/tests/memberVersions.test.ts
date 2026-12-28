@@ -5,20 +5,21 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import { createdVersion, versionList, versionSummary } from "@studio/contracts";
-import { docToJson, jsonToDoc, metaOf, migrateJson, MIGRATIONS, positionKey, replaceScore, SCHEMA_VERSION, type ScoreJSON, scoreSchema, UNITS } from "@studio/score-model";
+import { docToJson, jsonToDoc, metaOf, positionKey, replaceScore, SCHEMA_VERSION, type ScoreJSON, scoreSchema, UNITS } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
 import type { Sequelize } from "sequelize";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 
-import { SCORE_V0, zeroToOne } from "../../../packages/score-model/tests/fixtures/scoreV0";
-import { guitarV1 } from "../../../packages/score-model/tests/fixtures/scoreV1";
+import { OLDER_SCORE, OLDER_SCORE_NOW, OLDER_STEPS } from "../../../packages/score-model/tests/fixtures/olderScore";
 import { buildApp } from "../src/app";
 import { Score, ScoreMember, Version } from "../src/db/models";
 import { WEBSOCKET_MESSAGE_LIMIT } from "../src/limits";
 import { AUTO_VERSIONS_KEPT, createVersion } from "../src/versions";
-import { apiCall, closes, createMembers, createScore, freshDatabase, freshRedis, listen, nextSyncStatus, type OpenScore, openScore, sessionOf, storedScore, testConfig, ticketFor } from "./support";
+import { apiCall, closes, createMembers, createScore, freshDatabase, freshRedis, listen, nextSyncStatus, type OpenScore, openScore, sessionOf, storedScore, STORES_TIMEOUT, testConfig, ticketFor } from "./support";
+
+vi.setConfig({ testTimeout: STORES_TIMEOUT });
 
 const PASSWORD = "a password long enough";
 const NO_SUCH_ID = "00000000-0000-4000-8000-000000000000";
@@ -221,20 +222,22 @@ test("a version named, and one made with a name, outlive any number of automatic
   expect(kept.size).toBe(AUTO_VERSIONS_KEPT + 2);
 });
 
-test("a version of an older schema is read through the JSON migration; one that cannot be brought up to date is refused", async () => {
-  const started = await startApp([zeroToOne, ...MIGRATIONS]);
+test("a version of an older schema is read through the JSON migration, and a member restores it into the score of today; one that cannot be brought up to date is refused", async () => {
+  const started = await startApp(OLDER_STEPS);
   const { app, sessions } = started;
+  const url = await listen(app);
   const id = await scoreOfTheBand(started);
-  const old = await writtenVersion(id, SCORE_V0, { schemaVersion: 0 });
+  const old = await writtenVersion(id, OLDER_SCORE, { schemaVersion: OLDER_SCORE.schemaVersion });
 
   const read = await apiCall(app, "GET", `/api/scores/${id}/versions/${old.id}`, sessions.vera!);
   expect(read.statusCode).toBe(200);
-  const migrated = scoreSchema.parse(read.json());
-  expect(migrated).toEqual(migrateJson(SCORE_V0, [zeroToOne, ...MIGRATIONS]));
-  expect(migrated.schemaVersion).toBe(SCHEMA_VERSION);
-  expect(migrated.parts.map((part) => part.staves)).toEqual([[{ clef: "tab" }], [{ clef: "treble" }]]);
+  expect(read.json()).toEqual(OLDER_SCORE_NOW);
+  const [restorer, other] = [await openScore(url, id, () => ticketFor(app, id, sessions.eddie!)), await openScore(url, id, () => ticketFor(app, id, sessions.olivia!))];
+  opened.push(restorer, other);
+  replaceScore(restorer.doc, read.json());
+  await expect.poll(() => docToJson(other.doc)).toEqual(OLDER_SCORE_NOW);
 
-  // The same version on a server with no step from schema 0, a newer one, and damaged content.
+  // The same version on a server with no step from its schema, a newer one, and damaged content.
   const withoutStep = await startApp([]);
   const newer = await writtenVersion(id, { ...(await storedScore(id)), schemaVersion: SCHEMA_VERSION + 1 }, { schemaVersion: SCHEMA_VERSION + 1 });
   const damaged = await Version.create({ scoreId: id, schemaVersion: SCHEMA_VERSION, content: Buffer.from("not gzip"), contentHash: "d".repeat(64), byteSize: 8, reason: "interval" });
@@ -246,37 +249,6 @@ test("a version of an older schema is read through the JSON migration; one that 
     const refused = await apiCall(server.app, "GET", `/api/scores/${id}/versions/${versionId}`, server.sessions.vera!);
     expect([refused.statusCode, refused.json()]).toEqual([409, { code: "version_unreadable" }]);
   }
-});
-
-test("a version kept since schema 1 is read with its beats by where they start, and a member restores it into the score of today", async () => {
-  const started = await startApp();
-  const { app, sessions } = started;
-  const url = await listen(app);
-  const id = await scoreOfTheBand(started);
-  const old = guitarV1([
-    { id: "x1", value: 4, dots: 0, notes: { s1: { fret: 3 } } },
-    { id: "x2", value: 4, dots: 0, notes: {} },
-    { id: "x3", value: 2, dots: 0, notes: { s2: { fret: 5 } } },
-    // Past the end of the bar: schema 1 let bars be too long, and flagged them.
-    { id: "x4", value: 4, dots: 0, notes: { s1: { fret: 7 } } },
-  ]);
-  const stored = await writtenVersion(id, old, { schemaVersion: 1 });
-
-  const read = await apiCall(app, "GET", `/api/scores/${id}/versions/${stored.id}`, sessions.vera!);
-  expect(read.statusCode).toBe(200);
-  const version = scoreSchema.parse(read.json());
-  expect(version.schemaVersion).toBe(SCHEMA_VERSION);
-  expect(version.parts[0]!.content.b1!["0:0"]).toEqual([
-    { at: "0", value: 4, dots: 0, notes: { s1: { fret: 3 } } },
-    { at: "1/4", value: 4, dots: 0, notes: {} },
-    { at: "1/2", value: 2, dots: 0, notes: { s2: { fret: 5 } } },
-    { at: "1", value: 4, dots: 0, notes: { s1: { fret: 7 } } },
-  ]);
-
-  const [restorer, other] = [await openScore(url, id, () => ticketFor(app, id, sessions.eddie!)), await openScore(url, id, () => ticketFor(app, id, sessions.olivia!))];
-  opened.push(restorer, other);
-  replaceScore(restorer.doc, read.json());
-  await expect.poll(() => docToJson(other.doc)).toEqual(docToJson(jsonToDoc(version)));
 });
 
 test("a version made now holds what the score is on the server: the stored one when nobody has it open, the members' before it is stored", async () => {

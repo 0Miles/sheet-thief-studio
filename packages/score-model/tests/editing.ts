@@ -6,16 +6,23 @@ import {
   contentOf,
   createScore,
   type Cursor,
+  grouped,
+  inPlace,
   insertBars,
+  jsonToDoc,
+  type Loose,
   moveNotesAt,
   type NoteJSON,
   type NoteMove,
   type PartKind,
   partsOf,
+  SCHEMA_VERSION,
   type Selection,
+  STANDARD_GUITAR,
   startLine,
   type TimeSignature,
   type TypedDuration,
+  UNITS,
   writeBeat,
   type YVoice,
 } from "../src/index";
@@ -71,6 +78,18 @@ export function editing({ parts = ["fretted"], bars = 2, timeSig }: { parts?: In
     shown: (where, from = doc) => barIds.map((_, bar) => drawn(from, at("0", { ...where, bar }))).join(" | "),
     stored: ({ bar = 0, part = 0, voice = "0:0" } = {}) => contentOf(partsOf(doc).get(partIds[part]!)!).get(barIds[bar]!)!.get(voice)!,
   };
+}
+
+/**
+ * A guitar as a file may leave it: these beats one after the other in the first of two bars of 4/4,
+ * tuplets some of whose beats are missing among them, their tuplets told as an import tells them.
+ * Bars "b1" and "b2", part "p1".
+ */
+export function importedGuitar(beats: readonly (Loose & { notes: Record<string, NoteJSON> })[]): Y.Doc {
+  const timeSig = { numerator: 4, denominator: 4 } as const;
+  const content = { b1: { "0:0": inPlace(grouped(beats, UNITS)) }, b2: { "0:0": [] } };
+  const guitar = { id: "p1", name: "Guitar", kind: "fretted" as const, tuning: [...STANDARD_GUITAR], capo: 0, program: 25, staves: [{ clef: "tab" as const }], content };
+  return jsonToDoc({ schemaVersion: SCHEMA_VERSION, title: "Imported", bars: ["b1", "b2"].map((id) => ({ id, timeSig })), parts: [guitar] });
 }
 
 /** Write notes one after the other from a cursor on, each as long; where typing goes on after the last. */

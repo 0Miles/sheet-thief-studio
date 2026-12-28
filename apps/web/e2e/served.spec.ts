@@ -3,7 +3,7 @@
 // project (playwright.config.ts); every other one gets its pages from `vite preview`.
 import { strings } from "../src/strings";
 import { ADMIN } from "./environment";
-import { createPhrase, createScore, logInFromStart, openPhrase, openScore, originalShown, pageErrors, readOnlyLink, ready, recognizeImage, soundReady } from "./pages";
+import { boxOnWords, createPhrase, createScore, drawn, logInFromStart, middleOf, openPhrase, openScore, originalShown, pageErrors, readOnlyLink, ready, recognizeImage, seedMarks, soundReady, wordsDrawn } from "./pages";
 import { expect, test } from "./test";
 
 test("served by the server, a score opens, is drawn and gets its sound, and so does its read-only link; no page has one CSP violation", async ({ page, browser, cspViolations }) => {
@@ -66,6 +66,13 @@ test("served by the server, a score opens, is drawn and gets its sound, and so d
   expect(guestPage!.headers()["referrer-policy"]).toBe("no-referrer");
   await ready(guest);
   await soundReady(guest);
+  // A mark tapped there: where it is was told by the worker that laid the score out.
+  await guest.goto(`/s/${await readOnlyLink(page, seedMarks("由伺服器提供的記號"))}`);
+  await drawn(guest);
+  const { x, y } = middleOf((await wordsDrawn(guest, "Am").boundingBox())!);
+  await guest.mouse.click(x, y);
+  await expect(guest.locator("[data-mark-name]")).toHaveText("拍點文字");
+  await boxOnWords(guest, "Am");
 
   expect(errors).toEqual([]);
   expect(guestErrors).toEqual([]);

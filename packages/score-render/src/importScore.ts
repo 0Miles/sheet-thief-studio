@@ -23,6 +23,7 @@ import {
   type KeySignature,
   KIND_DEFAULTS,
   type Loose,
+  isPlain,
   lengthOf,
   MAX_BARS,
   MAX_BEAT_TEXT,
@@ -60,6 +61,7 @@ import {
   timeSigSchema,
   type TupletRatio,
   tupletRatioSchema,
+  tupletLengths,
   UNITS,
   voiceKey,
   WHOLE,
@@ -601,16 +603,49 @@ function readGrace(beat: AtBeat, inBar: InBar): GraceJSON | undefined {
 /** The beats of the score by the beats of the file they were read from; that of a grace beat is the beat it comes before. */
 type ReadBeats = Map<AtBeat, BeatJSON>;
 
+/** A beat of a voice of the file: whether its beam ends with it, what the file says of the bracket of its tuplet (`BRACKET`), and the beat it is in the score. */
+type FileBeat = Loose & { at: string; last: boolean; bracket: AtBeat["preferredBeamDirection"]; json: BeatJSON };
+
+/**
+ * Give the beats of a voice the time of their tuplet where the file says it: those from one a bracket
+ * starts at up to the next one ends at. Only when they make a tuplet the score can have, all of one
+ * ratio and one after the other between two plain positions: one inside another, cut short, or left
+ * open is not. There may be time with nothing in it among them (a note on another staff) in one as
+ * long as a tuplet of that ratio is.
+ */
+function bracketed(beats: readonly FileBeat[]): void {
+  let first: number | undefined;
+  beats.forEach(({ bracket }, index) => {
+    if (bracket === BRACKET.start) first = index;
+    if (bracket !== BRACKET.end || first === undefined) return;
+    const own = beats.slice(first, index + 1);
+    first = undefined;
+    const { at: start, tuplet: ratio } = own[0]!;
+    let end = positionOf(start)!;
+    if (!isPlain(end)) return;
+    let isWhole = true;
+    for (const { at, tuplet, ...length } of own) {
+      const from = positionOf(at)!;
+      if (tuplet?.actual !== ratio?.actual || tuplet?.normal !== ratio?.normal || from < end) return;
+      isWhole &&= from === end;
+      end = from + lengthOf({ ...length, tuplet });
+    }
+    if (!isPlain(end) || ratio === undefined || !(isWhole || tupletLengths(ratio).includes(end - positionOf(start)!))) return;
+    for (const beat of own) beat.tuplet = { ...ratio, start, end: positionKey(end) };
+  });
+}
+
 /**
  * The beats of a voice of the file, each where those before it end: one too many for its bar stands
  * past the end of it (docs/spec/flags.md), and time with nothing in it is left without a beat. Which
- * beats of a tuplet are together no file says: it is told once, here (`grouped`), by where its beams
- * end too, as those of every tuplet do in a file of ours (`endTuplet`).
+ * beats of a tuplet are together is told once, here: as the file says (`bracketed`), else from their
+ * lengths (`grouped`), by where its beams end too, as those of every tuplet do in a file of ours
+ * (`endTuplet`).
  */
 function readVoice(voice: alphaTab.model.Voice | undefined, inBar: InBar, state: VoiceState, read: ReadBeats): BeatJSON[] {
   const { index, report } = inBar;
   const beats: BeatJSON[] = [];
-  const lengths: (Loose & { last: boolean; json: BeatJSON })[] = [];
+  const lengths: FileBeat[] = [];
   let at = 0;
   // The grace beat before the next beat: a beat of the score has one grace chord, the last before it.
   let grace: AtBeat | undefined;
@@ -641,11 +676,12 @@ function readVoice(voice: alphaTab.model.Voice | undefined, inBar: InBar, state:
       grace = undefined;
       read.set(beat, json);
       beats.push(json);
-      lengths.push({ ...duration, at: json.at, last: endsBeam(beat), json });
+      lengths.push({ ...duration, at: json.at, last: endsBeam(beat), bracket: beat.preferredBeamDirection, json });
     }
     at += length;
   }
   dropGrace();
+  bracketed(lengths);
   grouped(lengths, barLength(inBar.bar.timeSig), ({ last }) => last).forEach(({ tuplet, json }) => {
     if (tuplet) json.tuplet = tuplet;
   });
@@ -705,8 +741,9 @@ function beatsUnder(start: AtBeat, end: AtBeat, read: ReadBeats): BeatJSON[] | u
 
 /**
  * Give the beats of the score the fermatas of the file: alphaTab has them by the time in the bar,
- * for all tracks. As they are drawn, one on each staff that has a note there, else on a rest there;
- * one where nothing starts is reported.
+ * for all tracks. As they are drawn, one on each staff that has a note there, else on a rest there:
+ * one that nothing goes over, as a rest written ends that (`goesOver`), and that ends last, as the
+ * rests that fill a pickup bar go up to one written. One where nothing starts is reported.
  */
 function readFermatas(score: AtScore, read: ReadBeats, report: Report): void {
   score.masterBars.forEach(({ fermata: fermatas }, index) => {
@@ -718,7 +755,7 @@ function readFermatas(score: AtScore, read: ReadBeats, report: Report): void {
           .flatMap((voice) => voice.beats)
           .flatMap((beat) => {
             const json = beat.graceType === model.GraceType.None ? read.get(beat) : undefined;
-            return json ? [{ json, starts: ticksInto(positionOf(json.at) as number), played: beat.playbackStart }] : [];
+            return json ? [{ beat, json, starts: ticksInto(positionOf(json.at) as number), played: beat.playbackStart }] : [];
           }),
       );
     const all = staves.flat();
@@ -727,14 +764,26 @@ function readFermatas(score: AtScore, read: ReadBeats, report: Report): void {
       // chord on it, or some ticks early after tuplets.
       const near = (ticks: number) => Math.abs(ticks - offset) <= 1;
       const starts = (all.find((beat) => near(beat.starts)) ?? all.find((beat) => near(beat.played)))?.starts;
-      const there = staves.map((beats) => beats.filter((beat) => beat.starts === starts).map(({ json }) => json));
-      const notes = there.flatMap((beats) => beats.find((json) => Object.keys(json.notes).length > 0) ?? []);
-      for (const json of notes.length > 0 ? notes : there.flat().slice(0, 1)) json.fermata = true;
+      const there = staves.map((beats) => beats.filter((beat) => beat.starts === starts));
+      const notes = there.flatMap((beats) => beats.find(({ json }) => Object.keys(json.notes).length > 0) ?? []);
+      const rests = there.flat().sort((a, b) => Number(goesOver(a.beat)) - Number(goesOver(b.beat)) || lengthOf(b.json) - lengthOf(a.json));
+      for (const { json } of notes.length > 0 ? notes : rests.slice(0, 1)) json.fermata = true;
       if (starts === undefined) report.add("fermata", index);
       // The score has one kind of fermata.
       else if (fermata.type !== model.FermataType.Medium) report.add("technique", index);
     }
   });
+}
+
+/** Whether a tie, a slur, a hammer-on or a slide goes on over a rest of the file: over those that only fill a pickup bar they do. */
+function goesOver(rest: AtBeat): boolean {
+  const played = (to: "previousBeat" | "nextBeat") => {
+    let beat = rest[to];
+    while (beat && (beat.isRest || beat.graceType !== model.GraceType.None)) beat = beat[to];
+    return beat?.notes ?? [];
+  };
+  const isLinked = ({ isHammerPullOrigin, slideOutType }: alphaTab.model.Note) => isHammerPullOrigin || slideOutType === model.SlideOutType.Legato || slideOutType === model.SlideOutType.Shift;
+  return rest.isLegatoOrigin || played("previousBeat").some(isLinked) || played("nextBeat").some(({ isTieDestination }) => isTieDestination);
 }
 
 /** Whether a beat says nothing: a rest with nothing written on it. A voice of such beats is an empty one. */
@@ -957,8 +1006,17 @@ function titleOfFile(fileName: string): string {
   return fileName.replace(/\.[^.]*$/, "").trim() || fileName.trim();
 }
 
-/** What of a MusicXML file `placedFromStart` looks at: comments and unparsed text, passed over, and a few elements. */
-const XML_TOKENS = /<!--|-->|<!\[CDATA\[|\]\]>|<(\/?)(measure|part|note|grace|cue|chord|pitch|unpitched|forward|backup)(?=[\s/>])[^<>]*>|(<duration(?=[\s>])[^<>]*>)([^<]*)/g;
+/**
+ * How a beat keeps what its file says of the bracket of its tuplet, which alphaTab reads past: by the
+ * way its stem goes, of no use to the score, which has none (`load`).
+ */
+const BRACKET = { start: alphaTab.rendering.BeamDirection.Up, end: alphaTab.rendering.BeamDirection.Down } as const;
+
+/** The flags of a beat of a Guitar Pro 5 file that say how its stem goes, and that the bracket of its tuplet starts or ends with it. */
+const GP5_FLAGS = { stemDown: 0x2, stemUp: 0x8, starts: 0x200, ends: 0x400 };
+
+/** What of a MusicXML file `preparedXml` looks at: comments and unparsed text, passed over, and a few elements. */
+const XML_TOKENS = /<!--|-->|<!\[CDATA\[|\]\]>|<(\/?)(measure|part|note|grace|cue|chord|pitch|unpitched|forward|backup|tuplet)(?=[\s/>])[^<>]*>|(<duration(?=[\s>])[^<>]*>)([^<]*)/g;
 
 /** A `<forward>` over some divisions, back over them when there are less than none; no text for none. */
 function forwardOver(divisions: number): string {
@@ -966,8 +1024,8 @@ function forwardOver(divisions: number): string {
 }
 
 /**
- * A MusicXML file as alphaTab 1.9 places its notes right, and the index of the bar of each cue note
- * in it. Any other text is given back as it is.
+ * A MusicXML file as alphaTab 1.9 places its notes right, with the brackets of its tuplets kept, and
+ * the index of the bar of each cue note in it. Any other text is given back as it is.
  *
  * - alphaTab takes no notice of a `<backup>` before the first note of a measure, as after a first
  *   voice or staff with nothing in it, and all that comes after would stand that much too late, past
@@ -977,11 +1035,13 @@ function forwardOver(divisions: number): string {
  *   too early: a `<forward>` as long comes after it. The others of its chord take no time of their
  *   own, and a grace note none at all. The first note of a chord that is not a cue note, after some
  *   that are, would be one of the beat before: it starts the chord instead.
+ * - It passes over where a tuplet starts and stops: the stem of the note says it instead (`BRACKET`).
  */
-function placedFromStart(text: string): { text: string; cueBars: number[] } {
+function preparedXml(text: string): { text: string; cueBars: number[]; saysBrackets: boolean } {
   const cueBars: number[] = [];
   const root = /<score-(partwise|timewise)[\s>]/.exec(text)?.[1];
-  if (root === undefined || !/<(?:backup|cue)[\s/>]/.test(text)) return { text, cueBars };
+  const saysBrackets = root !== undefined && /<tuplet[\s/>]/.test(text);
+  if (root === undefined || (!saysBrackets && !/<(?:backup|cue)[\s/>]/.test(text))) return { text, cueBars, saysBrackets };
   const written: string[] = [];
   let copied = 0;
   const replace = (start: number, end: number, by: string) => {
@@ -994,7 +1054,7 @@ function placedFromStart(text: string): { text: string; cueBars: number[] } {
   let started = false;
   let position = 0;
   let moving: string | null = null;
-  let note = { start: 0, isGrace: false, isCue: false, inChord: false, isRest: true, divisions: 0 };
+  let note = { start: 0, isGrace: false, isCue: false, inChord: false, isRest: true, divisions: 0, starts: false, stops: false };
   let inNote = false;
   // The divisions a chord of only cue notes so far has taken; null for any other.
   let cueChord: number | null = null;
@@ -1014,12 +1074,13 @@ function placedFromStart(text: string): { text: string; cueBars: number[] } {
       if (!closing && name === "part" && root === "partwise") bar = -1;
     } else if (name === "note" && !closing) {
       inNote = true;
-      note = { start, isGrace: false, isCue: false, inChord: false, isRest: true, divisions: 0 };
+      note = { start, isGrace: false, isCue: false, inChord: false, isRest: true, divisions: 0, starts: false, stops: false };
     } else if (name === "note") {
       inNote = false;
       if (!note.isCue) {
         started = true;
         cueChord = null;
+        if (saysBrackets) replace(start, start, `<stem>${note.starts === note.stops ? "none" : note.starts ? "up" : "down"}</stem>`);
         continue;
       }
       if (!note.isRest) cueBars.push(bar);
@@ -1031,6 +1092,9 @@ function placedFromStart(text: string): { text: string; cueBars: number[] } {
       note.isGrace = true;
     } else if (name === "cue") {
       note.isCue = true;
+    } else if (name === "tuplet") {
+      if (/\stype\s*=\s*["']start/.test(token)) note.starts = true;
+      if (/\stype\s*=\s*["']stop/.test(token)) note.stops = true;
     } else if (name === "pitch" || name === "unpitched") {
       note.isRest = false;
     } else if (name === "chord") {
@@ -1053,21 +1117,40 @@ function placedFromStart(text: string): { text: string; cueBars: number[] } {
       }
     }
   }
-  return { text: written.join("") + text.slice(copied), cueBars };
+  return { text: written.join("") + text.slice(copied), cueBars, saysBrackets };
 }
 
-/** The score alphaTab reads from a file, with the bars of the cue notes it leaves out of it (`placedFromStart`), or null when it cannot read it. */
+/** The score alphaTab reads from a file, with the bars of the cue notes it leaves out of it (`preparedXml`), or null when it cannot read it. */
 function load(bytes: Uint8Array): { score: AtScore; cueBars: number[] } | null {
   // alphaTab reads the text of a MusicXML file itself, out of a compressed one too, which only it can
-  // open: what it reads is put right on the way (`placedFromStart`). Global as well, and put back.
+  // open: what it reads is put right on the way (`preparedXml`). Global as well, and put back.
   const { IOHelper } = alphaTab.io;
-  const readText = IOHelper.toString.bind(IOHelper);
+  const { toString: readText, readInt16LE: readFlags } = IOHelper;
   // Its readers try the file one after the other: the last text read is that of the score.
   let cueBars: number[] = [];
+  let saysBrackets = false;
   IOHelper.toString = (data, encoding) => {
-    const placed = placedFromStart(readText(data, encoding));
-    cueBars = placed.cueBars;
-    return placed.text;
+    const prepared = preparedXml(readText.call(IOHelper, data, encoding));
+    ({ cueBars, saysBrackets } = prepared);
+    return prepared.text;
+  };
+  // Of the formats of Guitar Pro only version 5 says where the bracket of a tuplet starts and ends:
+  // among the flags read last of a beat, once it is in its voice, next to the way its stem goes.
+  const voice = model.Voice.prototype;
+  const { addBeat } = voice;
+  let inBeat = false;
+  voice.addBeat = function (beat) {
+    inBeat = true;
+    addBeat.call(this, beat);
+  };
+  IOHelper.readInt16LE = (input) => {
+    const flags = readFlags.call(IOHelper, input);
+    if (!inBeat) return flags;
+    inBeat = false;
+    saysBrackets = true;
+    const { starts, ends, stemUp, stemDown } = GP5_FLAGS;
+    const bracket = flags & (starts | ends);
+    return (flags & ~(stemUp | stemDown)) | (bracket === starts ? stemUp : bracket === ends ? stemDown : 0);
   };
   // A file alphaTab cannot read is an answer (`unreadable`), not an error of the page: its loader
   // would log one to the console for each (#70). Its log level is global, so it is put back.
@@ -1075,13 +1158,21 @@ function load(bytes: Uint8Array): { score: AtScore; cueBars: number[] } | null {
   alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
   try {
     const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+    if (!saysBrackets) for (const beat of beatsOf(score)) beat.preferredBeamDirection = null;
     return { score, cueBars };
   } catch {
     return null;
   } finally {
     IOHelper.toString = readText;
+    IOHelper.readInt16LE = readFlags;
+    voice.addBeat = addBeat;
     alphaTab.Logger.logLevel = level;
   }
+}
+
+/** Every beat of a file. */
+function beatsOf(score: AtScore): AtBeat[] {
+  return score.tracks.flatMap((track) => track.staves.flatMap((staff) => staff.bars.flatMap((bar) => bar.voices.flatMap((voice) => voice.beats))));
 }
 
 /**
