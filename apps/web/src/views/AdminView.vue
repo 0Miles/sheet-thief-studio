@@ -20,7 +20,6 @@ import {
 import { computed, onMounted, ref } from "vue";
 
 import { del, get, post, postFor, refusal } from "../api";
-import AppHeader from "../components/AppHeader.vue";
 import { strings } from "../strings";
 import { useSessionStore } from "../stores/session";
 
@@ -167,8 +166,7 @@ function enable(account: AdminAccount): Promise<void> {
 </script>
 
 <template>
-  <AppHeader />
-  <main class="studio-page">
+  <div class="studio-page">
     <Stack gap="lg">
       <div class="page-head">
         <h1 class="heading heading-lg page-head__title">{{ text.title }}</h1>
@@ -304,7 +302,7 @@ function enable(account: AdminAccount): Promise<void> {
       @close="close"
       @confirm="disable"
     />
-  </main>
+  </div>
 </template>
 
 <style scoped>

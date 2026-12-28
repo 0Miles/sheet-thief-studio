@@ -20,7 +20,9 @@
 | `doc_state` | `bytea`，`Y.encodeStateAsUpdate` 的結果 |
 | `schema_version` | 文件目前的 `schemaVersion` |
 | `link_token` | 唯讀連結的 token，可以是 null（[`accounts.md`](accounts.md)） |
-| `created_at`、`updated_at`、`deleted_at` | `updated_at` 在每次儲存時更新，「我的團譜」依它排序 |
+| `created_at`、`updated_at`、`deleted_at` | `updated_at` 在每次儲存時更新，樂譜庫顯示它，也依它排序 |
+| `deleted_with` | 跟著哪個資料夾進垃圾筒；單獨刪除的是 null（[`library.md`](library.md) 第 5 節） |
+| `preview` | `jsonb`，開頭的一小段 `ScoreJSON`，畫縮圖用；還沒算過是 null（[`library.md`](library.md) 2.1） |
 
 ## 2. Hocuspocus 掛鉤
 
@@ -32,7 +34,7 @@
 | `beforeHandleMessage` | **補充**（#12）：文件被凍結時，把這條連線設成 `readOnly`（2.1） |
 | `beforeSync` | **補充**（#102）：非唯讀連線送來的 SyncStep2 與 Update，套用之前檢查（`updateWithinDepth`，第 9 節）：含有巢狀超過上限的值、或解碼本身失敗（lib0 `readAny` 的 `RangeError`）時，寫 warn log，先對這條連線送 `closed` 通知（2.1），再以 `Forbidden` 關閉這條連線與它的 socket（和第 6 節的 `close` 相同），這則訊息與它之後排隊的訊息都不套用。文件不變，其他成員收不到 |
 | `connected` | 連線進對照表（第 6 節）。**補充**（#12）：文件被凍結時，送出 `readOnly` 通知（2.1） |
-| `onStoreDocument` | 整份覆寫 `doc_state`；把 `title`、`artist` 鏡射到 `scores` 表；更新 `schema_version`、`updated_at`。**不要**在這裡修改文件，否則會再觸發一次儲存。**補充**（#12）：`title`、`artist`、`schemaVersion` 用 `readScore` 讀，讀不懂的 `title` 鏡射成空字串、`artist` 鏡射成 null、`schemaVersion` 鏡射成目前的版本，不丟例外；被凍結的文件完全不寫（`updated_at` 也不動） |
+| `onStoreDocument` | 整份覆寫 `doc_state`；把 `title`、`artist` 鏡射到 `scores` 表；更新 `schema_version`、`updated_at`、`preview`（縮圖用的一小段；算不出來時不影響儲存）。**不要**在這裡修改文件，否則會再觸發一次儲存。**補充**（#12）：`title`、`artist`、`schemaVersion` 用 `readScore` 讀，讀不懂的 `title` 鏡射成空字串、`artist` 鏡射成 null、`schemaVersion` 鏡射成目前的版本，不丟例外；被凍結的文件完全不寫（`updated_at` 也不動） |
 | `beforeHandleAwareness` | 覆寫身分欄位、移除訪客的狀態（第 5 節） |
 | `onDisconnect` | 剩 0 個連線時建立版本（第 8 節） |
 | `afterLoadDocument`、`afterUnloadDocument` | 開始、停止這份文件的 10 分鐘版本計時器（補充） |

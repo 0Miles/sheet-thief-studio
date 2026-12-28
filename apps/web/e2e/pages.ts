@@ -72,22 +72,31 @@ export async function logIn(page: Page, username: string, password: string): Pro
   await page.getByRole("button", { name: strings.login.submit }).click();
 }
 
+/** How a test logs in: `thumbnails` for the library as someone new to it finds it, each score with the start of its music. */
+export interface LoginOptions {
+  thumbnails?: boolean;
+}
+
 /** Log in as this account from /login, and land on `/`. */
-export async function logInFromStart(page: Page, account: { username: string; password: string }): Promise<void> {
+export async function logInFromStart(page: Page, account: { username: string; password: string }, { thumbnails = false }: LoginOptions = {}): Promise<void> {
   await page.goto("/login");
+  // The list, unless the test is about the thumbnails, which `/` else reads and draws one after the
+  // other for as long as one stays there: every test would pay for them, and one that goes on
+  // meanwhile has Firefox and WebKit drop a request and log it as an error of the page.
+  if (!thumbnails) await page.evaluate(() => localStorage.setItem("studio:library-view", JSON.stringify("list")));
   await logIn(page, account.username, account.password);
   await expect(page).toHaveURL("/");
   // Until the page has its lists: a test that goes on to another address before then has Firefox
   // abort the page's requests for them (NS_BINDING_ABORTED), and the page reports a list it could
-  // not get as an error of the page (HomeView.vue), which the test's error check then hears.
+  // not get as an error of the page (stores/library.ts), which the test's error check then hears.
   await expect(page.getByRole("heading", { name: strings.home.title })).toBeVisible();
   await expect(page.getByText(strings.loading)).toBeHidden();
 }
 
 /** A page of its own browser context, logged in as this account, on `/`. */
-export async function loggedIn(browser: Browser, account: { username: string; password: string }, options: BrowserContextOptions = {}): Promise<Page> {
+export async function loggedIn(browser: Browser, account: { username: string; password: string }, options: BrowserContextOptions = {}, login: LoginOptions = {}): Promise<Page> {
   const page = await (await browser.newContext(options)).newPage();
-  await logInFromStart(page, account);
+  await logInFromStart(page, account, login);
   return page;
 }
 
@@ -97,6 +106,32 @@ export async function createScore(page: Page, title: string): Promise<string> {
   const response = await page.request.post("/api/scores", { data: { title }, headers: { origin } });
   expect(response.status()).toBe(201);
   return ((await response.json()) as { id: string }).id;
+}
+
+/** Open "新增" of the library (docs/spec/library.md, section 1) and choose what to make. */
+export async function makeNew(page: Page, what: string): Promise<void> {
+  await page.getByRole("button", { name: strings.library.new, exact: true }).click();
+  await page.getByRole("menuitem", { name: what, exact: true }).click();
+}
+
+/** Open the menu of a score or a folder of the library, by its name; the items it has. */
+export async function openMenuOf(page: Page, name: string): Promise<Locator> {
+  await page.getByRole("button", { name: strings.library.menuOf(name), exact: true }).click();
+  const items = page.getByRole("menuitem");
+  await expect(items.first()).toBeVisible();
+  return items;
+}
+
+/** Choose this in the menu of a score or a folder of the library. */
+export async function chooseFor(page: Page, name: string, action: string): Promise<void> {
+  await openMenuOf(page, name);
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
+/** Go to a page of the library by its link at the side. */
+export async function goTo(page: Page, name: string): Promise<void> {
+  await page.getByRole("navigation", { name: strings.library.nav }).getByRole("link", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 }
 
 /** A name of this run only, for data the tests' database keeps from earlier runs (phrases). */

@@ -1,22 +1,25 @@
 // Scores and their members (docs/spec/routes.md, 3.3; docs/spec/collab.md, sections 2 and 3):
-// creating one, from the dialog or from an imported file, listing mine, opening one, and the
-// collab ticket to edit it.
-import { collabTicket, createdScore, createScoreRequest, eachPart, importScoreRequest, type NewScore, type Role, scoreDetails, scoreList } from "@studio/contracts";
-import { addPart, barsOf, createScore, insertBars, jsonToDoc, PART_PRESETS, parsePlain, partNames, SCHEMA_VERSION, writableCopy } from "@studio/score-model";
+// creating one, from the dialog or from an imported file, listing mine, opening one, giving one
+// another title, and the collab ticket to edit it.
+import { collabTicket, collabTicketRequest, createdScore, createScoreRequest, eachPart, importScoreRequest, type NewScore, renameScoreRequest, type Role, scoreDetails, scoreList } from "@studio/contracts";
+import { addPart, barsOf, createScore, insertBars, jsonToDoc, PART_PRESETS, parsePlain, partNames, SCHEMA_VERSION, setTitle, writableCopy } from "@studio/score-model";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as Y from "yjs";
 
-import type { Collab } from "./collab";
+import { type Collab, ScoreReadOnly } from "./collab";
 import type { CollabTickets } from "./collabTickets";
-import { Account, Score, ScoreMember } from "./db/models";
+import { NOW } from "./db/clock";
+import { Account, Folder, Score, ScoreMember } from "./db/models";
+import { liveFolder, lockFolders } from "./folderTree";
 import { invalidFields, invalidRequest, isUuid, notFound, rateLimited } from "./http";
 import { IMPORT_BODY_LIMIT } from "./limits";
+import { changeMembers, Refusal, unlessRefused } from "./members";
 import { MEMBER_TICKET_BY_ACCOUNT, type RateLimiter } from "./rateLimit";
 
-/** The score with this id, unless it does not exist or is deleted. */
+/** The score with this id, its stored state with it, unless it does not exist or is deleted. */
 export async function liveScore(id: string): Promise<Score | null> {
   if (!isUuid(id)) return null;
-  return Score.findOne({ where: { id, deletedAt: null } });
+  return Score.findOne({ where: { id, deletedAt: null }, attributes: { exclude: ["preview"] } });
 }
 
 /** The columns of a score that a membership check loads unless told others. */
@@ -31,7 +34,7 @@ export async function membership(scoreId: string, accountId: string, columns: re
   if (!isUuid(scoreId)) return null;
   const member = await ScoreMember.findOne({
     where: { scoreId, accountId },
-    // Not the Yjs state: no caller needs it, and it is the largest column of the table.
+    // Never the Yjs state, the largest column of the table; the preview only for whoever asks for it.
     include: [{ model: Score, as: "score", where: { deletedAt: null }, required: true, attributes: [...columns] }],
   });
   return member === null ? null : { score: member.get("score") as Score, role: member.role };
@@ -71,14 +74,26 @@ export function startContent(doc: Y.Doc, { title, parts, timeSig, tempo, bars }:
   doc.transact(() => barsOf(doc).get(first as string)!.set("tempo", tempo));
 }
 
+/** The row of a score to make: its title and artist, and which of its Owner's folders it goes in (null: at the top). */
+interface ScoreToMake {
+  title: string;
+  artist?: string | null;
+  folderId: string | null;
+}
+
 /**
- * Make a score owned by the account, with this title and artist on its row, its content written by
- * `write` as a participant; returns its id.
+ * Make a score owned by the account, its content written by `write` as a participant; returns its
+ * id. A `Refusal` (404), with nothing made, when the folder is none of the account's, or in the
+ * trash (docs/spec/library.md, section 4).
  */
-async function makeScore(collab: Collab, ownerId: string, { title, artist = null }: { title: string; artist?: string | null }, write: (doc: Y.Doc) => void): Promise<string> {
+async function makeScore(collab: Collab, ownerId: string, { title, artist = null, folderId }: ScoreToMake, write: (doc: Y.Doc) => void): Promise<string> {
   const score = await Score.sequelize!.transaction(async (transaction) => {
+    if (folderId !== null) {
+      await lockFolders(ownerId, transaction);
+      await liveFolder(folderId, ownerId, transaction);
+    }
     const created = await Score.create({ title, artist, docState: Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())), schemaVersion: SCHEMA_VERSION }, { transaction });
-    await ScoreMember.create({ scoreId: created.id, accountId: ownerId, role: "owner" }, { transaction });
+    await ScoreMember.create({ scoreId: created.id, accountId: ownerId, role: "owner", folderId }, { transaction });
     return created;
   });
   // Between the commit and the end of `change`, the row holds an empty document. Nobody can open
@@ -86,9 +101,11 @@ async function makeScore(collab: Collab, ownerId: string, { title, artist = null
   try {
     await collab.change(score.id, write);
   } catch (error) {
+    // Its folder went to the trash in between, and the score with it: as if a moment earlier.
+    const trashed = (await membership(score.id, ownerId)) === null;
     // No empty score left behind for its Owner to find.
     await score.destroy();
-    throw error;
+    throw trashed ? new Refusal(404, "not_found") : error;
   }
   return score.id;
 }
@@ -97,8 +114,10 @@ export function registerScores(app: FastifyInstance, { collab, tickets, limiter 
   app.post("/api/scores", async (request, reply) => {
     const body = createScoreRequest.safeParse(request.body);
     if (!body.success) return invalidRequest(reply, body.error);
-    const id = await makeScore(collab, request.account!.id, body.data, (doc) => startContent(doc, body.data));
-    return reply.code(201).send(createdScore.parse({ id }));
+    return unlessRefused(reply, async () => {
+      const id = await makeScore(collab, request.account!.id, { title: body.data.title, folderId: body.data.folderId }, (doc) => startContent(doc, body.data));
+      return reply.code(201).send(createdScore.parse({ id }));
+    });
   });
 
   // A body past its limit is refused by Fastify before it is read (413). Within it, a score past
@@ -109,20 +128,45 @@ export function registerScores(app: FastifyInstance, { collab, tickets, limiter 
     if (!body.success) return invalidRequest(reply, body.error);
     const score = writableCopy(body.data.score);
     if (score === undefined) return invalidFields(reply, [{ path: ["score"], code: "custom" }]);
-    const id = await makeScore(collab, request.account!.id, { title: score.title, artist: score.artist }, (doc) => jsonToDoc(score, doc));
-    return reply.code(201).send(createdScore.parse({ id }));
+    return unlessRefused(reply, async () => {
+      const id = await makeScore(collab, request.account!.id, { title: score.title, artist: score.artist, folderId: body.data.folderId }, (doc) => jsonToDoc(score, doc));
+      return reply.code(201).send(createdScore.parse({ id }));
+    });
   });
 
   app.get("/api/scores", async (request) => {
     const members = await ScoreMember.findAll({
       where: { accountId: request.account!.id },
-      include: [{ model: Score, as: "score", where: { deletedAt: null }, required: true, attributes: ["id", "title", "artist", "updatedAt"] }],
+      include: [
+        {
+          model: Score,
+          as: "score",
+          where: { deletedAt: null },
+          required: true,
+          attributes: ["id", "title", "artist", "updatedAt"],
+          // Its Owner: a score has exactly one.
+          include: [{ model: ScoreMember, as: "members", where: { role: "owner" }, required: true, include: [{ model: Account, as: "account", required: true, attributes: ["id", "displayName"] }] }],
+        },
+        // None when it is in the trash: the score is shown at the top meanwhile (docs/spec/library.md, section 5).
+        { model: Folder, as: "folder", where: { deletedAt: null }, required: false, attributes: ["id"] },
+      ],
       order: [[{ model: Score, as: "score" }, "updatedAt", "DESC"]],
     });
     return scoreList.parse({
       scores: members.map((member) => {
         const score = member.get("score") as Score;
-        return { id: score.id, title: score.title, artist: score.artist, role: member.role, updatedAt: score.updatedAt.toISOString() };
+        const owner = (score.get("members") as ScoreMember[])[0]!.get("account") as Account;
+        return {
+          id: score.id,
+          title: score.title,
+          artist: score.artist,
+          role: member.role,
+          owner: { accountId: owner.id, displayName: owner.displayName },
+          folderId: (member.get("folder") as Folder | null)?.id ?? null,
+          updatedAt: score.updatedAt.toISOString(),
+          openedAt: member.openedAt?.toISOString() ?? null,
+          addedAt: member.addedAt.toISOString(),
+        };
       }),
     });
   });
@@ -142,12 +186,53 @@ export function registerScores(app: FastifyInstance, { collab, tickets, limiter 
     });
   });
 
+  // Another title, without opening the score: written in the document as the server, a
+  // participant, so that whoever has it open sees it. Who asks is checked before anything is
+  // loaded, and again with the score's row locked as the title is written (`changeMembers`): what
+  // is checked then holds until it is.
+  app.patch<{ Params: { id: string } }>("/api/scores/:id", (request, reply) =>
+    unlessRefused(reply, async () => {
+      const { id } = request.params;
+      const accountId = request.account!.id;
+      const refuseViewer = (role: Role) => {
+        if (role === "viewer") throw new Refusal(403, "forbidden");
+      };
+      const member = await membership(id, accountId);
+      if (member === null) throw new Refusal(404, "not_found");
+      refuseViewer(member.role);
+      const body = renameScoreRequest.safeParse(request.body);
+      if (!body.success) return invalidRequest(reply, body.error);
+      try {
+        await collab.change(
+          member.score.id,
+          (doc) => setTitle(doc, body.data.title),
+          (write) =>
+            changeMembers(id, { accountId, by: "member" }, async ({ me }) => {
+              refuseViewer(me.role);
+              await write();
+            }),
+        );
+      } catch (error) {
+        if (error instanceof ScoreReadOnly) throw new Refusal(409, "score_read_only");
+        // Deleted since it was found above: no deleted score is loaded.
+        if (!(error instanceof Refusal) && (await membership(id, accountId)) === null) throw new Refusal(404, "not_found");
+        throw error;
+      }
+      return reply.code(204).send();
+    }),
+  );
+
   app.post<{ Params: { id: string } }>("/api/scores/:id/collab-ticket", async (request, reply) => {
     // Every attempt counts, whatever the score: a provider asks again at each reconnection.
     const attempt = await limiter.take(MEMBER_TICKET_BY_ACCOUNT, request.account!.id);
     if (!attempt.ok) return rateLimited(reply, attempt.retryAfterSeconds);
     const member = await membership(request.params.id, request.account!.id);
     if (member === null) return notFound(reply);
+    const body = collabTicketRequest.safeParse(request.body);
+    if (!body.success) return invalidRequest(reply, body.error);
+    // When they last opened it, for the lists (docs/spec/library.md, sections 1 and 3): a page
+    // that reconnects by itself opens nothing.
+    if (body.data?.opening === true) await ScoreMember.update({ openedAt: NOW }, { where: { scoreId: member.score.id, accountId: request.account!.id } });
     const ticket = await tickets.issue({ kind: "member", scoreId: member.score.id, accountId: request.account!.id, sessionId: request.session!.id, role: member.role });
     return collabTicket.parse({ ticket, role: member.role });
   });

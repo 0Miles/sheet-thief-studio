@@ -234,6 +234,47 @@ test("the deleted scores are listed the last deleted first, without the ones I d
   expect(await listed(app, "scores/deleted", ben)).toEqual([bens]);
 });
 
+test("the Owner deletes a score in the trash for good, with its members and its versions; nobody else does, and none that is not there", async () => {
+  const { app } = await startApp();
+  const { id, anna, ben, cara } = await annasScore(app);
+  const notFound = [404, { code: "not_found" }];
+  const forGood = async (scoreId: string, session: string | null) => {
+    const response = await call(app, "DELETE", `scores/deleted/${scoreId}`, session);
+    return [response.statusCode, response.body === "" ? null : response.json()];
+  };
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, (await Score.findByPk(id))!.docState);
+  await createVersion(id, { read: () => docToJson(doc), reason: "interval" });
+  // Not in the trash.
+  expect(await forGood(id, anna)).toEqual(notFound);
+  expect((await call(app, "DELETE", `scores/${id}`, anna)).statusCode).toBe(204);
+  for (const session of [ben, cara]) expect(await forGood(id, session)).toEqual(notFound);
+  expect((await forGood(id, null))[0]).toBe(401);
+  expect(await forGood("not-an-id", anna)).toEqual(notFound);
+  await deletedFor(id, "30 days 1 minute");
+  expect(await forGood(id, anna)).toEqual(notFound);
+  await deletedFor(id, "29 days");
+  expect(await Score.count({ where: { id } })).toBe(1);
+
+  expect(await forGood(id, anna)).toEqual([204, null]);
+  expect([await Score.count({ where: { id } }), await ScoreMember.count({ where: { scoreId: id } }), await Version.count({ where: { scoreId: id } })]).toEqual([0, 0, 0]);
+  expect(await forGood(id, anna)).toEqual(notFound);
+  expect((await call(app, "POST", `scores/${id}/restore`, anna)).statusCode).toBe(404);
+});
+
+test("a score deleted for good while its document is still in memory leaves it", async () => {
+  const { app, url } = await startApp();
+  const { id, anna } = await annasScore(app);
+  const member = await open(url, id, () => ticketFor(app, id, anna));
+  const applied = nextSyncStatus(member.provider);
+  metaOf(member.doc).set("title", "還沒存的標題");
+  expect(await applied).toBe(true);
+  // Its row is gone before the store the closing connection makes.
+  await Score.destroy({ where: { id } });
+  member.provider.destroy();
+  await expect.poll(() => app.collab.loadedScores(), { timeout: 5000 }).not.toContain(id);
+});
+
 test("the hourly job leaves a score deleted 29 days ago, and deletes one deleted 31 days ago for good, with its members and its versions", async () => {
   // The interval of the job only: the clock that says how long ago a score was deleted is the one of the database.
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });

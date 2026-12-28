@@ -7,7 +7,6 @@ import { ref } from "vue";
 import { useRouter } from "vue-router";
 
 import { refusal } from "../api";
-import AppHeader from "../components/AppHeader.vue";
 import PasswordForm from "../components/PasswordForm.vue";
 import { strings } from "../strings";
 import { useSessionStore } from "../stores/session";
@@ -62,8 +61,7 @@ async function logoutAll(): Promise<void> {
 </script>
 
 <template>
-  <AppHeader />
-  <main v-if="session.me" class="studio-page studio-page--narrow">
+  <div v-if="session.me" class="studio-page studio-page--narrow">
     <Stack gap="lg">
       <Stack gap="2xs">
         <h1 class="heading heading-lg">{{ text.title }}</h1>
@@ -97,5 +95,5 @@ async function logoutAll(): Promise<void> {
         </footer>
       </section>
     </Stack>
-  </main>
+  </div>
 </template>

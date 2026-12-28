@@ -219,7 +219,7 @@ export async function isActiveSession(app: FastifyInstance, sessionId: string): 
 }
 
 /** A call to the API from our own origin, with this session's cookie, or with none for null. */
-export function apiCall(app: FastifyInstance, method: "GET" | "POST" | "PATCH" | "DELETE", url: string, session: string | null, payload?: object) {
+export function apiCall(app: FastifyInstance, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, session: string | null, payload?: object) {
   return app.inject({ method, url, headers: { origin: ORIGIN }, ...(session === null ? {} : { cookies: { [COOKIE]: session } }), ...(payload === undefined ? {} : { payload }) });
 }
 
@@ -230,9 +230,9 @@ export async function createMembers(usernames: readonly string[], password: stri
   return ids;
 }
 
-/** A new score made through the API by the account of this session; returns its id. */
-export async function createScore(app: FastifyInstance, sessionId: string, title = "測試團譜"): Promise<string> {
-  const response = await app.inject({ method: "POST", url: "/api/scores", headers: { origin: ORIGIN }, cookies: { [COOKIE]: sessionId }, payload: { title } });
+/** A new score made through the API by the account of this session, in one of its folders when given; returns its id. */
+export async function createScore(app: FastifyInstance, sessionId: string, title = "測試團譜", folderId: string | null = null): Promise<string> {
+  const response = await app.inject({ method: "POST", url: "/api/scores", headers: { origin: ORIGIN }, cookies: { [COOKIE]: sessionId }, payload: { title, folderId } });
   if (response.statusCode !== 201) throw new Error(`creating a score answered ${response.statusCode} ${response.body}`);
   return (response.json() as { id: string }).id;
 }
@@ -249,9 +249,9 @@ export async function storedScore(scoreId: string) {
   return docToJson(await storedDoc(scoreId));
 }
 
-/** Ask for a collab ticket as the web app does. */
-export function askTicket(app: FastifyInstance, scoreId: string, sessionId: string) {
-  return app.inject({ method: "POST", url: `/api/scores/${scoreId}/collab-ticket`, headers: { origin: ORIGIN }, cookies: { [COOKIE]: sessionId } });
+/** Ask for a collab ticket as the web app does: with no body, or one that says why. */
+export function askTicket(app: FastifyInstance, scoreId: string, sessionId: string, payload?: object) {
+  return apiCall(app, "POST", `/api/scores/${scoreId}/collab-ticket`, sessionId, payload);
 }
 
 /** A collab ticket for this session, or an error when the API refuses one. */

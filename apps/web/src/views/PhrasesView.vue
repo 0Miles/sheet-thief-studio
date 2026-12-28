@@ -26,7 +26,6 @@ import { onMounted, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 
 import { ApiError, del, get, patchFor, postFor } from "../api";
-import AppHeader from "../components/AppHeader.vue";
 import { choices } from "../choices";
 import { canType } from "../device";
 import { uploadForm, uploadRefusal } from "../recognition";
@@ -184,8 +183,7 @@ function remove(): Promise<void> {
 </script>
 
 <template>
-  <AppHeader />
-  <main class="studio-page" :data-can-type="editable">
+  <div class="studio-page" :data-can-type="editable">
     <Stack gap="lg">
       <div class="page-head">
         <h1 class="heading heading-lg page-head__title">{{ text.title }}</h1>
@@ -278,7 +276,7 @@ function remove(): Promise<void> {
         @confirm="remove"
       />
     </template>
-  </main>
+  </div>
 </template>
 
 <style scoped>

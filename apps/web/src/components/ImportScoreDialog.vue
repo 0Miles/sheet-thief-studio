@@ -8,16 +8,18 @@ import { createdScore } from "@studio/contracts";
 import { MAX_IMPORT_FILE_BYTES, type ScoreJSON } from "@studio/score-model";
 import type { ImportReportItem } from "@studio/score-render";
 import { computed, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
-import { postFor, refusal } from "../api";
+import { postFor } from "../api";
+import { libraryRefusal } from "../libraryFrame";
 import { strings } from "../strings";
 
-/** The file chosen; the dialog is open while there is one. */
-const props = defineProps<{ file: File | null }>();
+/** The file chosen; the dialog is open while there is one. `folderId`: the folder of mine the score is made in; null at the top. */
+const props = defineProps<{ file: File | null; folderId: string | null }>();
 const emit = defineEmits<{ close: [] }>();
 
 const text = strings.importScore;
+const route = useRoute();
 const router = useRouter();
 
 /** Where reading the file is: under way, failed (with what to say), or read into a score and its report. */
@@ -58,6 +60,14 @@ watch(
   { immediate: true },
 );
 
+// It goes with the page it was opened on, unless a request is under way, which it is to say the refusal of.
+watch(
+  () => route.fullPath,
+  () => {
+    if (!sending.value) emit("close");
+  },
+);
+
 const ready = computed(() => (reading.value.state === "read" ? reading.value : null));
 
 async function create(): Promise<void> {
@@ -65,10 +75,10 @@ async function create(): Promise<void> {
   error.value = "";
   sending.value = true;
   try {
-    const { id } = await postFor("/api/scores/import", { score: ready.value.score }, createdScore);
+    const { id } = await postFor("/api/scores/import", { score: ready.value.score, folderId: props.folderId ?? undefined }, createdScore);
     await router.push({ name: "score", params: { id } });
   } catch (failure) {
-    error.value = refusal(failure);
+    error.value = libraryRefusal(failure);
   } finally {
     sending.value = false;
   }

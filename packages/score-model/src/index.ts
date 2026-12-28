@@ -10,6 +10,7 @@ export { dropTooDeep, MAX_VALUE_DEPTH, ownFields, updateWithinDepth, writableCop
 // How a fragment is checked against the part it goes on stays the model's own.
 export { type Dropped, dropFragment, type DropHint, type DropRefusal, type DropTarget } from "./drop";
 export * from "./drums";
+export * from "./excerpt";
 export * from "./flags";
 export { grouped, type Loose, tupletLengths } from "./grouping";
 export * from "./marks";

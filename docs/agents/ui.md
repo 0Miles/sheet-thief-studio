@@ -18,10 +18,18 @@
 
 | Component | Location | Use when | Instead | Wraps |
 | --- | --- | --- | --- | --- |
-| `AppHeader` | `apps/web/src/components/AppHeader.vue` | The top bar of every page: the app name linking home, the links between the pages, and the account's menu (settings, logout; on a phone the pages too) | — | — |
+| `AppHeader` | `apps/web/src/components/AppHeader.vue` | The top bar of every page: the app name linking home, the links between the pages, and the account's menu (settings, logout; on a phone the pages too). `framed` in the frame of the library only: no links to the pages, the drawer's button and the search in its slots | The pages in the frame (`views/LibraryLayout.vue`: the library, `/phrases`, `/admin`, `/account`) have none of their own, nor a `<main>` | — |
 | `DrawFailed` | `apps/web/src/components/DrawFailed.vue` | A score could not be drawn (music font or layout worker failed) and the page offers to try again | A plain error text for failures that are not about drawing | — |
 | `DrumPads` | `apps/web/src/components/DrumPads.vue` | The pads of the drum pieces under a score while the cursor is on a percussion part; tells each press as an `EditorAction` | — | — |
 | `InlineTextEntry` | `apps/web/src/components/InlineTextEntry.vue` | Typing a short text at its place on the drawn score, such as the text of a beat, from a key | A field of `PropertiesPanel` for the same value typed in the panel | — |
+| `LibraryDialogs` | `apps/web/src/components/LibraryDialogs.vue` | The dialogs of the library, mounted once in its frame; a page opens one with `useLibraryFrame().ask(…)` (`apps/web/src/libraryFrame.ts`) | A dialog of the page's own for what only that page asks | `AppModal`, `AppConfirmDialog` |
+| `LibraryItemActions` | `apps/web/src/components/LibraryItemActions.vue` | The menu items of what can be done to a score or a folder, in a `LibraryItemMenu`; `opened` on the page of the item itself, which leaves out "開啟" | The slot `actions` of `LibraryItems` for items that do not open (the trash) | — |
+| `LibraryItemMenu` | `apps/web/src/components/LibraryItemMenu.vue` | The menu button of one item, in a long list or beside the name of its own page, named by the item; what is in the menu is made once it is opened | `AppMenu` for a menu that is not of an item | `AppMenu` |
+| `LibraryItems` | `apps/web/src/components/LibraryItems.vue` | Folders and scores as thumbnails or as a table, by the view the member chose; its `items` come from `apps/web/src/libraryShown.ts` | A `.table` or `.list` for anything that is neither a score nor a folder | — |
+| `LibraryMoveDialog` | `apps/web/src/components/LibraryMoveDialog.vue` | Choosing the folder a score or a folder goes into, by going through the folders; opened by `LibraryDialogs` | — | `AppModal` |
+| `LibraryNav` | `apps/web/src/components/LibraryNav.vue` | The links between the pages of the frame, at the side and in the drawer | `AppHeader` on the pages outside the frame | — |
+| `LibraryNewMenu` | `apps/web/src/components/LibraryNewMenu.vue` | "新增": a score, a file to import, a folder, made where the page is | — | `AppMenu` |
+| `LibraryPage` | `apps/web/src/components/LibraryPage.vue` | The outline of a page of the library: name (its menu in the slot `actions`), order (`v-model:sort`, and `orders` for others than the usual four), view switch, loading, failure, and what is said when it is empty. The frame asks for the lists, by the route's `meta.lists` | `.studio-page` and `.page-head` for a page that lists no scores | — |
 | `LyricEntry` | `apps/web/src/components/LyricEntry.vue` | Typing lyrics under the staff, syllable by syllable, on the drawn score | `InlineTextEntry` for a single text | — |
 | `MusicIcon` | `apps/web/src/components/MusicIcon.vue` | A musical sign as an icon (a note value, an accidental, a technique), in the color and size of the text around it | An icon of `@master/icons-vue` for a sign that is not musical | — |
 | `NoteToolbar` | `apps/web/src/components/NoteToolbar.vue` | The tools of note input over a score that can be edited: input mode, note values, dots, rest, tie, accidentals, tuplets, voices, undo and redo | The page's own toolbar for bars, panels and playing | — |
@@ -33,6 +41,7 @@
 | `PlayerControls` | `apps/web/src/components/PlayerControls.vue` | Play / pause / stop of a drawn score, and where playback is | — | — |
 | `PropertiesPanel` | `apps/web/src/components/PropertiesPanel.vue` | What the selected note, beat and bar hold, each value changed there, at the right of a score; `phrase` leaves out what a phrase does not hold | `PalettePanel` to put a mark on many beats at once | — |
 | `ScoreCursor` | `apps/web/src/components/ScoreCursor.vue` | One's own cursor, and the note a click would write, inside the overlay `<svg>` over a drawn score | — | — |
+| `ScorePreview` | `apps/web/src/components/ScorePreview.vue` | The start of a score as a picture, filling the box it is given; what is in its slot shows until it is drawn, and when it cannot be | The score view for a score one reads | — |
 | `TileButtons` | `apps/web/src/components/TileButtons.vue` | A group of small icon buttons in the palette or the properties, one stop of the Tab key | `<button class="btn">` for a button with a text; `NoteToolbar` has its own buttons | — |
 
 ## Conventions
@@ -41,6 +50,9 @@
 - The options of an `AppSelectField` come from `choices(values, labelOf)` (`apps/web/src/choices.ts`). Its `class` and `data-*` go on the control; put a width on an element around it. On a phone it is a button that opens a sheet.
 - Dialogs, popovers and the list of a select are the browser's own, which moves the focus as they close and sends the keys pressed in an open list through the panel around it. Move the focus with `afterPopup`, and let `fromOpenList` keys pass (`apps/web/src/popups.ts`). A dialog puts the focus on its close button unless a field has `autofocus`.
 - The text of a `.banner` goes in a `.banner-content`: the banner itself is a grid of three columns
+- What was just done is said by a toast (`useToastStore`) in the frame of the library, where `AppToast` is mounted once; a refusal is said in the dialog it came from. A toast is a `<dialog>` too: look for an open one with `dialog[open]:not(.toast)`.
+- A page of the frame has its name in its `<h1>` and in the route's `meta.title` (the browser's tab). A link, or what opened a dialog, may be gone from the page once it is used: `keepFocusOnPage` (`apps/web/src/libraryFrame.ts`) then gives the keyboard to the `<h1>`; the frame calls it after every navigation.
+- A dialog of the frame outlives the page it was opened on: it closes itself when the route changes, unless its request is under way
 - The library's own words that no prop reaches are set in `apps/web/src/libraryTexts.ts`
 - A button with an icon alone has an `aria-label` and the same `title`
 - The studio's own classes are in `apps/web/src/styles/app.css`: `.studio-page` and `.page-head` (pages), `.editor-bar` (the bars over a score), `.side-panel` (the panels beside it), `.tool` (the small buttons of `NoteToolbar` and `TileButtons`, filled with ink while on), `.score-entry` and `.mark-*` (what is drawn or typed over a score). `.page` and `.player` are the library's: do not use the names.

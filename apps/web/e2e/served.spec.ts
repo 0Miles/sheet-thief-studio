@@ -8,8 +8,11 @@ import { expect, test } from "./test";
 
 test("served by the server, a score opens, is drawn and gets its sound, and so does its read-only link; no page has one CSP violation", async ({ page, browser, cspViolations }) => {
   const errors = pageErrors(page);
-  await logInFromStart(page, ADMIN);
+  await logInFromStart(page, ADMIN, { thumbnails: true });
   const id = await createScore(page, "由伺服器提供的頁面");
+  // Its thumbnail in the library: alphaTab's code, the font and the styles of the picture are let through.
+  await page.goto("/");
+  await expect(page.locator(`[data-score="${id}"] [data-preview="drawn"]`)).toBeVisible({ timeout: 30_000 });
   await openScore(page, id);
   // alphaTab's workers, font and soundfont have all loaded by now.
   await soundReady(page);
