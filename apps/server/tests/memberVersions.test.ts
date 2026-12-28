@@ -160,7 +160,7 @@ test("a name is 1 to 100 characters once trimmed, null takes it away; a version 
   const started = await startApp();
   const { app, sessions } = started;
   const id = await scoreOfTheBand(started);
-  const other = await scoreOfTheBand(started, "別的團譜");
+  const other = await scoreOfTheBand(started, "別的樂譜");
   const score = await storedScore(id);
   const version = await writtenVersion(id, score);
   const elsewhere = await writtenVersion(other, await storedScore(other));

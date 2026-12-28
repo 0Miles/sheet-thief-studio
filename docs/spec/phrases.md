@@ -4,7 +4,7 @@
 
 ## 1. Phrase fragment 的形狀
 
-片段不帶任何 id，也不帶拍點的位置：拍點依演奏的順序一個接一個，放進團譜時才算出位置（`phrases.ts` 的 `inPlace`）。拍點的形狀同 [`schema.md`](schema.md) 第 6 節，只是沒有 `at`。
+片段不帶任何 id，也不帶拍點的位置：拍點依演奏的順序一個接一個，放進樂譜時才算出位置（`phrases.ts` 的 `inPlace`）。拍點的形狀同 [`schema.md`](schema.md) 第 6 節，只是沒有 `at`。
 
 連音的 `start`、`end` 從這段的開頭算起：小節段是那個小節的開頭，時間段是整段的開頭。兩個值都必填：只有比例的片段不通過 zod schema。辨識的結果只說得出比例，由伺服器做成片段時分好組（[`recognizer.md`](recognizer.md) 7.2）。
 
@@ -55,24 +55,24 @@ interface RangeFragment {
 ## 2. 剪貼簿
 
 - 用 DOM 的 `copy`、`cut`、`paste` 事件，不用 async Clipboard API，所以不會跳權限提示。`Mod+C`、`Mod+X`、`Mod+V`（Windows、Linux 是 `Ctrl`，macOS 是 `Cmd`）的 keydown 不呼叫 `preventDefault()`，讓瀏覽器觸發這些事件（[`keymap.md`](keymap.md)）。
-- 寫入 `text/plain`，內容是前綴 `sheet-thief-studio/fragment@2` 加上片段的 JSON，所以能跨分頁、跨團譜、貼進樂句編輯器。**補充**：前綴與 JSON 之間是一個換行字元 `\n`。
+- 寫入 `text/plain`，內容是前綴 `sheet-thief-studio/fragment@2` 加上片段的 JSON，所以能跨分頁、跨樂譜、貼進樂句編輯器。**補充**：前綴與 JSON 之間是一個換行字元 `\n`。
 - 片段有非加法的改動時，前綴的版本加 1。`@2`（2026-12）把拍點段換成時間段；別的版本（含 `@1`）當作沒有可以貼上的內容，不轉換：剪貼簿不必留到下次。`single` 是加法的改動，版本不變。
 - 貼上時用 zod 驗證；沒有前綴、前綴的版本不認得、驗證失敗、或種類不合的內容，忽略並提示「剪貼簿裡沒有可以貼上的內容」（補充：種類不合時提示「只能貼進同一種聲部」）。
 - 複製：選取一個聲部的所有譜表、整個小節時產生小節段，其他都是時間段（`fragmentOfSelection`）；沒有選取時是游標的那個音（`fragmentOfNote`，[`commands.md`](commands.md) 5.6）。
 - 剪下等於「複製加上一個清空的 Command」。Viewer 只能複製，不能剪下或貼上。
 - **焦點元素要先用測試確認**：現在譜面的焦點元素是 `ScoreView.vue` 的 `[data-scroller]`（`tabindex="0"`）。在 Chromium、Firefox、WebKit 各寫一個 e2e，焦點在譜面時按 `Ctrl+C`、`Ctrl+V`，斷言 `copy`、`paste` 事件有觸發。失敗時：把鍵盤焦點放在一個畫面外、內含被選取文字的 `<textarea>`；任何一個瀏覽器失敗，三個都改用這個做法，只維持一種焦點元素（補充）。CI 的 WebKit 跑在 Linux 上，按的是 `Ctrl`；Mac 上 Safari 的 `Cmd+C`、`Cmd+V` 由人工判定確認（[`testing.md`](testing.md) 第 6 節第 8 項）。這張確認票擋住「Viewer 複製並貼進樂句編輯器」的 e2e（[`testing.md`](testing.md)）。
   - **補充**（#52 的結果）：三個瀏覽器都通過，焦點元素維持 `[data-scroller]`。事件在 Chromium、WebKit 送到 `[data-scroller]`，在 Firefox 送到 `<body>`，所以在 document 上聽 `copy`、`cut`、`paste`，只在 `document.activeElement` 是 `[data-scroller]` 時處理（[`testing.md`](testing.md) 第 5 節）。
-- **補充**（#58）：頁面這一側在 `apps/web/src/clipboard.ts` 的 `listenToClipboard`，團譜的兩種編輯視圖與樂句編輯器共用（`apps/web/tests/clipboard.test.ts`）。焦點不在譜面（文字欄位、對話框）時不處理，交給瀏覽器。複製、剪下沒有東西可寫時（沒有選取而游標不在音上、唯讀的剪下）不呼叫 `preventDefault()`，剪貼簿不變；貼上一律 `preventDefault()`。
+- **補充**（#58）：頁面這一側在 `apps/web/src/clipboard.ts` 的 `listenToClipboard`，樂譜的兩種編輯視圖與樂句編輯器共用（`apps/web/tests/clipboard.test.ts`）。焦點不在譜面（文字欄位、對話框）時不處理，交給瀏覽器。複製、剪下沒有東西可寫時（沒有選取而游標不在音上、唯讀的剪下）不呼叫 `preventDefault()`，剪貼簿不變；貼上一律 `preventDefault()`。
   - 讀取：前綴之後的換行也接受 `\r\n`（Windows 的剪貼簿可能把 `\n` 改成 `\r\n`）。前綴前面不能有任何字元。前綴之後的文字超過 `MAX_FRAGMENT_BYTES` 個 UTF-16 單位（換成 UTF-8 至少同樣多位元組，一定超過 1 MB）時不 `JSON.parse`，直接當作沒有可以貼上的內容。名為 `__proto__` 的欄位：在音符、聲線這類 record 裡，整個片段驗證失敗（#78）；在物件上和其他不認得的欄位一樣略過，不碰 prototype。過深的值在 schema 讀的位置驗證失敗，在不認得的欄位上略過。
   - 片段只包含讀取讀得到的拍點（和畫出來的一樣）。小節段同「存成樂句」，用 `fragmentOfBars`。
-  - 樂句編輯器裡也能複製、剪下、貼上；貼上小節段的規則同團譜（5.7），樂句的小節不夠時在尾端加上小節，拍號沿用前一個小節。
-  - 提示沿用 #57 的狀態區：團譜的 `.score__status`（一直存在的 live region）裡的 `.score__notice`，以 `say` 先清空再寫入，同一句話再說一次也會被朗讀。樂句編輯器（`apps/web/src/components/PhraseEditor.vue`，#64；樂句頁與審核頁共用）的提示改成同樣的做法（`.phrase__status` 裡的 `.phrase__notice`）。
+  - 樂句編輯器裡也能複製、剪下、貼上；貼上小節段的規則同樂譜（5.7），樂句的小節不夠時在尾端加上小節，拍號沿用前一個小節。
+  - 提示沿用 #57 的狀態區：樂譜的 `.score__status`（一直存在的 live region）裡的 `.score__notice`，以 `say` 先清空再寫入，同一句話再說一次也會被朗讀。樂句編輯器（`apps/web/src/components/PhraseEditor.vue`，#64；樂句頁與審核頁共用）的提示改成同樣的做法（`.phrase__status` 裡的 `.phrase__notice`）。
 
 ## 3. 建立樂句的三種途徑
 
 1. **空白樂句**：在 `/phrases` 按「新增」，選聲部預設（[`commands.md`](commands.md) 第 10 節的預設表），在樂句編輯器裡打。**補充**：新的空白樂句是 4/4、1 個空小節，名稱「未命名樂句」。
-2. **存成樂句**：在團譜裡選取**一個聲部的小節範圍**後「存成樂句」；選到兩個譜表的聲部時，不論選了哪個譜表，都存整個聲部。任何成員都可以，包含 Viewer；訪客沒有帳號，所以不行。片段帶著那個聲部的 `kind`、`tuning`（fretted）、`staves`（pitched）、每個小節的拍號與所有聲線。**補充**：只有拍點範圍、或選取跨了聲部時，提示「請選取小節範圍」；預設名稱是「<團譜標題> 第 a–b 小節」，可以在存檔前修改。
-   - **補充**（#55）：入口是兩種編輯視圖工具列上的「存成樂句」按鈕（Read view 沒有，所以訪客、以及不能打譜的裝置上的成員都沒有）。沒有可以存的選取時按鈕停用：用 `aria-disabled` 而不是 `disabled`，按鈕留在 Tab 順序裡，`aria-describedby` 指向「請選取小節範圍」，按下不動作。按下時以當下的內容取出片段（`apps/web/src/savePhrase.ts` 的 `barsToSave`，用 `fragmentOfBars`），對話框開著時別人的修改不算進去；按鈕狀態與取出的片段都來自 session 最後回報的選取。存好後留在團譜，提示「已存成樂句「<名稱>」。」；那個聲部在那些小節裡有讀不懂而略過的內容（`invalidContent` Flag）時，提示改成「……；讀不懂的內容已經略過，沒有存進去。」。伺服器回的任何 413（片段超過 1 MB 的 `phrase_too_large`，或請求本體超過上限的 `payload_too_large`）都顯示「樂句太大。」（`saveRefusal`，同 `phraseSaver.ts`）。只有一個小節時預設名稱是「<團譜標題> 第 a 小節」；空白標題用「未命名」；太長時從標題的尾端以字素（`Intl.Segmenter`，ZWJ 組成的 emoji 不拆開）為單位截掉，讓名稱不超過 100 個 UTF-16 單位（和 `phraseName` 的 zod 計法相同；`defaultPhraseName`）。
+2. **存成樂句**：在樂譜裡選取**一個聲部的小節範圍**後「存成樂句」；選到兩個譜表的聲部時，不論選了哪個譜表，都存整個聲部。任何成員都可以，包含 Viewer；訪客沒有帳號，所以不行。片段帶著那個聲部的 `kind`、`tuning`（fretted）、`staves`（pitched）、每個小節的拍號與所有聲線。**補充**：只有拍點範圍、或選取跨了聲部時，提示「請選取小節範圍」；預設名稱是「<樂譜標題> 第 a–b 小節」，可以在存檔前修改。
+   - **補充**（#55）：入口是兩種編輯視圖工具列上的「存成樂句」按鈕（Read view 沒有，所以訪客、以及不能打譜的裝置上的成員都沒有）。沒有可以存的選取時按鈕停用：用 `aria-disabled` 而不是 `disabled`，按鈕留在 Tab 順序裡，`aria-describedby` 指向「請選取小節範圍」，按下不動作。按下時以當下的內容取出片段（`apps/web/src/savePhrase.ts` 的 `barsToSave`，用 `fragmentOfBars`），對話框開著時別人的修改不算進去；按鈕狀態與取出的片段都來自 session 最後回報的選取。存好後留在樂譜，提示「已存成樂句「<名稱>」。」；那個聲部在那些小節裡有讀不懂而略過的內容（`invalidContent` Flag）時，提示改成「……；讀不懂的內容已經略過，沒有存進去。」。伺服器回的任何 413（片段超過 1 MB 的 `phrase_too_large`，或請求本體超過上限的 `payload_too_large`）都顯示「樂句太大。」（`saveRefusal`，同 `phraseSaver.ts`）。只有一個小節時預設名稱是「<樂譜標題> 第 a 小節」；空白標題用「未命名」；太長時從標題的尾端以字素（`Intl.Segmenter`，ZWJ 組成的 emoji 不拆開）為單位截掉，讓名稱不超過 100 個 UTF-16 單位（和 `phraseName` 的 zod 計法相同；`defaultPhraseName`）。
 3. **辨識**：見第 7 節與 [`recognizer.md`](recognizer.md)。
 
 ## 4. 樂句庫（`/phrases`）
@@ -103,10 +103,10 @@ interface RangeFragment {
 
 ## 5. 樂句編輯器（`/phrases/:id`）
 
-- 在一份本機、不共編的 `Y.Doc` 裡，用 `EditorSession` 編輯一份「只有一個聲部的團譜」；用同一套投影來畫和播，速度在本機固定 120。
+- 在一份本機、不共編的 `Y.Doc` 裡，用 `EditorSession` 編輯一份「只有一個聲部的樂譜」；用同一套投影來畫和播，速度在本機固定 120。
 - 存檔時轉成片段，載入時重新產生 id。
 - 復原堆疊在本機，重新整理後清空。
-- 鍵位、滑鼠、音符工具列、記號面板、屬性面板與鼓墊和團譜的可編輯視圖相同（[`views.md`](views.md) 2.1、3.2）；小節的插入、刪除與改拍號（重新分小節，[`commands.md`](commands.md) 6.1）在這裡只影響這個樂句（補充）。
+- 鍵位、滑鼠、音符工具列、記號面板、屬性面板與鼓墊和樂譜的可編輯視圖相同（[`views.md`](views.md) 2.1、3.2）；小節的插入、刪除與改拍號（重新分小節，[`commands.md`](commands.md) 6.1）在這裡只影響這個樂句（補充）。
 - **補充**：調弦、譜號可以在樂句編輯器裡改（同聲部屬性的 Command）；`kind` 不能改。
 - 在不能打譜的裝置上（[`views.md`](views.md) 第 1 節的 `canType`），樂句編輯器只能看：畫出樂句、可以播放，不接受修改，也不送出任何儲存請求。**補充**：顯示「請在電腦上編輯」。
 
@@ -159,7 +159,7 @@ interface RangeFragment {
 - 辨識結果在伺服器保留最多 7 天（[`recognizer.md`](recognizer.md)）。
 - 在不能打譜的裝置上，審核頁只能看：進度、失敗的原因與建議、辨識結果的譜（可以播放）、原圖、略過的項目都看得到；不能修改，也沒有「存成樂句」與「捨棄」。**補充**：顯示「請在電腦上審核並存成樂句」；捨棄也是改動，所以一樣留給桌面。
 - **補充**（#64）實作的細節：
-  - 樂句編輯器本身是 `apps/web/src/components/PhraseEditor.vue`（畫、播、打譜、小節與聲部面板；每次修改以整份片段送出 `change`），`/phrases/:id`（`PhraseView.vue`，自動儲存）與審核頁（`RecognitionView.vue`，不自動儲存）各自決定怎麼處理修改。原圖那一欄（448 px）在旁邊，所以屬性面板與記號面板第一次自己打開的視窗寬度比團譜大，見 [`views.md`](views.md) 3.2。
+  - 樂句編輯器本身是 `apps/web/src/components/PhraseEditor.vue`（畫、播、打譜、小節與聲部面板；每次修改以整份片段送出 `change`），`/phrases/:id`（`PhraseView.vue`，自動儲存）與審核頁（`RecognitionView.vue`，不自動儲存）各自決定怎麼處理修改。原圖那一欄（448 px）在旁邊，所以屬性面板與記號面板第一次自己打開的視窗寬度比樂譜大，見 [`views.md`](views.md) 3.2。
   - 輪詢、失敗的文字、調弦的提示、上傳的表單與被拒時的文字在 `apps/web/src/recognition.ts`（vitest）。輪詢在 `running` 以外的狀態停止；連不上時照樣 2 秒後再問，404 時停止並顯示找不到頁面。
   - 讀不懂的調弦（`tuning.reason` 是 `unrecognized`）顯示警告與原文，「選擇調弦」打開樂句編輯器的聲部面板（第 5 節的調弦選項，含逐弦自訂）；沒讀到調弦（`not_found`）只顯示一行說明，不是警告。
   - 旁邊依序列出略過的項目、辨識服務的提醒（`warnings`）與原圖；手機上這一欄移到譜的下面。辨識中或失敗時也顯示原圖。

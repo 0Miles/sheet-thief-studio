@@ -160,7 +160,7 @@ test("a score stored with values nested too deep reaches its members without the
   const { doc } = await open(started, id);
   expect(JSON.stringify(metaOf(doc).get("later"))).toBe(`{"kept":${nested(63)}}`);
   expect(doc.getArray("elsewhere").toJSON()).toEqual([1, 2]);
-  expect(docToJson(doc).title).toBe("測試團譜");
+  expect(docToJson(doc).title).toBe("測試樂譜");
   // Stored as it loaded, though no member changed anything.
   expect(updateWithinDepth((await Score.findByPk(id))!.docState)).toBe(true);
   expect(Y.encodeStateVector(await storedDoc(id))).toEqual(Y.encodeStateVector(doc));
@@ -194,5 +194,5 @@ test("a score stored in a state the server cannot decode is not opened, and the 
   await expect.poll(() => logged.mock.calls.some(([, message]) => message === "a score this server cannot decode: not opened")).toBe(true);
   expect(synced).toBe(false);
   expect(started.app.collab.loadedScores()).not.toContain(broken);
-  expect(docToJson((await open(started, fine)).doc).title).toBe("測試團譜");
+  expect(docToJson((await open(started, fine)).doc).title).toBe("測試樂譜");
 });

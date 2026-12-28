@@ -112,7 +112,7 @@ async function reaches(app: FastifyInstance, scoreId: string, session: string): 
 test("once deleted, the score answers 404 to the API and the collab tickets of its members and to its read-only link, and their providers are closed", async () => {
   const { app, url } = await startApp();
   const { id, anna, ben } = await annasScore(app);
-  const other = await createScore(app, anna, "留下來的團譜");
+  const other = await createScore(app, anna, "留下來的樂譜");
   const token = await makeLink(app, id, anna);
   const providers = [await open(url, id, () => ticketFor(app, id, anna)), await open(url, id, () => ticketFor(app, id, ben)), await open(url, id, () => guestTicketFor(app, token))];
   const kept = await open(url, other, () => ticketFor(app, other, anna));
@@ -141,7 +141,7 @@ test("once deleted, the score answers 404 to the API and the collab tickets of i
 
   // The other score is as it was.
   const applied = nextSyncStatus(kept.provider);
-  kept.doc.getMap("meta").set("title", "還在的團譜");
+  kept.doc.getMap("meta").set("title", "還在的樂譜");
   expect(await applied).toBe(true);
   expect(keptClosed).toBe(false);
 });
