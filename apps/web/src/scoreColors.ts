@@ -5,11 +5,25 @@ import type { ScoreColors, ScoreRenderer } from "@studio/score-render";
 
 /** The token each colour of the score is drawn in. */
 const TOKENS: Record<keyof ScoreColors, string> = {
-  notation: "--text-strong",
-  secondary: "--text-muted",
-  staffLines: "--text-muted",
-  barLines: "--text",
+  notation: "--color-text-strong",
+  secondary: "--color-text-muted",
+  staffLines: "--color-text-muted",
+  barLines: "--color-text-body",
 };
+
+/**
+ * A colour as the engine reads one: `rgb()` or `rgba()`. The tokens are `oklch()`, which it does not
+ * know, so a pixel is painted in it. Where nothing can be painted (jsdom) it stays as it is.
+ */
+function toRgb(color: string): string {
+  if (color.startsWith("rgb")) return color;
+  const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  if (!context) return color;
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  const [red, green, blue, alpha = 255] = context.getImageData(0, 0, 1, 1).data;
+  return alpha === 255 ? `rgb(${red}, ${green}, ${blue})` : `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
+}
 
 /** A token as the page has it on `element` now, resolved to a colour (`rgb()` or `rgba()`). */
 function resolved(element: HTMLElement, token: string): string {
@@ -19,7 +33,7 @@ function resolved(element: HTMLElement, token: string): string {
   element.append(probe);
   const color = getComputedStyle(probe).color;
   probe.remove();
-  return color;
+  return toRgb(color);
 }
 
 /** The score's colours as the theme has them on `element` now. */

@@ -5,7 +5,8 @@
 // event. The bar's part is BarPanel.vue, which it holds.
 // A field is applied by Enter or by leaving it, the panel's own key among the ways; Esc drops what
 // was typed in it. Esc and that key close the panel.
-import { AppButton } from "@karyl-chan/ui";
+import XIcon from "@master/icons-vue/native/16/soft/x";
+import { AppSelectField } from "@karyl-chan/ui";
 import { type EditorAction, type KeyPlatform, pageEffectOf, textEntryEffectOf } from "@studio/score-editor";
 import {
   type Accidental,
@@ -29,8 +30,10 @@ import { computed, nextTick, onBeforeUpdate, onUpdated, ref, useId, useTemplateR
 
 import { actionName, actionTitle } from "../actionLabels";
 import type { barPanelOf } from "../barPanel";
+import { choices } from "../choices";
 import { type MarkGroup, marksOf } from "../marks";
 import { alterOf, MIXED, noteName, type SelectedNow } from "../selected";
+import { fromOpenList } from "../popups";
 import { strings } from "../strings";
 import BarPanel from "./BarPanel.vue";
 import PanelSection from "./PanelSection.vue";
@@ -70,7 +73,10 @@ const emit = defineEmits<{
   close: [];
 }>();
 const text = strings.properties;
-const AMOUNTS = Array.from({ length: BEND_SEMITONES.max - BEND_SEMITONES.min + 1 }, (_, index) => BEND_SEMITONES.min + index);
+const AMOUNTS = choices(
+  Array.from({ length: BEND_SEMITONES.max - BEND_SEMITONES.min + 1 }, (_, index) => BEND_SEMITONES.min + index),
+  (amount) => strings.properties.semitones(amount),
+);
 
 const closed = ref<ReadonlySet<SectionId>>(new Set());
 function fold(id: SectionId, open: boolean): void {
@@ -216,9 +222,8 @@ const bend = computed(() => {
   return now === undefined || now === MIXED ? null : now;
 });
 
-function applyBend(event: Event): void {
-  if (bend.value === null) return;
-  emit("run", { effect: "setBend", bend: { type: bend.value.type, semitones: Number((event.target as HTMLSelectElement).value) } });
+function applyBend(semitones: number): void {
+  if (bend.value !== null) emit("run", { effect: "setBend", bend: { type: bend.value.type, semitones } });
 }
 
 // The fields typed in ----------------------------------------------------------------------------
@@ -266,6 +271,7 @@ function dropDrafts(): void {
 }
 
 function onKey(event: KeyboardEvent): void {
+  if (fromOpenList(event)) return;
   const leaving = textEntryEffectOf(event, props.platform) === "cancelEntry";
   if (!leaving && pageEffectOf(event, props.platform) !== "properties") return;
   event.preventDefault();
@@ -291,20 +297,20 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("summary")?.f
 </script>
 
 <template>
-  <aside ref="root" class="properties" data-properties :aria-label="text.title" @keydown="onKey">
-    <header class="properties__header">
-      <h2 class="properties__title">{{ text.title }}</h2>
-      <AppButton variant="ghost" size="sm" data-close-panel @click="emit('close')">{{ text.close }}</AppButton>
+  <aside ref="root" class="side-panel properties" data-properties :aria-label="text.title" @keydown="onKey">
+    <header class="side-panel__header properties__inset">
+      <h2 class="side-panel__title">{{ text.title }}</h2>
+      <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end" data-close-panel :aria-label="text.close" :title="text.close" @click="emit('close')"><XIcon class="icon" aria-hidden="true" /></button>
     </header>
-    <p v-if="!editable" class="properties__note properties__lone">{{ text.readOnly }}</p>
-    <p v-if="beats === null && bar === null" class="properties__note properties__lone" data-properties-empty>{{ text.nothing }}</p>
+    <p v-if="!editable" class="side-panel__note properties__inset">{{ text.readOnly }}</p>
+    <p v-if="beats === null && bar === null" class="side-panel__note properties__inset" data-properties-empty>{{ text.nothing }}</p>
 
     <PanelSection v-if="beats !== null" :title="text.sections.note" data-properties-section="note" :open="!closed.has('note')" @update:open="fold('note', $event)">
       <div class="properties__rows">
         <p class="properties__what" data-properties-note>{{ noteTitle }}</p>
         <label v-if="fret !== undefined" class="properties__row">
           <span class="properties__label">{{ text.fret }}</span>
-          <input v-model.number="fretDraft" class="native-input properties__number" type="number" name="fret" min="0" :max="MAX_FRET" step="1" :disabled="!editable" @change="applyFret" />
+          <input v-model.number="fretDraft" class="input input-sm properties__number" type="number" name="fret" min="0" :max="MAX_FRET" step="1" :disabled="!editable" @change="applyFret" />
         </label>
         <div v-for="row in noteRows" :key="row.id" class="properties__row" :data-properties-row="row.id">
           <span class="properties__label">
@@ -317,12 +323,10 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("summary")?.f
             </template>
           </TileButtons>
         </div>
-        <label v-if="bend !== null" class="properties__row">
-          <span class="properties__label">{{ text.bendAmount }}</span>
-          <select name="bend" :value="bend.semitones" :disabled="!editable" @change="applyBend">
-            <option v-for="amount in AMOUNTS" :key="amount" :value="amount">{{ text.semitones(amount) }}</option>
-          </select>
-        </label>
+        <div v-if="bend !== null" class="properties__row">
+          <span class="properties__label" aria-hidden="true">{{ text.bendAmount }}</span>
+          <AppSelectField class="select-sm" name="bend" :aria-label="text.bendAmount" :model-value="bend.semitones" :options="AMOUNTS" :disabled="!editable" @update:model-value="applyBend" />
+        </div>
       </div>
     </PanelSection>
 
@@ -341,13 +345,13 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("summary")?.f
             <span class="properties__label">{{ text.tuplet }}</span>
             <span class="properties__pair">
               <span>{{ beats.tuplet === MIXED ? text.mixed : text.tupletOf(beats.tuplet.actual, beats.tuplet.normal) }}</span>
-              <AppButton variant="ghost" size="sm" data-remove-tuplet :disabled="!editable" @click="emit('run', { effect: 'removeTuplet' })">{{ actionName({ effect: "removeTuplet" }) }}</AppButton>
+              <button type="button" class="btn btn-quiet btn-sm" data-remove-tuplet :disabled="!editable" @click="emit('run', { effect: 'removeTuplet' })">{{ actionName({ effect: "removeTuplet" }) }}</button>
             </span>
           </div>
         </template>
         <label v-if="oneBeat" class="properties__row">
           <span class="properties__label">{{ text.text }}</span>
-          <input v-model="textDraft" class="native-input properties__text" type="text" name="beatText" autocomplete="off" :maxlength="MAX_BEAT_TEXT" :disabled="!editable" @change="applyText" />
+          <input v-model="textDraft" class="input input-sm properties__text" type="text" name="beatText" autocomplete="off" :maxlength="MAX_BEAT_TEXT" :disabled="!editable" @change="applyText" />
         </label>
         <div v-if="hasLyric" class="properties__row">
           <label class="properties__label" :for="lyricId">{{ text.lyric }}</label>
@@ -355,7 +359,7 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("summary")?.f
             <input
               :id="lyricId"
               v-model="lyricDraft"
-              class="native-input properties__text"
+              class="input input-sm properties__text"
               type="text"
               name="beatLyric"
               autocomplete="off"
@@ -364,7 +368,7 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("summary")?.f
               :disabled="!editable"
               @change="applyLyric"
             />
-            <AppButton v-if="lyricNow === ''" variant="ghost" size="sm" data-clear-lyric :disabled="!editable" @click="emit('lyric', null)">{{ text.clear }}</AppButton>
+            <button type="button" class="btn btn-quiet btn-sm" v-if="lyricNow === ''" data-clear-lyric :disabled="!editable" @click="emit('lyric', null)">{{ text.clear }}</button>
           </span>
         </div>
       </div>
@@ -389,41 +393,22 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("summary")?.f
 </template>
 
 <style scoped>
+/* Its sections go from edge to edge. */
 .properties {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  flex: none;
-  width: 19rem;
-  border-left: 1px solid var(--border);
-  background: var(--bg-surface);
-  overflow-y: auto;
+  gap: 0;
+  /* Room for the seven note values side by side, a scroll bar beside them (TileButtons.vue). */
+  width: 20rem;
+  padding: 0;
 }
-.properties__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-}
-.properties__title {
-  margin: 0;
-  font-size: 1rem;
-}
-.properties__note {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-}
-.properties__lone {
-  padding: 0 var(--space-3) var(--space-3);
+.properties__inset {
+  padding: var(--spacing-xs) var(--spacing-md);
 }
 .properties__rows {
   display: grid;
-  gap: var(--space-1);
-  font-size: 0.875rem;
+  gap: var(--spacing-2xs);
 }
 .properties__what {
-  margin: 0;
+  color: var(--color-text-strong);
   font-weight: 600;
 }
 /* The names in one column, what they name in the other. */
@@ -431,21 +416,19 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("summary")?.f
   display: grid;
   grid-template-columns: 3.75rem minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--spacing-xs);
 }
 .properties__label {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-meta);
 }
 .properties__mixed {
   display: block;
-  color: var(--text);
-  font-weight: 400;
+  color: var(--color-text-strong);
 }
 .properties__face {
-  padding-inline: var(--space-1);
-  font-size: 0.8125rem;
+  padding-inline: var(--spacing-3xs);
+  font-size: var(--font-size-secondary);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -459,12 +442,9 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("summary")?.f
 .properties__pair {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--spacing-xs);
 }
 .properties__bar {
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 </style>

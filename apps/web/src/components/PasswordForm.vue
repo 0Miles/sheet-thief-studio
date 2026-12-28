@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Choosing a new password, typed twice (docs/spec/accounts.md, section 1): on /account after the
 // current one; on /account/password without it, the temporary one having just been typed to log in.
-import { AppButton, AppTextField, Stack } from "@karyl-chan/ui";
+import { AppTextField, Stack } from "@karyl-chan/ui";
 import { password } from "@studio/contracts";
 import { ref } from "vue";
 
@@ -42,25 +42,16 @@ async function submit(): Promise<void> {
 
 <template>
   <form @submit.prevent="submit">
-    <Stack gap="3">
+    <Stack gap="md">
       <!-- Not the field's hint: that would be read as part of its name. -->
-      <p class="password-form__rule">{{ text.rule }}</p>
+      <p class="quiet">{{ text.rule }}</p>
       <AppTextField v-if="askCurrent" v-model="current" :label="text.current" name="current-password" type="password" autocomplete="current-password" required />
       <AppTextField v-model="next" :label="text.new" name="new-password" type="password" autocomplete="new-password" required />
       <AppTextField v-model="again" :label="text.again" name="new-password-again" type="password" autocomplete="new-password" required />
-      <p v-if="error" class="password-form__error" role="alert">{{ error }}</p>
-      <div><AppButton type="submit" variant="primary" :loading="sending">{{ submitLabel }}</AppButton></div>
+      <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ submitLabel }}</button>
+      </div>
     </Stack>
   </form>
 </template>
-
-<style scoped>
-.password-form__rule {
-  margin: 0;
-  color: var(--text-muted);
-}
-.password-form__error {
-  margin: 0;
-  color: var(--danger);
-}
-</style>

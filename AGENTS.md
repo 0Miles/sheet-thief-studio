@@ -16,7 +16,7 @@ This is a single-context repository. See `docs/agents/domain.md`.
 
 ### UI
 
-Component library `@karyl-chan/ui` (tokens from its `tokens.css`, themed by `apps/web/src/styles/app.css`); shared components live in `apps/web/src/components/`. See `docs/agents/ui.md`.
+Component library `@karyl-chan/ui` (Master UI: native markup with its classes, tokens from its `ui.css`, extended by `apps/web/src/styles/app.css`); shared components live in `apps/web/src/components/`. See `docs/agents/ui.md`.
 
 ## Conventions
 

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Stack } from "@karyl-chan/ui";
 import { RouterLink } from "vue-router";
 
 import AppHeader from "../components/AppHeader.vue";
@@ -11,26 +10,12 @@ defineProps<{ notice?: string }>();
 
 <template>
   <AppHeader />
-  <main class="page page--narrow not-found">
-    <Stack gap="3">
-      <h1>{{ strings.notFound.title }}</h1>
+  <main class="studio-page studio-page--narrow">
+    <div class="empty">
+      <h1 class="empty-title">{{ strings.notFound.title }}</h1>
       <p v-if="notice" role="status" data-notice>{{ notice }}</p>
-      <p class="not-found__message">{{ strings.notFound.message }}</p>
-      <RouterLink to="/" class="not-found__home">{{ strings.notFound.home }}</RouterLink>
-    </Stack>
+      <p class="empty-description">{{ strings.notFound.message }}</p>
+      <div class="empty-actions"><RouterLink to="/" class="btn">{{ strings.notFound.home }}</RouterLink></div>
+    </div>
   </main>
 </template>
-
-<style scoped>
-.not-found {
-  padding-top: var(--space-8);
-}
-.not-found__message {
-  color: var(--text-muted);
-}
-.not-found__home {
-  align-self: flex-start;
-  color: var(--accent-text);
-  font-weight: 600;
-}
-</style>

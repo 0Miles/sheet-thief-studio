@@ -60,38 +60,38 @@ const frame = computed(() => {
 <style scoped>
 /* Filled only: a stroke would reach past the rectangle, into a reserved area. */
 .score-cursor {
-  fill: rgba(234, 88, 12, 0.4);
+  fill: color-mix(in oklab, var(--color-brand) 40%, transparent);
 }
 .score-cursor--read {
-  fill: rgba(234, 88, 12, 0.18);
+  fill: color-mix(in oklab, var(--color-brand) 18%, transparent);
 }
 /* The brackets and the bar show it already: what was just typed stays easy to read. */
 .score-cursor--framed {
   fill: none;
 }
 .score-cursor__mark {
-  fill: rgba(37, 99, 235, 0.18);
+  fill: var(--selected-wash);
   stroke: var(--selected);
   stroke-linejoin: round;
 }
 .score-cursor__staff {
-  fill: rgba(234, 88, 12, 0.16);
+  fill: color-mix(in oklab, var(--color-brand) 16%, transparent);
 }
 .score-cursor__frame {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--color-brand);
 }
 /* The pointer goes through it to the score, as through all of the overlay. */
 .score-cursor__note {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--color-brand);
   stroke-linecap: round;
   opacity: 0.75;
   pointer-events: none;
 }
 .score-cursor__head,
 .score-cursor__note text {
-  fill: var(--accent);
+  fill: var(--color-brand);
   stroke: none;
 }
 @media (forced-colors: active) {

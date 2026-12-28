@@ -51,7 +51,7 @@ onMounted(selectAll);
   <input
     ref="input"
     v-model="value"
-    class="entry"
+    class="score-entry"
     data-lyric-entry
     type="text"
     :maxlength="maxLength"
@@ -62,22 +62,3 @@ onMounted(selectAll);
     @blur="emit('close', $event.relatedTarget !== null)"
   />
 </template>
-
-<style scoped>
-.entry {
-  position: absolute;
-  z-index: 6;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0 0.375rem;
-  border: 1px solid rgba(234, 88, 12, 0.8);
-  border-radius: var(--radius-sm);
-  /* On the score, in the theme's colours as the score is. */
-  background: var(--bg-surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 0.875rem;
-  /* Unlike the score under it. */
-  user-select: text;
-}
-</style>

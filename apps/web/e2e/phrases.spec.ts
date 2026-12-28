@@ -55,7 +55,7 @@ test("on /phrases a blank phrase is made, renamed, copied and deleted, each kept
 
   // Deleting the original leaves the copy.
   await rowOf(page, renamed).getByRole("button", { name: text.delete }).click();
-  const confirm = page.getByRole("dialog", { name: strings.deletePhrase.title });
+  const confirm = page.getByRole("alertdialog", { name: strings.deletePhrase.title });
   await expect(confirm).toContainText(strings.deletePhrase.message(renamed));
   await confirm.getByRole("button", { name: strings.deletePhrase.confirm }).click();
   await expect(rowOf(page, renamed)).toHaveCount(0);

@@ -11,7 +11,6 @@
 // played: no key nor click changes it, and it has no toolbar, panel nor pads to change it with.
 // The page puts its own things in the slots: `lead` and `trail` in the toolbar, `banners` under
 // it, `aside` beside the phrase, and the default slot after everything (its dialogs).
-import { AppButton } from "@karyl-chan/ui";
 import { createEditorSession, type EditorSession } from "@studio/score-editor";
 import {
   type BarsFragment,
@@ -43,6 +42,7 @@ import { useEditorPanels } from "../editorPanels";
 import { pageKeys, useEditorState, useToolFocus } from "../editorState";
 import { STRUCTURE_STROKE } from "../overlay";
 import { hasOwnKeys } from "../ownKeys";
+import { afterPopup } from "../popups";
 import { useNotice } from "../sayAnew";
 import { followTheme, scoreFontOf } from "../scoreColors";
 import { useScorePlayback } from "../scorePlayback";
@@ -170,7 +170,7 @@ const hasParts = computed(() => {
 const bar = computed(() => (propertiesOpen.value && score.value !== null ? barPanelOf(score.value, presence.value) : null));
 
 function focus(): void {
-  scroller.value?.focus({ preventScroll: true });
+  afterPopup(() => scroller.value?.focus({ preventScroll: true }));
 }
 
 // Drawing ----------------------------------------------------------------------------------------
@@ -357,36 +357,36 @@ defineExpose({ focus, openParts });
 
 <template>
   <main class="phrase" :data-view="editable ? 'editable' : 'read'" :data-can-type="editable" :data-input-mode="editable ? input.mode : undefined" @keydown="onPageKey($event, false)">
-    <header class="phrase__toolbar">
+    <header class="editor-bar">
       <slot name="lead" />
       <PlayerControls v-if="started" :state="playerState" :stopped="stopped" :bar="playingBar" @toggle="onToolbar(togglePlay)" @stop="onToolbar(stop)" @retry="onToolbar(retrySound)" />
       <div v-if="editable && started" class="phrase__bars">
-        <AppButton variant="ghost" size="sm" data-insert-bar :title="strings.score.bars.insertKey(keyOf({ effect: 'insertBarBefore' }))" @click="onToolbar(() => session?.insertBar('before'))">
+        <button type="button" class="btn btn-quiet btn-sm" data-insert-bar :title="strings.score.bars.insertKey(keyOf({ effect: 'insertBarBefore' }))" @click="onToolbar(() => session?.insertBar('before'))">
           {{ strings.score.bars.insert }}
-        </AppButton>
-        <AppButton variant="ghost" size="sm" data-delete-bars :title="strings.score.bars.removeKey(keyOf({ effect: 'deleteBars' }))" @click="onToolbar(() => session?.deleteBars())">
+        </button>
+        <button type="button" class="btn btn-quiet btn-sm" data-delete-bars :title="strings.score.bars.removeKey(keyOf({ effect: 'deleteBars' }))" @click="onToolbar(() => session?.deleteBars())">
           {{ strings.score.bars.remove }}
-        </AppButton>
-        <AppButton variant="ghost" size="sm" data-toggle-palette :aria-pressed="paletteOpen" :title="strings.palette.openKey(keyOf('palette'))" @click="togglePalette">
+        </button>
+        <button type="button" class="btn btn-quiet btn-sm" data-toggle-palette :aria-pressed="paletteOpen" :title="strings.palette.openKey(keyOf('palette'))" @click="togglePalette">
           {{ strings.palette.open }}
-        </AppButton>
-        <AppButton variant="ghost" size="sm" data-toggle-panel :aria-pressed="propertiesOpen" :title="strings.properties.openKey(keyOf('properties'))" @click="toggleProperties">
+        </button>
+        <button type="button" class="btn btn-quiet btn-sm" data-toggle-panel :aria-pressed="propertiesOpen" :title="strings.properties.openKey(keyOf('properties'))" @click="toggleProperties">
           {{ strings.properties.open }}
-        </AppButton>
-        <AppButton v-if="onDrums" variant="ghost" size="sm" data-toggle-drum-pads :aria-pressed="drumPadsOpen" :title="strings.drumPads.openKey(keyOf('drumPads'))" @click="toggleDrumPads">
+        </button>
+        <button v-if="onDrums" type="button" class="btn btn-quiet btn-sm" data-toggle-drum-pads :aria-pressed="drumPadsOpen" :title="strings.drumPads.openKey(keyOf('drumPads'))" @click="toggleDrumPads">
           {{ strings.drumPads.open }}
-        </AppButton>
-        <AppButton v-if="hasParts" variant="ghost" size="sm" data-toggle-parts :aria-pressed="partsOpen" :title="text.partsKey(keyOf('partsPanel'))" @click="toggleParts">
+        </button>
+        <button v-if="hasParts" type="button" class="btn btn-quiet btn-sm" data-toggle-parts :aria-pressed="partsOpen" :title="text.partsKey(keyOf('partsPanel'))" @click="toggleParts">
           {{ text.parts }}
-        </AppButton>
+        </button>
       </div>
       <slot name="trail" />
-      <p v-if="!editable && started" class="phrase__muted" data-desktop-only>{{ desktopOnly }}</p>
+      <p v-if="!editable && started" class="quiet" data-desktop-only>{{ desktopOnly }}</p>
       <!-- Always there, as the score's status region is (#57): a live region that appears with its words is not read out everywhere. -->
       <div class="phrase__status" role="status">
         <p v-if="notice" class="phrase__notice">
           <span>{{ notice }}</span>
-          <AppButton variant="ghost" size="sm" @click="onToolbar(() => (notice = null))">{{ strings.score.dismiss }}</AppButton>
+          <button type="button" class="btn btn-quiet btn-xs" @click="onToolbar(() => (notice = null))">{{ strings.score.dismiss }}</button>
         </p>
       </div>
     </header>
@@ -434,19 +434,19 @@ defineExpose({ focus, openParts });
       >
         <div class="phrase__page">
           <DrawFailed v-if="drawFailed" @retry="onToolbar(retryDrawing)" />
-          <div ref="host" :data-ready="ready"></div>
+          <div ref="host" data-score-host :data-ready="ready"></div>
           <div v-if="editable && ready" ref="end" class="phrase__end">
-            <AppButton variant="ghost" size="sm" data-append-bar :title="strings.score.bars.appendTitle" @click="onToolbar(() => session?.appendBar())">{{ strings.score.bars.append }}</AppButton>
+            <button type="button" class="btn btn-sm" data-append-bar :title="strings.score.bars.appendTitle" @click="onToolbar(() => session?.appendBar())">{{ strings.score.bars.append }}</button>
           </div>
           <svg class="phrase__overlay" aria-hidden="true">
             <rect v-for="(area, index) in reserved" :key="index" data-reserved :x="area.x" :y="area.y" :width="area.width" :height="area.height" fill="none" />
-            <rect v-if="playheadRect" data-playhead class="phrase__playhead" :x="playheadRect.x" :y="playheadRect.y" :width="playheadRect.width" :height="playheadRect.height" />
-            <rect v-for="(box, index) in selectionRects" :key="`selection-${index}`" data-selection class="phrase__selection" :x="box.x" :y="box.y" :width="box.width" :height="box.height" />
+            <rect v-if="playheadRect" data-playhead class="mark-playhead" :x="playheadRect.x" :y="playheadRect.y" :width="playheadRect.width" :height="playheadRect.height" />
+            <rect v-for="(box, index) in selectionRects" :key="`selection-${index}`" data-selection class="mark-selection" :x="box.x" :y="box.y" :width="box.width" :height="box.height" />
             <rect
               v-for="(box, index) in structureRects"
               :key="`structure-${index}`"
               data-structure
-              class="phrase__structure"
+              class="mark-structure"
               :stroke-width="STRUCTURE_STROKE"
               :x="box.x"
               :y="box.y"
@@ -507,25 +507,12 @@ defineExpose({ focus, openParts });
 .phrase {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 3rem);
-  height: calc(100dvh - 3rem);
-}
-.phrase__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
-  padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--border);
-}
-.phrase__muted {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.875rem;
+  height: calc(100vh - var(--studio-header));
+  height: calc(100dvh - var(--studio-header));
 }
 .phrase__bars {
   display: flex;
-  gap: var(--space-1);
+  gap: var(--spacing-3xs);
 }
 .phrase__status {
   margin: 0 0 0 auto;
@@ -533,9 +520,8 @@ defineExpose({ focus, openParts });
 .phrase__notice {
   display: flex;
   align-items: baseline;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: 0.875rem;
+  gap: var(--spacing-xs);
+  font-size: var(--font-size-secondary);
 }
 /* The palette, the phrase, the panel at its side and what the page has beside it. With all of them
    open on a small window the row scrolls: the phrase keeps enough room to be typed in. */
@@ -565,12 +551,12 @@ defineExpose({ focus, openParts });
   overflow-anchor: none;
   outline: none;
   /* The phrase is drawn in the theme's colours (`followTheme`), on the theme's surface. */
-  background: var(--bg-surface);
+  background: var(--color-surface-raised);
 }
-/* Focused by the keys (or by the page as it opens): an accent line along its top says the keys
+/* Focused by the keys (or by the page as it opens): a line along its top says the keys
    now go to the phrase; quieter than a ring around the whole page of it. */
 .phrase__scroller:focus-visible {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 2px 0 var(--color-focus);
 }
 @media (forced-colors: active) {
   .phrase__scroller:focus-visible {
@@ -584,7 +570,7 @@ defineExpose({ focus, openParts });
 .phrase__end {
   display: flex;
   justify-content: center;
-  padding: var(--space-2) 0 var(--space-5);
+  padding: var(--spacing-xs) 0 var(--spacing-lg);
 }
 .phrase__overlay {
   position: absolute;
@@ -593,17 +579,6 @@ defineExpose({ focus, openParts });
   width: 100%;
   height: 100%;
   pointer-events: none;
-}
-.phrase__playhead {
-  fill: rgba(37, 99, 235, 0.12);
-}
-.phrase__selection {
-  fill: rgba(37, 99, 235, 0.18);
-}
-.phrase__structure {
-  fill: none;
-  stroke: var(--selected);
-  stroke-dasharray: 6 4;
 }
 /* A phone: what the page puts beside the phrase goes under it instead. */
 @media (max-width: 767px) {

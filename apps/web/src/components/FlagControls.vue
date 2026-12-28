@@ -2,7 +2,7 @@
 // How many flags the score has, and the button that goes to the next one as its key does (docs/spec/
 // flags.md, section 4; docs/spec/keymap.md, section 7): on a Mac that key needs Fn. The flag stopped at
 // is told in words.
-import { AppButton } from "@karyl-chan/ui";
+import FlagIcon from "@master/icons-vue/native/16/soft/flag";
 import type { Flag } from "@studio/score-model";
 
 import { strings } from "../strings";
@@ -22,11 +22,9 @@ const text = strings.score.flags;
 
 <template>
   <div class="flags">
-    <span class="flags__count" data-flag-count :data-count="count">{{ text.count(count) }}</span>
-    <AppButton v-if="canGo" variant="ghost" size="sm" data-next-flag :title="text.nextKey(shortcut)" :disabled="count === 0" @click="emit('next')">
-      {{ text.next }}
-    </AppButton>
-    <span v-if="stoppedAt" class="flags__what" data-flag-stopped :data-kind="stoppedAt">{{ text.kinds[stoppedAt] }}</span>
+    <span class="badge" :class="{ 'badge-danger': count > 0 }" data-flag-count :data-count="count">{{ text.count(count) }}</span>
+    <button v-if="canGo" type="button" class="btn btn-quiet btn-sm" data-next-flag :title="text.nextKey(shortcut)" :disabled="count === 0" @click="emit('next')"><FlagIcon class="icon" aria-hidden="true" />{{ text.next }}</button>
+    <span v-if="stoppedAt" class="quiet" data-flag-stopped :data-kind="stoppedAt">{{ text.kinds[stoppedAt] }}</span>
   </div>
 </template>
 
@@ -34,14 +32,7 @@ const text = strings.score.flags;
 .flags {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: 0.875rem;
-}
-.flags__count {
+  gap: var(--spacing-xs);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.flags__what {
-  color: var(--text-muted);
 }
 </style>

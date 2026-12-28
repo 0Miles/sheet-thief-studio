@@ -9,6 +9,9 @@ import PalettePanel from "../src/components/PalettePanel.vue";
 import PropertiesPanel from "../src/components/PropertiesPanel.vue";
 import { type SelectedNow, selectedSummary } from "../src/selected";
 import { strings } from "../src/strings";
+import { stubPopups } from "./popups";
+
+stubPopups();
 
 const unmount: (() => void)[] = [];
 afterEach(() => {
@@ -33,9 +36,9 @@ function mounted<P extends object>(component: Component, given: P, events: reado
   return { host, props, told, one, tile, tiles };
 }
 
-/** Types in a field and leaves it, as the browser tells it. */
+/** Types in a field and leaves it, or chooses the option of that text, as the browser tells it. */
 async function enter(field: HTMLInputElement | HTMLSelectElement, value: string): Promise<void> {
-  field.value = value;
+  field.value = field instanceof HTMLSelectElement ? [...field.options].find((option) => option.text.trim() === value)!.value : value;
   field.dispatchEvent(new Event("input", { bubbles: true }));
   field.dispatchEvent(new Event("change", { bubbles: true }));
   await nextTick();
@@ -123,7 +126,7 @@ test("time signatures, keys, repeats, voltas and clefs are told to the page, eac
   const { tile, told, one } = palette({ selected: onStaff() });
   tile("time-6-8").click();
   tile("key--3").click();
-  await enter(one<HTMLSelectElement>("select")!, "minor");
+  await enter(one<HTMLSelectElement>("select")!, strings.score.bars.keyModes.minor);
   tile("key--3").click();
   tile("repeat-3").click();
   tile("volta-1-2").click();
@@ -316,10 +319,10 @@ test("in input mode the length, the dots and the accidental pressed are those of
 
 test("a bend's shape and how far it goes are set apart, each keeping the other", async () => {
   const { tile, field, told } = properties(onString({ fret: 3, bend: { type: "bend", semitones: 1 } }));
-  expect(field("bend")!.value).toBe("1");
+  expect((field("bend") as unknown as HTMLSelectElement).selectedOptions[0]!.text.trim()).toBe(strings.properties.semitones(1));
   tile("bend-bendRelease").click();
   tile("bend-bend").click();
-  await enter(field("bend")!, "3");
+  await enter(field("bend")!, strings.properties.semitones(3));
   expect(ran(told)).toEqual([
     { effect: "setBend", bend: { type: "bendRelease", semitones: 1 } },
     { effect: "setBend", bend: null },

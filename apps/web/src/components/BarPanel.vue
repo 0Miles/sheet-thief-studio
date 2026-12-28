@@ -3,10 +3,11 @@
 // the time signature, tempo, key, section, repeat and voltas of the cursor's bar and, on the first
 // bar, the pickup, shown and changed there. All are structural: they change the bars of every part.
 // Keys in its fields are theirs; Enter applies a field (the form's submit).
-import { AppButton, AppTextField } from "@karyl-chan/ui";
+import { AppSelectField, AppTextField } from "@karyl-chan/ui";
 import { barSchema, type KeySignature, keySigSchema, MAX_SECTION_NAME, type RepeatChange, type TimeSignature, timeSigSchema } from "@studio/score-model";
 import { computed, nextTick, ref, watch } from "vue";
 
+import { choices } from "../choices";
 import { strings } from "../strings";
 
 const props = defineProps<{
@@ -53,13 +54,13 @@ const emit = defineEmits<{
 }>();
 const text = strings.score.bars;
 
-const DENOMINATORS = [...timeSigSchema.shape.denominator.values];
+const DENOMINATORS = choices([...timeSigSchema.shape.denominator.values], (unit) => strings.newScore.beatUnits[unit]);
 const BEATS = { min: timeSigSchema.shape.numerator.minValue ?? undefined, max: timeSigSchema.shape.numerator.maxValue ?? undefined };
 const TEMPO_SCHEMA = barSchema.shape.tempo.unwrap();
 const TEMPO = { min: TEMPO_SCHEMA.minValue ?? undefined, max: TEMPO_SCHEMA.maxValue ?? undefined };
 const FIFTHS_SCHEMA = keySigSchema.shape.fifths;
 const FIFTHS = Array.from({ length: (FIFTHS_SCHEMA.maxValue ?? 7) - (FIFTHS_SCHEMA.minValue ?? -7) + 1 }, (_, index) => (FIFTHS_SCHEMA.minValue ?? -7) + index);
-const MODES = keySigSchema.shape.mode.options;
+const MODES = choices(keySigSchema.shape.mode.options, (option) => text.keyModes[option]);
 const REPEAT_SCHEMA = barSchema.shape.repeatEnd.unwrap();
 const REPEAT = { min: REPEAT_SCHEMA.minValue ?? 2, max: REPEAT_SCHEMA.maxValue ?? undefined };
 const PASS_SCHEMA = barSchema.shape.voltas.unwrap().element;
@@ -70,6 +71,8 @@ const denominator = ref<TimeSignature["denominator"]>(props.timeSig.denominator)
 const tempo = ref<number | "">(props.tempo ?? "");
 const fifths = ref((props.keySig ?? props.keySigInForce).fifths);
 const mode = ref<KeySignature["mode"]>((props.keySig ?? props.keySigInForce).mode);
+/** The keys of the mode chosen, by their names in it. */
+const keys = computed(() => choices(FIFTHS, (count) => text.keyName({ fifths: count, mode: mode.value })));
 const section = ref(props.section ?? "");
 const repeatTimes = ref<number | "">(props.repeatEnd ?? REPEAT.min);
 const passes = ref<number[]>([...props.voltas]);
@@ -144,104 +147,78 @@ function applyTempo(): void {
   if (tempo.value === "") emit("tempo", null);
   else emit("tempo", tempo.value);
 }
-
 </script>
-
 <template>
   <div class="bar-panel" data-bar-panel>
     <p class="bar-panel__where" data-panel-bar :data-bar="bar">
       {{ range && range.first !== range.last ? text.range(range.first, range.last) : text.bar(range?.first ?? bar) }}
-      <span v-if="!phrase" class="bar-panel__note">{{ text.allParts }}</span>
+      <span v-if="!phrase" class="side-panel__note">{{ text.allParts }}</span>
     </p>
-    <form class="bar-panel__group" data-panel-time-sig @submit.prevent="applyTimeSig">
-      <h3 class="bar-panel__label">{{ text.timeSig }}</h3>
-      <div class="bar-panel__row">
-        <label class="native-label">
-          <span>{{ strings.newScore.beats }}</span>
-          <input v-model.number="numerator" class="bar-panel__number native-input" type="number" name="numerator" :min="BEATS.min" :max="BEATS.max" step="1" required />
-        </label>
-        <label class="native-label">
-          <span>{{ strings.newScore.beatUnit }}</span>
-          <select v-model.number="denominator" name="denominator">
-            <option v-for="item in DENOMINATORS" :key="item" :value="item">{{ strings.newScore.beatUnits[item] }}</option>
-          </select>
-        </label>
+    <form class="side-panel__group bar-panel__group" data-panel-time-sig @submit.prevent="applyTimeSig">
+      <h3 class="side-panel__label">{{ text.timeSig }}</h3>
+      <div class="field-row">
+        <AppTextField v-model.number="numerator" class="bar-panel__number" size="sm" :label="strings.newScore.beats" type="number" name="numerator" :min="BEATS.min" :max="BEATS.max" :step="1" required />
+        <AppSelectField v-model="denominator" class="select-sm" name="denominator" :label="strings.newScore.beatUnit" :options="DENOMINATORS" />
       </div>
-      <p class="bar-panel__note">{{ range && range.first !== range.last ? text.timeSigRange : text.timeSigOnward }}</p>
-      <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
+      <p class="side-panel__note">{{ range && range.first !== range.last ? text.timeSigRange : text.timeSigOnward }}</p>
+      <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
     </form>
     <template v-if="!phrase">
-    <form class="bar-panel__group" data-panel-tempo @submit.prevent="applyTempo">
-      <AppTextField v-model.number="tempo" :label="text.tempo" type="number" name="tempo" :min="TEMPO.min" :max="TEMPO.max" step="any" :placeholder="String(tempoInForce)" />
-      <p class="bar-panel__note">{{ props.tempo === undefined ? text.tempoInherited(tempoInForce) : text.tempoHere }}</p>
-      <div class="bar-panel__row">
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
-        <AppButton type="button" variant="ghost" size="sm" data-clear-tempo :disabled="props.tempo === undefined" @click="emit('tempo', null)">{{ text.clearTempo }}</AppButton>
+    <form class="side-panel__group bar-panel__group" data-panel-tempo @submit.prevent="applyTempo">
+      <AppTextField v-model.number="tempo" size="sm" :label="text.tempo" type="number" name="tempo" :min="TEMPO.min" :max="TEMPO.max" step="any" :placeholder="String(tempoInForce)" />
+      <p class="side-panel__note">{{ props.tempo === undefined ? text.tempoInherited(tempoInForce) : text.tempoHere }}</p>
+      <div class="field-row">
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
+        <button type="button" class="btn btn-quiet btn-sm" data-clear-tempo :disabled="props.tempo === undefined" @click="emit('tempo', null)">{{ text.clearTempo }}</button>
       </div>
     </form>
-    <form class="bar-panel__group" data-panel-key-sig @submit.prevent="applyKeySig">
-      <h3 class="bar-panel__label">{{ text.keySig }}</h3>
-      <div class="bar-panel__row">
-        <label class="native-label">
-          <span>{{ text.keyMode }}</span>
-          <select v-model="mode" name="mode">
-            <option v-for="item in MODES" :key="item" :value="item">{{ text.keyModes[item] }}</option>
-          </select>
-        </label>
-        <label class="native-label">
-          <span>{{ text.key }}</span>
-          <select v-model.number="fifths" name="fifths">
-            <option v-for="item in FIFTHS" :key="item" :value="item">{{ text.keyName({ fifths: item, mode }) }}</option>
-          </select>
-        </label>
+    <form class="side-panel__group bar-panel__group" data-panel-key-sig @submit.prevent="applyKeySig">
+      <h3 class="side-panel__label">{{ text.keySig }}</h3>
+      <div class="field-row">
+        <AppSelectField v-model="mode" class="select-sm" name="mode" :label="text.keyMode" :options="MODES" />
+        <AppSelectField v-model="fifths" class="select-sm" name="fifths" :label="text.key" :options="keys" />
       </div>
-      <p class="bar-panel__note">{{ props.keySig === undefined ? text.keySigInherited(bar, text.keyName(keySigInForce)) : text.keySigHere(bar) }}</p>
-      <div class="bar-panel__row">
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
-        <AppButton type="button" variant="ghost" size="sm" data-clear-key-sig :disabled="props.keySig === undefined" @click="emit('keySig', null)">{{ text.clearKeySig }}</AppButton>
+      <p class="side-panel__note">{{ props.keySig === undefined ? text.keySigInherited(bar, text.keyName(keySigInForce)) : text.keySigHere(bar) }}</p>
+      <div class="field-row">
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
+        <button type="button" class="btn btn-quiet btn-sm" data-clear-key-sig :disabled="props.keySig === undefined" @click="emit('keySig', null)">{{ text.clearKeySig }}</button>
       </div>
     </form>
-    <form class="bar-panel__group" data-panel-section @submit.prevent="applySection">
-      <AppTextField v-model="section" :label="text.section" name="section" :maxlength="MAX_SECTION_NAME" />
-      <p class="bar-panel__note">{{ text.sectionHere(bar) }}</p>
-      <div class="bar-panel__row">
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
-        <AppButton type="button" variant="ghost" size="sm" data-clear-section :disabled="props.section === undefined" @click="emit('section', null)">{{ text.clearSection }}</AppButton>
+    <form class="side-panel__group bar-panel__group" data-panel-section @submit.prevent="applySection">
+      <AppTextField v-model="section" size="sm" :label="text.section" name="section" :maxlength="MAX_SECTION_NAME" />
+      <p class="side-panel__note">{{ text.sectionHere(bar) }}</p>
+      <div class="field-row">
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
+        <button type="button" class="btn btn-quiet btn-sm" data-clear-section :disabled="props.section === undefined" @click="emit('section', null)">{{ text.clearSection }}</button>
       </div>
     </form>
-    <form class="bar-panel__group" data-panel-repeat @submit.prevent="applyRepeat">
-      <h3 class="bar-panel__label">{{ text.repeat }}</h3>
-      <AppTextField v-model.number="repeatTimes" class="bar-panel__number" :label="text.repeatTimes" type="number" name="repeatTimes" :min="REPEAT.min" :max="REPEAT.max" :step="1" required />
-      <p class="bar-panel__note">{{ range ? text.repeatOnRange(range.first, range.last) : text.repeatOnBar }}</p>
-      <p v-if="repeatStart" class="bar-panel__note" data-repeat-start>{{ text.repeatStartHere }}</p>
-      <p v-if="repeatEnd !== undefined" class="bar-panel__note" data-repeat-end>{{ text.repeatEndHere(repeatEnd) }}</p>
-      <div class="bar-panel__row">
-        <AppButton type="submit" variant="primary" size="sm">{{ text.setRepeat }}</AppButton>
-        <AppButton type="button" variant="ghost" size="sm" data-clear-repeat-start :disabled="!repeatStart" @click="emit('repeat', { clear: 'start' })">{{ text.clearRepeatStart }}</AppButton>
-        <AppButton type="button" variant="ghost" size="sm" data-clear-repeat-end :disabled="repeatEnd === undefined" @click="emit('repeat', { clear: 'end' })">{{ text.clearRepeatEnd }}</AppButton>
+    <form class="side-panel__group bar-panel__group" data-panel-repeat @submit.prevent="applyRepeat">
+      <h3 class="side-panel__label">{{ text.repeat }}</h3>
+      <AppTextField v-model.number="repeatTimes" size="sm" class="bar-panel__number" :label="text.repeatTimes" type="number" name="repeatTimes" :min="REPEAT.min" :max="REPEAT.max" :step="1" required />
+      <p class="side-panel__note">{{ range ? text.repeatOnRange(range.first, range.last) : text.repeatOnBar }}</p>
+      <p v-if="repeatStart" class="side-panel__note" data-repeat-start>{{ text.repeatStartHere }}</p>
+      <p v-if="repeatEnd !== undefined" class="side-panel__note" data-repeat-end>{{ text.repeatEndHere(repeatEnd) }}</p>
+      <div class="field-row">
+        <button type="submit" class="btn btn-sm">{{ text.setRepeat }}</button>
+        <button type="button" class="btn btn-quiet btn-sm" data-clear-repeat-start :disabled="!repeatStart" @click="emit('repeat', { clear: 'start' })">{{ text.clearRepeatStart }}</button>
+        <button type="button" class="btn btn-quiet btn-sm" data-clear-repeat-end :disabled="repeatEnd === undefined" @click="emit('repeat', { clear: 'end' })">{{ text.clearRepeatEnd }}</button>
       </div>
     </form>
-    <form class="bar-panel__group" data-panel-voltas @submit.prevent="applyVoltas">
+    <form class="side-panel__group bar-panel__group" data-panel-voltas @submit.prevent="applyVoltas">
       <fieldset class="bar-panel__passes">
-        <legend class="bar-panel__label">{{ text.voltas }}</legend>
-        <label v-for="pass in PASSES" :key="pass" class="bar-panel__pass" :title="text.voltaPass(pass)">
-          <input v-model="passes" type="checkbox" name="volta" :value="pass" :aria-label="text.voltaPass(pass)" />
-          {{ pass }}
-        </label>
+        <legend class="side-panel__label">{{ text.voltas }}</legend>
+        <label v-for="pass in PASSES" :key="pass" class="check" :title="text.voltaPass(pass)"><input v-model="passes" type="checkbox" class="checkbox" name="volta" :value="pass" :aria-label="text.voltaPass(pass)" />{{ pass }}</label>
       </fieldset>
-      <p class="bar-panel__note">{{ range ? text.voltasOnRange : text.voltasOnBar }}</p>
-      <p v-if="unplayedPasses.length > 0" class="bar-panel__warning" role="status" data-voltas-unplayed>{{ text.voltasUnplayed(unplayedPasses, voltaRepeatTimes) }}</p>
-      <div class="bar-panel__row">
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
-        <AppButton type="button" variant="ghost" size="sm" data-clear-voltas :disabled="voltas.length === 0" @click="emit('voltas', [])">{{ text.clearVoltas }}</AppButton>
+      <p class="side-panel__note">{{ range ? text.voltasOnRange : text.voltasOnBar }}</p>
+      <p v-if="unplayedPasses.length > 0" class="side-panel__warning" role="status" data-voltas-unplayed>{{ text.voltasUnplayed(unplayedPasses, voltaRepeatTimes) }}</p>
+      <div class="field-row">
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
+        <button type="button" class="btn btn-quiet btn-sm" data-clear-voltas :disabled="voltas.length === 0" @click="emit('voltas', [])">{{ text.clearVoltas }}</button>
       </div>
     </form>
-    <div v-if="firstBar" class="bar-panel__group" data-panel-anacrusis>
-      <label class="bar-panel__check">
-        <input type="checkbox" name="anacrusis" :checked="anacrusis" @change="emit('anacrusis')" />
-        {{ text.anacrusis }}
-      </label>
-      <p class="bar-panel__note">{{ text.anacrusisHelp }}</p>
+    <div v-if="firstBar" class="side-panel__group bar-panel__group" data-panel-anacrusis>
+      <label class="check"><input type="checkbox" class="checkbox" name="anacrusis" :checked="anacrusis" @change="emit('anacrusis')" />{{ text.anacrusis }}</label>
+      <p class="side-panel__note">{{ text.anacrusisHelp }}</p>
     </div>
     </template>
   </div>
@@ -249,62 +226,27 @@ function applyTempo(): void {
 
 <style scoped>
 .bar-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  display: grid;
 }
 .bar-panel__where {
   display: grid;
-  gap: var(--space-1);
-  margin: 0;
+  color: var(--color-text-strong);
   font-weight: 600;
 }
 .bar-panel__group {
-  display: grid;
-  gap: var(--space-2);
-}
-.bar-panel__label {
-  margin: 0;
-  font-size: 0.875rem;
-}
-.bar-panel__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-2);
+  margin-top: var(--spacing-sm);
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--color-line-divider);
 }
 .bar-panel__number {
   width: 6rem;
 }
-.bar-panel__warning {
-  margin: 0;
-  color: var(--danger);
-  font-size: 0.75rem;
-}
 .bar-panel__passes {
   display: grid;
   grid-template-columns: repeat(4, auto);
-  gap: var(--space-1) var(--space-2);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  font-size: 0.875rem;
+  gap: var(--spacing-3xs) var(--spacing-md);
 }
 .bar-panel__passes > legend {
-  margin-bottom: var(--space-1);
-}
-.bar-panel__pass,
-.bar-panel__check {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: 0.875rem;
-  white-space: nowrap;
-}
-.bar-panel__note {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: normal;
+  margin-bottom: var(--spacing-2xs);
 }
 </style>

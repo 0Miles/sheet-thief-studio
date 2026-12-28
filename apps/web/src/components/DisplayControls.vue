@@ -1,8 +1,11 @@
 <script setup lang="ts">
 // The member's own display options of a score (docs/spec/views.md, section 6): which parts are
 // shown, and the zoom. The narrow Read view picks its one part elsewhere and shows the zoom only.
+import ChevronDownIcon from "@master/icons-vue/native/16/soft/chevron-down";
+import { AppPopover, AppSelectField } from "@karyl-chan/ui";
 import { computed } from "vue";
 
+import { choices } from "../choices";
 import { SCALES, shownParts } from "../display";
 import { strings } from "../strings";
 
@@ -14,40 +17,41 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ hide: [partId: string, hidden: boolean]; scale: [scale: number] }>();
 const text = strings.score.display;
+const ZOOMS = choices(SCALES, text.scale);
 
 /** The one part still shown cannot be hidden: a score shows at least one. */
 const lastShown = computed(() => {
   const shown = shownParts(props.parts?.map((part) => part.id) ?? [], props.hidden);
   return shown.length === 1 ? shown[0]! : null;
 });
-
-function onScale(event: Event): void {
-  emit("scale", Number((event.target as HTMLSelectElement).value));
-}
+/** Where the keyboard is as the popover opens, which is drawn far from its button in the page's order. */
+const first = computed(() => props.parts?.find((part) => part.id !== lastShown.value)?.id);
 </script>
 
 <template>
   <div class="display">
-    <details v-if="parts" class="display__parts">
-      <summary>{{ text.parts }}</summary>
-      <fieldset class="display__menu" :aria-label="text.parts">
-        <label v-for="part in parts" :key="part.id" class="display__part">
+    <AppPopover v-if="parts" :drawer-title="text.parts">
+      <template #trigger>
+        <button type="button" class="btn btn-quiet btn-sm" data-display-parts>{{ text.parts }}<ChevronDownIcon class="icon" aria-hidden="true" /></button>
+      </template>
+      <fieldset class="fieldset" :aria-label="text.parts">
+        <label v-for="part in parts" :key="part.id" class="check">
           <input
             type="checkbox"
+            class="checkbox"
             :checked="!hidden.includes(part.id)"
             :disabled="part.id === lastShown"
+            :autofocus="part.id === first"
             @change="emit('hide', part.id, !($event.target as HTMLInputElement).checked)"
           />
           {{ part.name }}
         </label>
       </fieldset>
-    </details>
-    <label class="display__zoom">
-      {{ text.zoom }}
-      <select :value="scale" @change="onScale">
-        <option v-for="option in SCALES" :key="option" :value="option">{{ text.scale(option) }}</option>
-      </select>
-    </label>
+    </AppPopover>
+    <div class="inline-field">
+      <span aria-hidden="true">{{ text.zoom }}</span>
+      <AppSelectField class="select-sm" :aria-label="text.zoom" :drawer-title="text.zoom" :model-value="scale" :options="ZOOMS" @update:model-value="emit('scale', $event)" />
+    </div>
   </div>
 </template>
 
@@ -55,39 +59,6 @@ function onScale(event: Event): void {
 .display {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  font-size: 0.875rem;
-}
-.display__parts {
-  position: relative;
-}
-.display__parts summary {
-  cursor: pointer;
-}
-.display__menu {
-  position: absolute;
-  z-index: 20;
-  top: 100%;
-  left: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 10rem;
-  margin: var(--space-1) 0 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-base);
-  background: var(--bg-page);
-}
-.display__part,
-.display__zoom {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  white-space: nowrap;
-}
-/* In the toolbar: as tall as the small buttons beside it. */
-.display__zoom select {
-  padding-block: 0;
+  gap: var(--spacing-xs);
 }
 </style>

@@ -33,7 +33,7 @@ test("an Owner adds an account as a Viewer on the settings page; that account se
   await expect(members.locator("[data-member]")).toHaveCount(1);
 
   await owner.getByLabel(text.add.username).fill(viewing.username);
-  await owner.getByLabel(text.add.role).selectOption("viewer");
+  await owner.getByLabel(text.add.role).selectOption({ label: strings.home.roles.viewer });
   await owner.getByRole("button", { name: text.add.submit }).click();
   const added = members.locator(`[data-member="${viewing.username}"]`);
   await expect(added).toHaveAttribute("data-role", "viewer");

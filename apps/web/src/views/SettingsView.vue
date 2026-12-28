@@ -5,12 +5,16 @@
 // read-only link, which only the Owner sees and manages (section 7), and deleting the score, the
 // Owner's too, asked about first (section 8).
 // Anyone who is not a member sees the 404 page.
-import { AppButton, AppConfirmDialog, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
+import ArrowLeftIcon from "@master/icons-vue/native/16/soft/arrow-left";
+import CheckIcon from "@master/icons-vue/native/16/soft/check";
+import CopyIcon from "@master/icons-vue/native/16/soft/copy";
+import { AppConfirmDialog, AppSelectField, AppTextField, Stack } from "@karyl-chan/ui";
 import { type MemberRole, memberRole, type ScoreDetails, scoreDetails, scoreLink, type ScoreMember, scoreMember, scoreMemberList } from "@studio/contracts";
 import { computed, onMounted, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 
 import { ApiError, del, get, patchFor, post, postFor, refusal } from "../api";
+import { choices } from "../choices";
 import AppHeader from "../components/AppHeader.vue";
 import { appUrl } from "../served";
 import { strings } from "../strings";
@@ -32,7 +36,7 @@ const router = useRouter();
 const scorePath = `/api/scores/${props.id}`;
 const linkPath = `${scorePath}/link`;
 const membersPath = `${scorePath}/members`;
-const ROLES = memberRole.options;
+const ROLES = choices(memberRole.options, (option) => strings.home.roles[option]);
 
 const isOwner = computed(() => details.value?.role === "owner");
 /** The members, the Owner first; null until known. */
@@ -42,6 +46,8 @@ const username = ref("");
 const role = ref<MemberRole>("editor");
 /** A change of members is being sent: one at a time. */
 const changing = ref(false);
+/** How many changes of members were sent. */
+const changes = ref(0);
 // The dialog that asks before a transfer, before leaving or before deleting the score, the member it is about, and what it could not do.
 const dialog = ref<"transfer" | "leave" | "delete" | null>(null);
 const target = ref<ScoreMember | null>(null);
@@ -123,6 +129,7 @@ async function change(action: () => Promise<unknown>): Promise<boolean> {
     else failed(failure);
   } finally {
     changing.value = false;
+    changes.value++;
   }
   return done;
 }
@@ -131,8 +138,7 @@ async function add(): Promise<void> {
   if (await change(() => postFor(membersPath, { username: username.value, role: role.value }, scoreMember))) username.value = "";
 }
 
-function setRole(member: ScoreMember, event: Event): Promise<boolean> {
-  const chosen = memberRole.parse((event.target as HTMLSelectElement).value);
+function setRole(member: ScoreMember, chosen: MemberRole): Promise<boolean> {
   return change(() => patchFor(`${membersPath}/${member.accountId}`, { role: chosen }, scoreMember));
 }
 
@@ -183,85 +189,73 @@ async function copy(): Promise<void> {
   <NotFoundView v-if="notFound" />
   <template v-else>
     <AppHeader />
-    <main class="settings page page--narrow">
-      <Stack gap="6">
-        <Stack gap="2">
-          <RouterLink :to="{ name: 'score', params: { id } }" class="page-back">{{ text.back }}</RouterLink>
-          <h1>{{ text.title }}<span v-if="details" class="page-head__of">{{ details.title }}</span></h1>
+    <main class="studio-page studio-page--narrow">
+      <Stack gap="lg">
+        <Stack gap="2xs">
+          <RouterLink :to="{ name: 'score', params: { id } }" class="btn btn-quiet btn-sm btn-hang-start settings__back"><ArrowLeftIcon class="icon" aria-hidden="true" />{{ text.back }}</RouterLink>
+          <h1 class="heading heading-lg">{{ text.title }}<span v-if="details" class="page-head__of">{{ details.title }}</span></h1>
         </Stack>
-        <p v-if="error" class="settings__error" role="alert">{{ error }}</p>
-        <p v-if="details === null && error === null" class="state-loading">{{ strings.loading }}</p>
-        <section v-if="details && members" class="page-section" :aria-label="text.members.title">
-          <Stack gap="3">
-            <h2>{{ text.members.title }}</h2>
-            <ul class="settings__members">
-              <li v-for="member in members" :key="member.accountId" class="settings__member" :data-member="member.username" :data-role="member.role">
-                <span class="settings__name">
-                  <span class="settings__username">{{ member.username }}</span>
-                  <span>{{ member.displayName }}</span>
-                  <span v-if="member.disabled" class="settings__disabled">{{ text.members.disabled }}</span>
-                </span>
-                <template v-if="isOwner && member.role !== 'owner'">
-                  <select :value="member.role" :aria-label="text.members.roleOf(member.username)" :disabled="changing" @change="setRole(member, $event)">
-                    <option v-for="option in ROLES" :key="option" :value="option">{{ strings.home.roles[option] }}</option>
-                  </select>
-                  <Cluster gap="1" :wrap="false">
-                    <!-- Only to someone who can log in (docs/spec/accounts.md, section 5). -->
-                    <AppButton v-if="!member.disabled" variant="ghost" size="sm" :disabled="changing" @click="ask('transfer', member)">{{ text.members.transfer.action }}</AppButton>
-                    <AppButton variant="ghost" size="sm" :disabled="changing" @click="remove(member)">{{ text.members.remove }}</AppButton>
-                  </Cluster>
-                </template>
-                <span v-else class="settings__muted">{{ strings.home.roles[member.role] }}</span>
-              </li>
-            </ul>
-            <form v-if="isOwner" novalidate @submit.prevent="add">
-              <Stack gap="2">
-                <p class="settings__muted">{{ text.members.add.help }}</p>
-                <Cluster gap="2" align="end">
-                  <AppTextField v-model="username" :label="text.members.add.username" name="member-username" :maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" required />
-                  <label class="native-label">
-                    <span>{{ text.members.add.role }}</span>
-                    <select v-model="role" name="member-role">
-                      <option v-for="option in ROLES" :key="option" :value="option">{{ strings.home.roles[option] }}</option>
-                    </select>
-                  </label>
-                  <AppButton type="submit" variant="primary" :loading="changing && dialog === null" :disabled="username.trim() === ''">{{ text.members.add.submit }}</AppButton>
-                </Cluster>
-              </Stack>
-            </form>
-            <Cluster v-else gap="2">
-              <AppButton variant="ghost" @click="ask('leave')">{{ text.members.leave.action }}</AppButton>
-            </Cluster>
-          </Stack>
+        <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
+        <p v-if="details === null && error === null" class="waiting"><span class="spinner" aria-hidden="true"></span>{{ strings.loading }}</p>
+        <section v-if="details && members" class="card" :aria-label="text.members.title">
+          <header class="card-header"><h2 class="card-title">{{ text.members.title }}</h2></header>
+          <ul class="list list-wrap">
+            <li v-for="member in members" :key="member.accountId" class="list-row settings__member" :data-member="member.username" :data-role="member.role">
+              <div class="list-body">
+                <p class="list-title">{{ member.displayName }} <span v-if="member.disabled" class="badge badge-danger">{{ text.members.disabled }}</span></p>
+                <p class="list-description">{{ member.username }}</p>
+              </div>
+              <div v-if="isOwner && member.role !== 'owner'" class="list-end settings__actions">
+                <!-- Made anew after each change: a refused one leaves the role it had. -->
+                <AppSelectField :key="`${member.role}:${changes}`" class="select-sm" :model-value="member.role" :aria-label="text.members.roleOf(member.username)" :disabled="changing" :options="ROLES" @update:model-value="setRole(member, $event)" />
+                <!-- Only to someone who can log in (docs/spec/accounts.md, section 5). -->
+                <button v-if="!member.disabled" type="button" class="btn btn-quiet btn-sm" :disabled="changing" @click="ask('transfer', member)">{{ text.members.transfer.action }}</button>
+                <button type="button" class="btn btn-quiet btn-sm" :disabled="changing" @click="remove(member)">{{ text.members.remove }}</button>
+              </div>
+              <span v-else class="list-end"><span class="badge">{{ strings.home.roles[member.role] }}</span></span>
+            </li>
+          </ul>
+          <form v-if="isOwner" novalidate @submit.prevent="add">
+            <Stack gap="xs">
+              <p class="quiet">{{ text.members.add.help }}</p>
+              <div class="field-row">
+                <AppTextField v-model="username" class="settings__username" :label="text.members.add.username" name="member-username" :maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" required />
+                <AppSelectField v-model="role" name="member-role" :label="text.members.add.role" :options="ROLES" />
+                <button type="submit" class="btn btn-primary" :aria-busy="(changing && dialog === null) || undefined" :disabled="changing || username.trim() === ''"><span v-if="changing && dialog === null" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.members.add.submit }}</button>
+              </div>
+            </Stack>
+          </form>
+          <footer v-else class="card-footer">
+            <button type="button" class="btn" @click="ask('leave')">{{ text.members.leave.action }}</button>
+          </footer>
         </section>
-        <section v-if="token !== undefined" class="page-section" :aria-label="text.link.title">
-          <Stack gap="3">
-            <h2>{{ text.link.title }}</h2>
-            <p class="settings__muted">{{ text.link.help }}</p>
+        <section v-if="token !== undefined" class="card" :aria-label="text.link.title">
+          <header class="card-header">
+            <h2 class="card-title">{{ text.link.title }}</h2>
+            <p class="card-description">{{ text.link.help }}</p>
+          </header>
+          <AppTextField v-if="token" :model-value="address" :label="text.link.address" readonly>
+            <template #append>
+              <button type="button" class="btn" @click="copy"><CheckIcon v-if="copied" class="icon" aria-hidden="true" /><CopyIcon v-else class="icon" aria-hidden="true" />{{ copied ? text.link.copied : text.link.copy }}</button>
+            </template>
+          </AppTextField>
+          <p v-else class="quiet">{{ text.link.none }}</p>
+          <footer class="card-footer">
             <template v-if="token">
-              <AppTextField :model-value="address" :label="text.link.address" readonly full-width />
-              <Cluster gap="2">
-                <AppButton variant="primary" @click="copy">{{ copied ? text.link.copied : text.link.copy }}</AppButton>
-                <AppButton variant="ghost" :loading="sending" @click="makeLink">{{ text.link.remake }}</AppButton>
-                <AppButton variant="ghost" :loading="sending" @click="revoke">{{ text.link.revoke }}</AppButton>
-              </Cluster>
+              <button type="button" class="btn btn-danger" :disabled="sending" @click="revoke">{{ text.link.revoke }}</button>
+              <button type="button" class="btn" :disabled="sending" @click="makeLink">{{ text.link.remake }}</button>
             </template>
-            <template v-else>
-              <p>{{ text.link.none }}</p>
-              <Cluster gap="2">
-                <AppButton variant="primary" :loading="sending" @click="makeLink">{{ text.link.make }}</AppButton>
-              </Cluster>
-            </template>
-          </Stack>
+            <button v-else type="button" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending" @click="makeLink"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.link.make }}</button>
+          </footer>
         </section>
-        <section v-if="details && isOwner" class="page-section" :aria-label="text.delete.title">
-          <Stack gap="3">
-            <h2>{{ text.delete.title }}</h2>
-            <p class="settings__muted">{{ text.delete.help }}</p>
-            <Cluster gap="2">
-              <AppButton variant="danger" :disabled="changing" @click="ask('delete')">{{ text.delete.action }}</AppButton>
-            </Cluster>
-          </Stack>
+        <section v-if="details && isOwner" class="card" :aria-label="text.delete.title">
+          <header class="card-header">
+            <h2 class="card-title">{{ text.delete.title }}</h2>
+            <p class="card-description">{{ text.delete.help }}</p>
+          </header>
+          <footer class="card-footer">
+            <button type="button" class="btn btn-danger" :disabled="changing" @click="ask('delete')">{{ text.delete.action }}</button>
+          </footer>
         </section>
       </Stack>
       <AppConfirmDialog
@@ -308,46 +302,20 @@ async function copy(): Promise<void> {
 </template>
 
 <style scoped>
-/* One list with hairlines between its rows, not a stack of separate cards. */
-.settings__members {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  overflow: hidden;
+.settings__back {
+  align-self: flex-start;
 }
 .settings__member {
+  flex-wrap: wrap;
+}
+.settings__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
   align-items: center;
-  padding: var(--space-3) var(--space-4);
-}
-.settings__member + .settings__member {
-  border-top: 1px solid var(--border);
-}
-.settings__name {
-  flex: 1;
-  min-width: 8rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  overflow-wrap: anywhere;
+  gap: var(--spacing-3xs);
 }
 .settings__username {
-  font-weight: 600;
-}
-.settings__disabled {
-  color: var(--danger);
-}
-.settings__muted {
-  margin: 0;
-  color: var(--text-muted);
-}
-.settings__error {
-  margin: 0;
-  color: var(--danger);
+  flex: 1;
+  min-width: 12rem;
 }
 </style>

@@ -272,10 +272,9 @@ test("with text twice as large and both panels open, the score keeps room to typ
   await page.locator("[data-cursor]").scrollIntoViewIfNeeded();
   await expect(page.locator("[data-cursor]")).toBeInViewport();
 
-  const menu = page.locator("[data-export-menu]");
-  await menu.locator("summary").click();
+  await page.locator("[data-export-menu]").click();
   const width = page.viewportSize()!.width;
-  for (const item of await menu.locator("[data-export]").all()) {
+  for (const item of await page.locator("[data-export]").all()) {
     const box = (await item.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);

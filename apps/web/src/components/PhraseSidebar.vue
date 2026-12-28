@@ -10,7 +10,7 @@
 // buttons, link and fields, whose Enter is theirs. No recognition here.
 // Esc closes the preview, the keyboard back where it was, else the sidebar; F4 closes the sidebar.
 // Keys are matched by the keymap's platform layer, as every key is.
-import { AppButton } from "@karyl-chan/ui";
+import XIcon from "@master/icons-vue/native/16/soft/x";
 import { phraseList, type PhraseSummary } from "@studio/contracts";
 import { type KeyPlatform, pageEffectOf, textEntryEffectOf } from "@studio/score-editor";
 import { fragmentToScore, type PartJSON } from "@studio/score-model";
@@ -239,21 +239,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside class="phrase-sidebar" data-phrase-sidebar :aria-label="text.title" @keydown="onKey">
-    <header class="phrase-sidebar__header">
-      <h2 class="phrase-sidebar__title">{{ text.title }}</h2>
-      <RouterLink class="phrase-sidebar__library" :to="{ name: 'phrases' }">{{ text.library }}</RouterLink>
-      <AppButton variant="ghost" size="sm" data-close-sidebar @click="emit('close')">{{ text.close }}</AppButton>
+  <aside class="side-panel phrase-sidebar" data-phrase-sidebar :aria-label="text.title" @keydown="onKey">
+    <header class="side-panel__header">
+      <h2 class="side-panel__title">{{ text.title }}</h2>
+      <RouterLink class="link" :to="{ name: 'phrases' }">{{ text.library }}</RouterLink>
+      <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end" data-close-sidebar :aria-label="text.close" :title="text.close" @click="emit('close')"><XIcon class="icon" aria-hidden="true" /></button>
     </header>
-    <input ref="searchBox" v-model="search" class="phrase-sidebar__search" type="search" data-phrase-search :aria-label="text.search" :placeholder="text.search" maxlength="100" />
-    <label class="phrase-sidebar__all">
-      <input v-model="showAll" type="checkbox" data-show-all />
-      {{ text.showAll }}
-    </label>
-    <p class="phrase-sidebar__help">{{ text.help }}</p>
-    <p v-if="loadError" class="phrase-sidebar__error" role="alert">{{ loadError }}</p>
-    <p v-else-if="phrases === null" class="phrase-sidebar__help state-loading">{{ strings.loading }}</p>
-    <p v-else-if="emptyText" class="phrase-sidebar__help" data-phrases-empty>{{ emptyText }}</p>
+    <input ref="searchBox" v-model="search" class="input input-sm" type="search" data-phrase-search :aria-label="text.search" :placeholder="text.search" maxlength="100" />
+    <label class="check"><input v-model="showAll" type="checkbox" class="checkbox" data-show-all />{{ text.showAll }}</label>
+    <p class="side-panel__note">{{ text.help }}</p>
+    <div v-if="loadError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ loadError }}</p></div></div>
+    <p v-else-if="phrases === null" class="waiting"><span class="spinner" aria-hidden="true"></span>{{ strings.loading }}</p>
+    <p v-else-if="emptyText" class="side-panel__note" data-phrases-empty>{{ emptyText }}</p>
     <ul class="phrase-sidebar__list">
       <li v-for="phrase in listed" :key="phrase.id">
         <button
@@ -268,7 +265,7 @@ onBeforeUnmount(() => {
           @dragend="emit('drag', null)"
         >
           <span class="phrase-sidebar__name">{{ phrase.name }}</span>
-          <span class="phrase-sidebar__details">{{ strings.phrases.details(phrase) }}</span>
+          <span class="side-panel__note">{{ strings.phrases.details(phrase) }}</span>
         </button>
       </li>
     </ul>
@@ -279,24 +276,27 @@ onBeforeUnmount(() => {
       class="phrase-sidebar__preview"
       role="dialog"
       tabindex="-1"
-      data-phrase-preview :data-preview-ready="previewReady" :aria-label="previewed ? text.preview(previewed.name) : undefined">
-      <header class="phrase-sidebar__preview-header">
-        <h3 class="phrase-sidebar__preview-title">{{ previewed?.name }}</h3>
-        <AppButton variant="ghost" size="sm" data-close-preview @click="closePreview">{{ text.closePreview }}</AppButton>
+      data-phrase-preview
+      :data-preview-ready="previewReady"
+      :aria-label="previewed ? text.preview(previewed.name) : undefined"
+    >
+      <header class="side-panel__header">
+        <h3 class="side-panel__label phrase-sidebar__preview-title">{{ previewed?.name }}</h3>
+        <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end" data-close-preview :aria-label="text.closePreview" :title="text.closePreview" @click="closePreview"><XIcon class="icon" aria-hidden="true" /></button>
       </header>
-      <p v-if="previewError" class="phrase-sidebar__error" role="alert">{{ previewError }}</p>
+      <div v-if="previewError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ previewError }}</p></div></div>
       <!-- Scrolls down: never cut to a fixed height. -->
       <div class="phrase-sidebar__preview-scroller" data-preview-scroller>
         <div class="phrase-sidebar__preview-page">
           <DrawFailed v-if="previewFailed" @retry="onRetryPreview" />
-          <div ref="previewHost" data-preview-host></div>
+          <div ref="previewHost" data-preview-host data-score-host></div>
           <svg class="phrase-sidebar__preview-overlay" aria-hidden="true" data-preview-overlay>
             <rect v-for="(area, index) in previewReserved" :key="index" data-reserved :x="area.x" :y="area.y" :width="area.width" :height="area.height" fill="none" />
             <rect
               v-for="(box, index) in previewBars"
               :key="`bars-${index}`"
               data-preview-bars
-              class="phrase-sidebar__preview-bars"
+              class="mark-structure"
               :stroke-width="STRUCTURE_STROKE"
               :x="box.x"
               :y="box.y"
@@ -306,122 +306,66 @@ onBeforeUnmount(() => {
           </svg>
         </div>
       </div>
-      <AppButton v-if="previewed" variant="primary" size="sm" data-drop-at-cursor @click="emit('drop', previewed)">{{ text.dropAtCursor }}</AppButton>
+      <button v-if="previewed" type="button" class="btn btn-primary btn-sm" data-drop-at-cursor @click="emit('drop', previewed)">{{ text.dropAtCursor }}</button>
     </section>
   </aside>
 </template>
 
 <style scoped>
 .phrase-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--spacing-xs);
   width: 22rem;
-  flex: none;
-  min-height: 0;
-  padding: var(--space-3) var(--space-4);
-  border-left: 1px solid var(--border);
-  background: var(--bg-surface);
-  overflow-y: auto;
-}
-.phrase-sidebar__header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.phrase-sidebar__title {
-  margin: 0 auto 0 0;
-  font-size: 1rem;
-}
-.phrase-sidebar__library {
-  font-size: 0.875rem;
-}
-.phrase-sidebar__search {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.375rem var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: inherit;
-  font: inherit;
-}
-.phrase-sidebar__all {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: 0.875rem;
-}
-.phrase-sidebar__help {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.8125rem;
-}
-.phrase-sidebar__error {
-  margin: 0;
-  color: var(--danger);
-  font-size: 0.875rem;
 }
 .phrase-sidebar__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  display: grid;
+  gap: 2px;
+  margin-inline: calc(-1 * var(--spacing-xs));
 }
 .phrase-sidebar__phrase {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  display: grid;
   width: 100%;
-  padding: 0.375rem var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: inherit;
+  padding: var(--spacing-2xs) var(--spacing-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-text-strong);
   font: inherit;
   text-align: left;
   cursor: grab;
 }
 .phrase-sidebar__phrase[aria-pressed="true"] {
-  border-color: var(--accent, #2563eb);
+  background: var(--color-surface-inset-hover);
+}
+.phrase-sidebar__phrase:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .phrase-sidebar__phrase:not([aria-pressed="true"]):hover {
+    background: var(--color-surface-inset);
+  }
 }
 .phrase-sidebar__name {
   overflow-wrap: anywhere;
 }
-.phrase-sidebar__details {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-}
-/* A popover in the sidebar's column. */
+/* A sheet in the sidebar's column. */
 .phrase-sidebar__preview {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-base);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
-  background: var(--bg-surface);
-}
-.phrase-sidebar__preview-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface-floating);
+  box-shadow: var(--shadow-floating);
 }
 .phrase-sidebar__preview-title {
-  margin: 0;
-  font-size: 0.875rem;
+  flex: 1;
   overflow-wrap: anywhere;
 }
 /* Scrolls down; the page inside it as tall as the phrase is drawn. */
 .phrase-sidebar__preview-scroller {
   max-height: 50vh;
   overflow: auto;
-  /* The phrase is drawn in the theme's colours (`followTheme`), on the theme's surface. */
-  background: var(--bg-surface);
 }
 .phrase-sidebar__preview-page {
   position: relative;
@@ -434,11 +378,5 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   pointer-events: none;
-}
-/* Dashed, as the boxes of a structural command: its stroke inside the rectangle (`structureBoxesOf`). */
-.phrase-sidebar__preview-bars {
-  fill: none;
-  stroke: rgba(37, 99, 235, 0.6);
-  stroke-dasharray: 6 4;
 }
 </style>

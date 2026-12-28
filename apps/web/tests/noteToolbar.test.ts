@@ -5,6 +5,9 @@ import { createApp, h, nextTick, shallowReactive } from "vue";
 
 import NoteToolbar from "../src/components/NoteToolbar.vue";
 import { MIXED, type SelectedBeats, type SelectedNow } from "../src/selected";
+import { isShown, stubPopups } from "./popups";
+
+stubPopups();
 
 type Given = InstanceType<typeof NoteToolbar>["$props"];
 /** What the page gives the toolbar, which the tests change under it. */
@@ -127,7 +130,7 @@ test("a member who may not change the score can only go from voice to voice", ()
   expect(ids(":not([aria-disabled])")).toEqual(["voice-1", "voice-2"]);
   for (const id of ids()) button(id!).click();
   expect(ran.map((action) => action.effect)).toEqual(["voice", "voice"]);
-  expect(menu().style.display).toBe("none");
+  expect(isShown(menu())).toBe(false);
 });
 
 test("undo and redo are greyed out while there is nothing to undo or redo", async () => {
@@ -163,10 +166,10 @@ test("the tuplet menu offers 2 to 9 with their keys, and running one closes it w
   const { button, ran } = mounted({ keyOf: (action) => (action.effect === "tuplet" ? `Ctrl+${action.actual}` : null) });
   const trigger = button("tuplets");
   trigger.focus();
-  expect([trigger.getAttribute("aria-expanded"), menu().style.display]).toEqual(["false", "none"]);
+  expect([trigger.getAttribute("aria-expanded"), isShown(menu())]).toEqual(["false", false]);
   trigger.click();
   await nextTick();
-  expect([trigger.getAttribute("aria-expanded"), menu().style.display]).toEqual(["true", "block"]);
+  expect([trigger.getAttribute("aria-expanded"), isShown(menu())]).toEqual(["true", true]);
   const items = [...menu().querySelectorAll<HTMLElement>("[role=menuitem]")];
   expect(items.map((item) => item.dataset.tuplet)).toEqual(["2", "3", "4", "5", "6", "7", "8", "9", "none"]);
   expect(items[1]!.textContent).toContain("三連音");
@@ -178,7 +181,7 @@ test("the tuplet menu offers 2 to 9 with their keys, and running one closes it w
   items[1]!.click();
   await nextTick();
   expect(ran).toEqual([{ effect: "tuplet", actual: 3 }]);
-  expect([trigger.getAttribute("aria-expanded"), menu().style.display, focused().roving]).toEqual(["false", "none", "tuplets"]);
+  expect([trigger.getAttribute("aria-expanded"), isShown(menu()), focused().roving]).toEqual(["false", false, "tuplets"]);
 });
 
 test("the tuplet menu opens with the down arrow, its keys go round, and Escape or Tab closes it", async () => {
@@ -188,16 +191,17 @@ test("the tuplet menu opens with the down arrow, its keys go round, and Escape o
     press("ArrowDown");
     await nextTick();
     press("ArrowUp");
-    expect(focused().tuplet).toBe("none");
+    // Past the last, greyed out: there is no tuplet here.
+    expect(focused().tuplet).toBe("9");
     press("ArrowDown");
     expect(focused().tuplet).toBe("2");
     press("End");
-    expect(focused().tuplet).toBe("none");
+    expect(focused().tuplet).toBe("9");
     press("Home");
     expect(focused().tuplet).toBe("2");
     press(closing);
     await nextTick();
-    expect([closing, menu().style.display, focused().roving]).toEqual([closing, "none", "tuplets"]);
+    expect([closing, isShown(menu()), focused().roving]).toEqual([closing, false, "tuplets"]);
   }
   expect(ran).toEqual([]);
 });
@@ -208,21 +212,23 @@ test("opened with the pointer, the menu closed by Escape gives the keyboard back
     [0, 0],
     [1, 1],
   ] as const) {
+    button("tuplets").focus();
     button("tuplets").dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
     await nextTick();
     expect(focused().tuplet).toBe("2");
     press("Escape");
     await nextTick();
-    expect([menu().style.display, left.count]).toEqual(["none", times]);
+    expect([isShown(menu()), left.count]).toEqual([false, times]);
   }
 });
 
 test("Tab goes on from the button of the menu, opened with the pointer too: not from the score", async () => {
   const { button, left } = mounted();
+  button("tuplets").focus();
   button("tuplets").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
   await nextTick();
   expect(press("Tab").defaultPrevented).toBe(false);
-  expect([menu().style.display, focused().roving, left.count]).toEqual(["none", "tuplets", 0]);
+  expect([isShown(menu()), focused().roving, left.count]).toEqual([false, "tuplets", 0]);
 });
 
 test("a tuplet is taken away from the menu only where there is one", async () => {
@@ -244,5 +250,5 @@ test("the tuplet menu closes when the score becomes read-only", async () => {
   await nextTick();
   props.editable = false;
   await nextTick();
-  expect(menu().style.display).toBe("none");
+  expect(isShown(menu())).toBe(false);
 });

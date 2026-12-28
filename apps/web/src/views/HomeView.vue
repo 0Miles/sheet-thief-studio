@@ -3,7 +3,10 @@
 // first, creating a new one in its dialog or importing a file as one (docs/spec/import-export.md,
 // section 2); below them the scores I own and deleted in the
 // last 30 days, to restore (docs/spec/accounts.md, section 8), a block nobody else sees.
-import { AppButton, Cluster, Stack } from "@karyl-chan/ui";
+import MusicSheetIcon from "@master/icons-vue/native/20/soft/music";
+import PlusIcon from "@master/icons-vue/native/16/soft/plus";
+import UploadIcon from "@master/icons-vue/native/16/soft/upload";
+import { Stack } from "@karyl-chan/ui";
 import { DELETED_SCORE_DAYS, type DeletedScore, deletedScoreList, type ScoreSummary, scoreList } from "@studio/contracts";
 import { onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
@@ -89,45 +92,50 @@ async function restore(score: DeletedScore): Promise<void> {
 
 <template>
   <AppHeader />
-  <main class="home page">
-    <Stack gap="5">
-      <Cluster gap="3" align="center">
-        <h1 class="page-head__title">{{ text.title }}</h1>
-        <Cluster gap="2" align="center">
-          <RouterLink :to="{ name: 'phrases' }" class="home__link">{{ text.phrases }}</RouterLink>
-          <AppButton variant="secondary" @click="picker?.click()">{{ text.importScore }}</AppButton>
-          <input ref="picker" type="file" :accept="IMPORT_TYPES" :aria-label="text.importFile" hidden @change="chosen" />
-          <AppButton variant="primary" @click="creating = true">{{ text.newScore }}</AppButton>
-        </Cluster>
-      </Cluster>
-      <p v-if="loadError" class="home__error" role="alert">{{ loadError }}</p>
-      <p v-else-if="scores === null" class="state-loading">{{ strings.loading }}</p>
-      <p v-else-if="scores.length === 0" class="state-empty">{{ text.empty }}</p>
-      <ul v-else class="home__scores">
-        <li v-for="score in scores" :key="score.id">
-          <RouterLink :to="{ name: 'score', params: { id: score.id } }" class="home__score">
-            <span class="home__title">{{ score.title }}</span>
-            <span v-if="score.artist" class="home__muted">{{ score.artist }}</span>
-            <span class="home__role">{{ text.roles[score.role] }}</span>
-          </RouterLink>
-        </li>
-      </ul>
-      <p v-if="restoreError" class="home__error" role="alert">{{ restoreError }}</p>
-      <section v-if="deleted.length > 0" class="page-section" :aria-label="text.deleted.title">
-        <Stack gap="3">
-          <Stack gap="1">
-            <h2>{{ text.deleted.title }}</h2>
-            <p class="home__muted">{{ text.deleted.help }}</p>
-          </Stack>
-          <ul class="home__scores">
-            <li v-for="score in deleted" :key="score.id" class="home__score home__score--deleted" :data-deleted="score.id">
-              <span class="home__title">{{ score.title }}</span>
-              <span v-if="score.artist" class="home__muted">{{ score.artist }}</span>
-              <span class="home__muted">{{ text.deleted.until(lastDay(score)) }}</span>
-              <AppButton variant="ghost" size="sm" :disabled="restoring" :aria-label="text.deleted.restoreOf(score.title)" @click="restore(score)">{{ text.deleted.restore }}</AppButton>
-            </li>
-          </ul>
-        </Stack>
+  <main class="studio-page">
+    <Stack gap="lg">
+      <div class="page-head">
+        <h1 class="heading heading-lg page-head__title">{{ text.title }}</h1>
+        <button type="button" class="btn" @click="picker?.click()"><UploadIcon class="icon" aria-hidden="true" />{{ text.importScore }}</button>
+        <input ref="picker" type="file" :accept="IMPORT_TYPES" :aria-label="text.importFile" hidden @change="chosen" />
+        <button type="button" class="btn btn-primary" @click="creating = true"><PlusIcon class="icon" aria-hidden="true" />{{ text.newScore }}</button>
+      </div>
+      <div v-if="loadError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ loadError }}</p></div></div>
+      <p v-else-if="scores === null" class="waiting"><span class="spinner" aria-hidden="true"></span>{{ strings.loading }}</p>
+      <div v-else-if="scores.length === 0" class="card">
+        <div class="empty">
+          <span class="icon-frame empty-media" aria-hidden="true"><MusicSheetIcon class="icon" /></span>
+          <p class="empty-description">{{ text.empty }}</p>
+        </div>
+      </div>
+      <div v-else class="card card-list">
+        <ul class="list list-interactive list-wrap home__scores">
+          <li v-for="score in scores" :key="score.id">
+            <RouterLink :to="{ name: 'score', params: { id: score.id } }" class="list-row">
+              <span class="list-body">
+                <span class="list-title">{{ score.title }}</span>
+                <span v-if="score.artist" class="list-description">{{ score.artist }}</span>
+              </span>
+              <span class="list-end"><span class="badge">{{ text.roles[score.role] }}</span></span>
+            </RouterLink>
+          </li>
+        </ul>
+      </div>
+      <div v-if="restoreError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ restoreError }}</p></div></div>
+      <section v-if="deleted.length > 0" class="card" :aria-label="text.deleted.title">
+        <header class="card-header">
+          <h2 class="card-title">{{ text.deleted.title }}</h2>
+          <p class="card-description">{{ text.deleted.help }}</p>
+        </header>
+        <ul class="list list-wrap">
+          <li v-for="score in deleted" :key="score.id" class="list-row" :data-deleted="score.id">
+            <div class="list-body">
+              <p class="list-title">{{ score.title }}</p>
+              <p class="list-description"><template v-if="score.artist">{{ score.artist }} · </template>{{ text.deleted.until(lastDay(score)) }}</p>
+            </div>
+            <button type="button" class="btn btn-sm list-end" :disabled="restoring" :aria-label="text.deleted.restoreOf(score.title)" @click="restore(score)">{{ text.deleted.restore }}</button>
+          </li>
+        </ul>
       </section>
     </Stack>
     <NewScoreDialog :visible="creating" @close="creating = false" />
@@ -136,59 +144,8 @@ async function restore(score: DeletedScore): Promise<void> {
 </template>
 
 <style scoped>
-/* One list with hairlines between its rows, not a stack of separate cards. */
 .home__scores {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  overflow: hidden;
-}
-.home__scores > li + li,
-.home__scores > .home__score + .home__score {
-  border-top: 1px solid var(--border);
-}
-.home__score {
-  display: flex;
-  gap: var(--space-2) var(--space-4);
-  align-items: baseline;
-  padding: var(--space-3) var(--space-4);
-  color: var(--text);
-  text-decoration: none;
-}
-a.home__score:hover {
-  background: var(--bg-surface-hover);
-}
-.home__score--deleted {
-  flex-wrap: wrap;
-  align-items: center;
-}
-.home__title {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.home__muted {
-  color: var(--text-muted);
-}
-.home__role {
-  flex-shrink: 0;
-  color: var(--text-muted);
-  font-size: 0.875rem;
-}
-.home__link {
-  margin-right: var(--space-2);
-  color: var(--accent-text);
-  font-weight: 600;
-  text-decoration: none;
-}
-.home__link:hover {
-  text-decoration: underline;
-}
-.home__error {
-  color: var(--danger);
+  padding: var(--spacing-2xs);
+  --list-inset: calc(1.25rem - var(--spacing-2xs));
 }
 </style>

@@ -13,7 +13,6 @@ import { ADMIN, EDITOR, VIEWER } from "./environment";
 import type { ExportFormat } from "../src/exportFile";
 import { beatsIn, drawn, loggedIn, openScore, pageErrors, PHONE, readOnlyLink, runName, scoreOf, seedScore, TABLET, typeBeats } from "./pages";
 
-const text = strings.score.export;
 
 /** A score of a guitar, a bass and drums, the Editor and the Viewer members of it. */
 function seed(title: string): string {
@@ -35,9 +34,9 @@ function seed(title: string): string {
 /** Choose a format in the export menu; returns the download the browser made of it. */
 async function exportAs(page: Page, format: ExportFormat): Promise<Download> {
   const menu = page.locator("[data-export-menu]");
-  if ((await menu.evaluate((element) => element.tagName)) === "DETAILS") await menu.getByText(text.open, { exact: true }).click();
+  if ((await menu.evaluate((element) => element.tagName)) === "BUTTON") await menu.click();
   const downloading = page.waitForEvent("download");
-  await menu.getByRole("button", { name: text.formats[format] }).click();
+  await page.locator(`[data-export="${format}"]`).click();
   return downloading;
 }
 

@@ -3,7 +3,6 @@
 // (docs/spec/routes.md, section 1): the router sends every other page here, and the header still logs out.
 import { useRoute, useRouter } from "vue-router";
 
-import { Stack } from "@karyl-chan/ui";
 
 import AppHeader from "../components/AppHeader.vue";
 import PasswordForm from "../components/PasswordForm.vue";
@@ -22,19 +21,13 @@ function proceed(): Promise<unknown> {
 
 <template>
   <AppHeader />
-  <main class="page page--narrow">
-    <Stack gap="5">
-      <Stack gap="2">
-        <h1>{{ text.title }}</h1>
-        <p class="forced__help">{{ text.help }}</p>
-      </Stack>
+  <main class="studio-page studio-page--narrow">
+    <section class="card">
+      <header class="card-header">
+        <h1 class="card-title">{{ text.title }}</h1>
+        <p class="card-description">{{ text.help }}</p>
+      </header>
       <PasswordForm :ask-current="false" :submit-label="text.submit" @changed="proceed" />
-    </Stack>
+    </section>
   </main>
 </template>
-
-<style scoped>
-.forced__help {
-  color: var(--text-muted);
-}
-</style>

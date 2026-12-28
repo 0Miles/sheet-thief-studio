@@ -147,7 +147,7 @@ test("an Editor restores an older version in place: back on the score it is the 
 
   // The older one, the question answered: the score as it was then.
   await items.nth(1).locator("[data-restore]").click();
-  const question = editor.getByRole("dialog", { name: text.restore.title });
+  const question = editor.getByRole("alertdialog", { name: text.restore.title });
   await expect(question).toContainText(text.reasons.before_restore);
   await expect(question).toContainText("還沒同步到這裡的修改會保留下來");
   await question.getByRole("button", { name: text.restore.confirm }).click();
@@ -192,7 +192,7 @@ test("an Editor on a device that cannot be typed on restores in the Read view, a
   await toVersions(tablet, id);
   const items = tablet.locator("[data-version]");
   await items.last().locator("[data-restore]").click();
-  await tablet.getByRole("dialog", { name: text.restore.title }).getByRole("button", { name: text.restore.confirm }).click();
+  await tablet.getByRole("alertdialog", { name: text.restore.title }).getByRole("button", { name: text.restore.confirm }).click();
   await expect(tablet).toHaveURL(`/scores/${id}`);
   await expect.poll(async () => fretsOf(await scoreOf(tablet))).toEqual([4]);
   await expect(tablet.locator("main[data-view]")).toHaveAttribute("data-view", "read");
@@ -223,7 +223,7 @@ test("a bar only the restored version has stays when the restore is undone in th
   expect((await scoreOf(tablet)).bars).toHaveLength(bars.length - 1);
   await toVersions(tablet, id);
   await tablet.locator("[data-version]").last().locator("[data-restore]").click();
-  await tablet.getByRole("dialog", { name: text.restore.title }).getByRole("button", { name: text.restore.confirm }).click();
+  await tablet.getByRole("alertdialog", { name: text.restore.title }).getByRole("button", { name: text.restore.confirm }).click();
   await expect(tablet).toHaveURL(`/scores/${id}`);
   await expect.poll(async () => (await scoreOf(owner)).bars.length).toBe(bars.length);
 

@@ -17,11 +17,11 @@ test("served by the server, a score opens, is drawn and gets its sound, and so d
   // The panel of the parts, the question asked before a part is deleted, and the title bar's form.
   await page.locator("[data-toggle-parts]").click();
   const parts = page.locator("[data-part-panel]");
-  await parts.locator("[data-add-part]").getByLabel(strings.score.parts.preset).selectOption("drums");
+  await parts.locator("[data-add-part]").getByLabel(strings.score.parts.preset).selectOption({ label: strings.presets.drums });
   await parts.locator("[data-add-part]").getByRole("button", { name: strings.score.parts.add }).click();
   await expect(parts.locator("[data-part-row]")).toHaveCount(2);
   await parts.locator("[data-part-delete]").last().click();
-  const question = page.getByRole("dialog", { name: strings.score.parts.confirmDelete.title });
+  const question = page.getByRole("alertdialog", { name: strings.score.parts.confirmDelete.title });
   await expect(question).toBeVisible();
   await question.getByRole("button", { name: strings.score.parts.confirmDelete.cancel }).click();
   await expect(question).toBeHidden();

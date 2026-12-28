@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { expect, test } from "./test";
 
 import { strings } from "../src/strings";
-import { logIn, pageErrors, seedAccount } from "./pages";
+import { accountMenu, logIn, pageErrors, seedAccount } from "./pages";
 
 const text = strings.account;
 const CHOSEN = "e2e password of her own";
@@ -44,14 +44,15 @@ test("an account with a temporary password is held on /account/password until it
   await expect(page).toHaveURL("/account");
 
   await page.goto("/");
-  await page.getByRole("link", { name: NEWCOMER.displayName }).click();
+  await accountMenu(page).click();
+  await page.getByRole("menuitem", { name: strings.header.account }).click();
   await expect(page).toHaveURL("/account");
   await page.getByLabel(text.displayName.label).fill("  自己取的名稱  ");
   await page.getByRole("button", { name: text.displayName.save }).click();
   await expect(page.getByRole("status")).toHaveText(text.displayName.saved);
   await page.reload();
   await expect(page.getByLabel(text.displayName.label)).toHaveValue("自己取的名稱");
-  await expect(page.getByRole("link", { name: "自己取的名稱" })).toBeVisible();
+  await expect(accountMenu(page)).toHaveText("自己取的名稱");
 
   // The password she chose is the one that logs in now; logging out everywhere leaves this page too.
   await page.getByRole("button", { name: text.logoutAll.submit }).click();

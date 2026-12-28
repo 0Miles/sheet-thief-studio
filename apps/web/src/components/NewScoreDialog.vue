@@ -2,7 +2,9 @@
 // The dialog of a new score (docs/spec/commands.md, section 10): its title, its parts (presets,
 // each as many times as wanted, fretted ones with a tuning), its time signature and its tempo.
 // The server makes the content from what is chosen here; once made, the score opens.
-import { AppButton, AppModal, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
+import PlusIcon from "@master/icons-vue/native/16/soft/plus";
+import TrashIcon from "@master/icons-vue/native/16/soft/trash";
+import { AppModal, AppSelectField, AppTextField, Stack } from "@karyl-chan/ui";
 import { choicesWithinPartLimits, createdScore, type PartChoice } from "@studio/contracts";
 import {
   barSchema,
@@ -23,20 +25,22 @@ import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import { ApiError, postFor } from "../api";
+import { choices } from "../choices";
 import { errorText, strings } from "../strings";
 
 const props = defineProps<{ visible: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const text = strings.newScore;
-const TUNINGS = [...TUNING_OPTIONS, "custom"] as const;
-const DENOMINATORS = [...timeSigSchema.shape.denominator.values];
+const PRESETS = choices(PART_PRESET_IDS, (id) => strings.presets[id]);
+const TUNINGS = choices([...TUNING_OPTIONS, "custom"] as const, (tuning) => text.tunings[tuning]);
+const DENOMINATORS = choices([...timeSigSchema.shape.denominator.values], (unit) => text.beatUnits[unit]);
 /** The ranges of the schema (docs/spec/schema.md, section 3), for the fields of numbers. */
 const range = (schema: { minValue: number | null; maxValue: number | null }) => ({ min: schema.minValue ?? undefined, max: schema.maxValue ?? undefined });
 const BEATS = range(timeSigSchema.shape.numerator);
 const TEMPO = range(barSchema.shape.tempo.unwrap());
 /** Every MIDI pitch a string of a custom tuning can be set to, with its name. */
-const PITCHES = Array.from({ length: 128 }, (_, pitch) => ({ pitch, name: pitchName(pitch) }));
+const PITCHES = Array.from({ length: 128 }, (_, pitch) => ({ value: pitch, label: pitchName(pitch) }));
 
 /** One line of the parts: a preset, how many parts of it, and for fretted ones their tuning. */
 interface PartRow {
@@ -114,87 +118,58 @@ async function create(): Promise<void> {
 </script>
 
 <template>
-  <AppModal :visible="visible" :title="text.title" :close-label="text.close" @close="emit('close')">
-    <form @submit.prevent="create">
-      <Stack gap="4">
+  <AppModal size="lg" :visible="visible" :title="text.title" :close-label="text.close" @close="emit('close')">
+    <form id="new-score-dialog-form" @submit.prevent="create">
+      <Stack gap="md">
         <AppTextField v-model="title" :label="text.scoreTitle" name="title" :maxlength="MAX_TITLE" autofocus required />
-        <fieldset class="new-score__group">
-          <legend>{{ text.parts }}</legend>
-          <Stack gap="3">
-            <div v-for="row in rows" :key="row.key" class="new-score__row" data-part-row>
-              <Cluster gap="2" align="end">
-                <label class="native-label">
-                  <span>{{ text.preset }}</span>
-                  <select v-model="row.preset" name="preset" @change="choosePreset(row)">
-                    <option v-for="item in PART_PRESET_IDS" :key="item" :value="item">{{ strings.presets[item] }}</option>
-                  </select>
-                </label>
-                <AppTextField v-model.number="row.count" class="new-score__number" :label="text.count" type="number" name="count" :min="1" :max="MAX_PARTS" :step="1" required />
-                <label v-if="isFretted(row)" class="native-label">
-                  <span>{{ text.tuning }}</span>
-                  <select v-model="row.tuning" name="tuning">
-                    <option v-for="item in TUNINGS" :key="item" :value="item">{{ text.tunings[item] }}</option>
-                  </select>
-                </label>
-                <AppButton v-if="rows.length > 1" type="button" variant="ghost" size="sm" @click="rows = rows.filter((other) => other !== row)">{{ text.removePart }}</AppButton>
-              </Cluster>
-              <Cluster v-if="isFretted(row) && row.tuning === 'custom'" gap="2" class="new-score__strings">
-                <label v-for="(_, index) in row.custom" :key="index" class="native-label">
-                  <span>{{ text.string(index + 1) }}</span>
-                  <select v-model.number="row.custom[index]" :name="`string-${index + 1}`">
-                    <option v-for="{ pitch, name } in PITCHES" :key="pitch" :value="pitch">{{ name }}</option>
-                  </select>
-                </label>
-              </Cluster>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">{{ text.parts }}</legend>
+          <div v-for="row in rows" :key="row.key" class="well new-score__row" data-part-row>
+            <div class="field-row">
+              <div class="new-score__preset"><AppSelectField v-model="row.preset" name="preset" :label="text.preset" :options="PRESETS" @update:model-value="choosePreset(row)" /></div>
+              <AppTextField v-model.number="row.count" class="new-score__number" :label="text.count" type="number" name="count" :min="1" :max="MAX_PARTS" :step="1" required />
+              <AppSelectField v-if="isFretted(row)" v-model="row.tuning" name="tuning" :label="text.tuning" :options="TUNINGS" />
+              <button v-if="rows.length > 1" type="button" class="btn btn-quiet btn-square" :aria-label="text.removePart" :title="text.removePart" @click="rows = rows.filter((other) => other !== row)"><TrashIcon class="icon" aria-hidden="true" /></button>
             </div>
-            <div>
-              <AppButton type="button" variant="ghost" size="sm" @click="rows.push(newRow())">{{ text.addPart }}</AppButton>
+            <div v-if="isFretted(row) && row.tuning === 'custom'" class="field-row">
+              <AppSelectField v-for="(_, index) in row.custom" :key="index" v-model="row.custom[index]!" :name="`string-${index + 1}`" :label="text.string(index + 1)" :options="PITCHES" />
             </div>
-            <p v-if="tooMany" class="new-score__error" role="alert">{{ text.tooManyParts }}</p>
-          </Stack>
+          </div>
+          <div>
+            <button type="button" class="btn btn-sm" @click="rows.push(newRow())"><PlusIcon class="icon" aria-hidden="true" />{{ text.addPart }}</button>
+          </div>
+          <div v-if="tooMany" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ text.tooManyParts }}</p></div></div>
         </fieldset>
-        <Cluster gap="2" align="end">
+        <div class="field-row">
           <AppTextField v-model.number="numerator" class="new-score__number" :label="text.beats" type="number" name="numerator" :min="BEATS.min" :max="BEATS.max" :step="1" required />
-          <label class="native-label">
-            <span>{{ text.beatUnit }}</span>
-            <select v-model.number="denominator" name="denominator">
-              <option v-for="item in DENOMINATORS" :key="item" :value="item">{{ text.beatUnits[item] }}</option>
-            </select>
-          </label>
+          <AppSelectField v-model="denominator" name="denominator" :label="text.beatUnit" :options="DENOMINATORS" />
           <AppTextField v-model.number="tempo" class="new-score__tempo" :label="text.tempo" type="number" name="tempo" :min="TEMPO.min" :max="TEMPO.max" step="any" required />
-        </Cluster>
-        <p v-if="error" class="new-score__error" role="alert">{{ error }}</p>
-        <Cluster gap="2" justify="end">
-          <AppButton type="button" variant="ghost" @click="emit('close')">{{ text.cancel }}</AppButton>
-          <AppButton type="submit" variant="primary" :loading="sending" :disabled="tooMany">{{ text.create }}</AppButton>
-        </Cluster>
+        </div>
+        <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
       </Stack>
     </form>
+    <template #footer>
+      <button type="button" class="btn" @click="emit('close')">{{ text.cancel }}</button>
+      <button type="submit" form="new-score-dialog-form" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending || tooMany"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.create }}</button>
+    </template>
   </AppModal>
 </template>
 
 <style scoped>
-.new-score__group {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  margin: 0;
-  padding: var(--space-3) var(--space-4) var(--space-4);
+.new-score__row {
+  display: grid;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
 }
-.new-score__row + .new-score__row {
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-3);
-}
-.new-score__strings {
-  margin-top: var(--space-2);
+.new-score__preset {
+  flex: 1;
+  min-width: 9rem;
 }
 .new-score__number {
-  width: 6rem;
+  width: 5.5rem;
 }
 .new-score__tempo {
-  width: 14rem;
-}
-.new-score__error {
-  color: var(--danger);
-  margin: 0;
+  flex: 1;
+  min-width: 9rem;
 }
 </style>

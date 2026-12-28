@@ -8,7 +8,7 @@ import { type BrowserContextOptions, expect, type Page, test } from "./test";
 import { overlaps } from "../src/overlay";
 import { strings } from "../src/strings";
 import { ADMIN, EDITOR } from "./environment";
-import { boxOnWords, cursorOf, drawn, loggedIn, markSelected, middleOf, pageErrors, press, readOnlyLink, scoreOf, seedMarks, seedScore, soundReady, wordsDrawn } from "./pages";
+import { boxOnWords, chooseInSheet, chosen, cursorOf, drawn, loggedIn, markSelected, middleOf, pageErrors, press, readOnlyLink, scoreOf, seedMarks, seedScore, soundReady, wordsDrawn } from "./pages";
 
 const text = strings.score;
 
@@ -91,14 +91,14 @@ test("on a phone a member sees one part at a time; the part chosen is shown agai
   await expect.poll(() => namesDrawn(page, names)).toEqual([first!.name]);
   await expect(page.locator("[data-cursor]")).toHaveCount(0);
 
-  await page.locator("[data-part-switcher]").selectOption({ label: second!.name });
+  await chooseInSheet(page, page.locator("[data-part-switcher]"), second!.name);
   await expect(partsShown(page)).toHaveAttribute("data-parts", second!.id);
   await expect.poll(() => namesDrawn(page, names)).toEqual([second!.name]);
 
   // Opened again: the page loads anew.
   await openToRead(page, `/scores/${id}`);
   await expect(partsShown(page)).toHaveAttribute("data-parts", second!.id);
-  await expect(page.locator("[data-part-switcher]")).toHaveValue(second!.id);
+  await expect(page.locator("[data-part-switcher]")).toHaveText(second!.name);
   await expect.poll(() => namesDrawn(page, names)).toEqual([second!.name]);
   expect(errors).toEqual([]);
 });
@@ -206,7 +206,7 @@ test("a part hidden and a zoom chosen in the edit view are kept after a reload, 
   await expect(partsShown(page)).toHaveAttribute("data-parts", `${first!.id},${third!.id}`);
   await page.getByText(text.display.parts).click();
   await expect(page.getByRole("checkbox", { name: second!.name })).not.toBeChecked();
-  await expect(page.getByLabel(text.display.zoom)).toHaveValue("1.5");
+  await expect(chosen(page.getByLabel(text.display.zoom))).toHaveText(text.display.scale(1.5));
   expect(await cursorHeight()).toBeCloseTo(before * 1.5, 0);
   expect(await namesDrawn(page, names)).toEqual([first!.name, third!.name]);
 
@@ -217,7 +217,7 @@ test("a part hidden and a zoom chosen in the edit view are kept after a reload, 
   await expect(page.locator("main")).toHaveAttribute("data-view", "read");
   await expect(partsShown(page)).toHaveAttribute("data-parts", `${first!.id},${third!.id}`);
   await expect.poll(() => namesDrawn(page, names)).toEqual([first!.name, third!.name]);
-  await expect(page.getByLabel(text.display.zoom)).toHaveValue("1.5");
+  await expect(chosen(page.getByLabel(text.display.zoom))).toHaveText(text.display.scale(1.5));
   const systemHeight = async () => (await page.locator("[data-playhead]").boundingBox())!.height;
   const zoomed = await systemHeight();
   await page.getByLabel(text.display.zoom).selectOption({ label: text.display.scale(1) });
@@ -282,13 +282,14 @@ test("on a phone a tap on a mark puts a box round it and says its name, through 
   // A tap beside every mark ends it; so does another part, for a mark of this one.
   await tapWords(page, "Am", true);
   await expect(markName(page)).toHaveText("拍點文字");
-  const { x, y } = (await page.locator("[data-ready]").boundingBox())!;
+  // In the margin of what is in view: the page is scrolled to the mark.
+  const { x, y } = (await page.locator("[data-scroller]").boundingBox())!;
   await page.touchscreen.tap(x + 3, y + 3);
   await expect(markName(page)).toHaveCount(0);
   expect(await markSelected(page)).toBeNull();
   await tapWords(page, "Am", true);
   await expect(markName(page)).toHaveText("拍點文字");
-  await page.locator("[data-part-switcher]").selectOption({ label: "Voice" });
+  await chooseInSheet(page, page.locator("[data-part-switcher]"), "Voice");
   await expect(markName(page)).toHaveCount(0);
   expect(await markSelected(page)).toBeNull();
   expect(await scoreOf(page)).toEqual(before);

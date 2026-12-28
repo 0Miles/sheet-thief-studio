@@ -2,7 +2,7 @@
 // A part of the palette or of the properties panel under its name, folded away by a press on it:
 // a native disclosure, which the browser's own search opens too. The pointer does not take the focus
 // from the score: folded or opened, the keys go on typing.
-import { Icon } from "../icons";
+import ChevronDownIcon from "@master/icons-vue/native/16/soft/chevron-down";
 
 defineProps<{ title: string }>();
 const open = defineModel<boolean>("open", { required: true });
@@ -16,8 +16,8 @@ function onToggle(event: Event): void {
 <template>
   <details class="panel-section" :open="open" @toggle="onToggle">
     <summary class="panel-section__title" @mousedown.prevent>
-      <Icon class="panel-section__mark" icon="material-symbols:expand-more-rounded" aria-hidden="true" />
       {{ title }}
+      <ChevronDownIcon class="icon panel-section__mark" aria-hidden="true" />
     </summary>
     <div class="panel-section__body"><slot /></div>
   </details>
@@ -25,16 +25,16 @@ function onToggle(event: Event): void {
 
 <style scoped>
 .panel-section {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--color-line-divider);
 }
 .panel-section__title {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  min-height: 2rem;
-  padding-inline: var(--space-2);
-  color: var(--text-strong);
-  font-size: 0.8125rem;
+  justify-content: space-between;
+  min-height: 2.25rem;
+  padding-inline: var(--spacing-md);
+  color: var(--color-text-strong);
+  font-size: var(--font-size-secondary);
   font-weight: 600;
   list-style: none;
   cursor: pointer;
@@ -46,28 +46,27 @@ function onToggle(event: Event): void {
 }
 /* Inside its row: the panel around it cuts off what stands out. */
 .panel-section__title:focus-visible {
+  outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
 .panel-section__mark {
   flex: none;
-  color: var(--text-muted);
-  font-size: 1.125rem;
-  rotate: -90deg;
+  color: var(--color-text-muted);
 }
 .panel-section[open] .panel-section__mark {
-  rotate: 0deg;
+  rotate: 180deg;
 }
 .panel-section__body {
-  padding: 0 var(--space-3) var(--space-3);
+  padding: 0 var(--spacing-md) var(--spacing-md);
 }
 @media (hover: hover) {
   .panel-section__title:hover {
-    background: var(--bg-surface-2);
+    background: var(--color-surface-inset);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
   .panel-section__mark {
-    transition: rotate var(--transition-base);
+    transition: rotate var(--duration-quick);
   }
 }
 </style>

@@ -75,7 +75,7 @@ test("on a voice, Ctrl+Alt+2 then A writes the note in 0:1; with the clef change
   const panel = page.locator("[data-part-panel]");
   await panel.locator(`[data-part-row][data-part-id="${voice}"] [data-part-edit]`).click();
   const clef = panel.locator("[data-part-properties] [data-part-clef]");
-  await clef.getByLabel(strings.score.parts.clef(1)).selectOption("treble-8vb");
+  await clef.getByLabel(strings.score.parts.clef(1)).selectOption({ label: strings.score.parts.clefs["treble-8vb"] });
   await clef.getByRole("button", { name: strings.score.parts.apply }).click();
   await expect.poll(async () => (await scoreOf(page)).parts[1]!.staves).toEqual([{ clef: "treble-8vb" }]);
   await drawn(page);

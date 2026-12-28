@@ -3,7 +3,6 @@
 // (docs/spec/commands.md, 7.3): each that changed is one command of the session, the page's. The
 // title is 1 to 100 characters, the artist up to 100, none when left empty.
 // Enter applies (the form's submit); Esc cancels, matched by the keymap's platform layer.
-import { AppButton } from "@karyl-chan/ui";
 import { type KeyPlatform, textEntryEffectOf } from "@studio/score-editor";
 import { MAX_TITLE } from "@studio/score-model";
 import { nextTick, onMounted, ref } from "vue";
@@ -39,25 +38,16 @@ onMounted(() =>
 </script>
 
 <template>
-  <form class="title-editor" data-title-form :aria-label="text.editTitle" @submit.prevent="apply" @keydown="onKey">
-    <label class="native-label">
+  <form class="field-row" data-title-form :aria-label="text.editTitle" @submit.prevent="apply" @keydown="onKey">
+    <label class="field">
       <span>{{ text.title }}</span>
-      <input ref="first" v-model="title" class="native-input" type="text" name="title" :maxlength="MAX_TITLE" required />
+      <input ref="first" v-model="title" class="input input-sm" type="text" name="title" :maxlength="MAX_TITLE" required />
     </label>
-    <label class="native-label">
+    <label class="field">
       <span>{{ text.artist }}</span>
-      <input v-model="artist" class="native-input" type="text" name="artist" :maxlength="MAX_TITLE" :placeholder="text.artistHelp" />
+      <input v-model="artist" class="input input-sm" type="text" name="artist" :maxlength="MAX_TITLE" :placeholder="text.artistHelp" />
     </label>
-    <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
-    <AppButton type="button" variant="ghost" size="sm" @click="emit('cancel')">{{ text.cancel }}</AppButton>
+    <button type="submit" class="btn btn-primary btn-sm">{{ text.apply }}</button>
+    <button type="button" class="btn btn-quiet btn-sm" @click="emit('cancel')">{{ text.cancel }}</button>
   </form>
 </template>
-
-<style scoped>
-.title-editor {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-2);
-}
-</style>
