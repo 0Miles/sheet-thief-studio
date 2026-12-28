@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { AppButton, Cluster, Spacer } from "@karyl-chan/ui";
+// The bar at the top of every page: the app's name, the pages one goes between, and the account's
+// menu. On a phone, where the bar has no room for the pages, they are in the menu too.
+import ChevronDownIcon from "@master/icons-vue/native/16/soft/chevron-down";
+import { AppMenu, useBreakpoint } from "@karyl-chan/ui";
 import { ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 
@@ -8,9 +11,12 @@ import { useSessionStore } from "../stores/session";
 
 const session = useSessionStore();
 const router = useRouter();
+const { isMobile } = useBreakpoint();
 const leaving = ref(false);
+const text = strings.header;
 
 async function logout(): Promise<void> {
+  if (leaving.value) return;
   leaving.value = true;
   try {
     await session.logout();
@@ -22,50 +28,55 @@ async function logout(): Promise<void> {
 </script>
 
 <template>
-  <header class="app-header">
-    <Cluster gap="3" align="center">
-      <RouterLink class="app-header__name" to="/">{{ strings.app.name }}</RouterLink>
-      <Spacer />
-      <!-- Nobody to log out on a page open without logging in (a guest's). -->
-      <template v-if="session.me">
-        <!-- No way to /account while the password must be changed first. -->
-        <span v-if="session.me.mustChangePassword" class="app-header__account">{{ session.me.displayName }}</span>
-        <template v-else>
-          <RouterLink v-if="session.me.isAdmin" class="app-header__account" :to="{ name: 'admin' }">{{ strings.header.admin }}</RouterLink>
-          <RouterLink class="app-header__account" :to="{ name: 'account' }" :title="strings.header.account">{{ session.me.displayName }}</RouterLink>
+  <header class="navbar navbar-pane app-header">
+    <RouterLink class="navbar-brand" to="/">{{ strings.app.name }}</RouterLink>
+    <!-- Nobody's pages on one open without logging in (a guest's); none to go to while the password must be changed first. -->
+    <nav v-if="session.me && !session.me.mustChangePassword" class="navbar-nav" :aria-label="text.pages">
+      <RouterLink class="navbar-link" :to="{ name: 'home' }">{{ strings.home.title }}</RouterLink>
+      <RouterLink class="navbar-link" :to="{ name: 'phrases' }">{{ strings.home.phrases }}</RouterLink>
+      <RouterLink v-if="session.me.isAdmin" class="navbar-link" :to="{ name: 'admin' }">{{ text.admin }}</RouterLink>
+    </nav>
+    <div v-if="session.me" class="navbar-end">
+      <AppMenu :drawer-title="session.me.displayName" data-account-menu>
+        <template #trigger>
+          <button type="button" class="btn btn-quiet btn-sm" data-account :aria-busy="leaving || undefined">
+            <span class="app-header__account">{{ session.me.displayName }}</span>
+            <ChevronDownIcon class="icon" aria-hidden="true" />
+          </button>
         </template>
-        <AppButton variant="ghost" size="sm" :loading="leaving" @click="logout">{{ strings.header.logout }}</AppButton>
-      </template>
-    </Cluster>
+        <template v-if="!session.me.mustChangePassword">
+          <template v-if="isMobile">
+            <RouterLink class="menu-item" role="menuitem" :to="{ name: 'home' }">{{ strings.home.title }}</RouterLink>
+            <RouterLink class="menu-item" role="menuitem" :to="{ name: 'phrases' }">{{ strings.home.phrases }}</RouterLink>
+            <RouterLink v-if="session.me.isAdmin" class="menu-item" role="menuitem" :to="{ name: 'admin' }">{{ text.admin }}</RouterLink>
+            <hr class="menu-separator" />
+          </template>
+          <RouterLink class="menu-item" role="menuitem" :to="{ name: 'account' }">{{ text.account }}</RouterLink>
+        </template>
+        <button type="button" class="menu-item" role="menuitem" @click="logout">{{ text.logout }}</button>
+      </AppMenu>
+    </div>
   </header>
 </template>
 
 <style scoped>
 .app-header {
-  padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-surface);
+  --navbar-height: var(--studio-header);
 }
-.app-header__name {
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text-strong);
-  text-decoration: none;
-  white-space: nowrap;
+/* A long name is cut off, not the bar's other end, however narrow the screen. */
+.app-header .navbar-end {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.app-header [data-account] {
+  flex-shrink: 1;
+  min-width: 0;
 }
 .app-header__account {
-  color: var(--text-muted);
-  font-size: 0.875rem;
-  text-decoration: none;
+  max-width: 12rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-}
-a.app-header__account:hover {
-  color: var(--text);
-  text-decoration: underline;
-}
-@media (max-width: 767px) {
-  .app-header {
-    padding: var(--space-2) var(--space-4);
-  }
 }
 </style>

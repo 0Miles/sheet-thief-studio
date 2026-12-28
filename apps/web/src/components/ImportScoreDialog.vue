@@ -3,7 +3,7 @@
 // in the browser, by score-render (alphaTab, loaded only once a file is chosen); what it could not
 // convert is listed in the import report before anything is made. Once confirmed, the server
 // makes the score from the `ScoreJSON` read, and it opens.
-import { AppButton, AppModal, Cluster, Stack } from "@karyl-chan/ui";
+import { AppModal, Stack } from "@karyl-chan/ui";
 import { createdScore } from "@studio/contracts";
 import { MAX_IMPORT_FILE_BYTES, type ScoreJSON } from "@studio/score-model";
 import type { ImportReportItem } from "@studio/score-render";
@@ -77,65 +77,54 @@ async function create(): Promise<void> {
 
 <template>
   <AppModal :visible="file !== null" :title="text.title" :close-label="text.close" @close="emit('close')">
-    <Stack gap="4" class="import-score">
-      <p v-if="reading.state === 'reading'" class="import-score__muted" role="status">{{ text.reading(file?.name ?? "") }}</p>
-      <p v-else-if="reading.state === 'failed'" class="import-score__error" role="alert">{{ reading.message }}</p>
+    <Stack gap="md">
+      <p v-if="reading.state === 'reading'" class="waiting" role="status"><span class="spinner" aria-hidden="true"></span>{{ text.reading(file?.name ?? "") }}</p>
+      <div v-else-if="reading.state === 'failed'" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ reading.message }}</p></div></div>
       <template v-else-if="ready">
         <div>
           <p class="import-score__title">{{ ready.score.title }}</p>
-          <p v-if="ready.score.artist" class="import-score__muted">{{ ready.score.artist }}</p>
-          <p class="import-score__muted" data-import-summary>{{ text.summary(ready.score.parts.length, ready.score.bars.length) }}</p>
+          <p v-if="ready.score.artist" class="quiet">{{ ready.score.artist }}</p>
+          <p class="quiet" data-import-summary>{{ text.summary(ready.score.parts.length, ready.score.bars.length) }}</p>
         </div>
         <section :aria-label="text.reportTitle">
-          <h3 class="import-score__heading">{{ text.reportTitle }}</h3>
-          <p v-if="ready.report.length === 0" class="import-score__muted">{{ text.nothingLost }}</p>
+          <h3 class="heading heading-xs">{{ text.reportTitle }}</h3>
+          <p v-if="ready.report.length === 0" class="quiet">{{ text.nothingLost }}</p>
           <template v-else>
-            <p class="import-score__muted">{{ text.reportHelp }}</p>
-            <ul class="import-score__report" data-import-report>
+            <p class="quiet">{{ text.reportHelp }}</p>
+            <ul class="well import-score__report" data-import-report>
               <li v-for="item in ready.report" :key="item.loss" :data-loss="item.loss">
                 <span>{{ text.losses[item.loss] }}</span>
-                <span class="import-score__muted">{{ text.times(item.count, item.bars) }}</span>
+                <span class="quiet">{{ text.times(item.count, item.bars) }}</span>
               </li>
             </ul>
           </template>
         </section>
       </template>
-      <p v-if="error" class="import-score__error" role="alert">{{ error }}</p>
-      <Cluster gap="2" justify="end">
-        <AppButton type="button" variant="ghost" @click="emit('close')">{{ reading.state === "failed" ? text.close : text.cancel }}</AppButton>
-        <AppButton v-if="reading.state !== 'failed'" type="button" variant="primary" :loading="sending" :disabled="ready === null" @click="create">{{ text.create }}</AppButton>
-      </Cluster>
+      <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
     </Stack>
+    <template #footer>
+      <button type="button" class="btn" @click="emit('close')">{{ reading.state === "failed" ? text.close : text.cancel }}</button>
+      <button type="button" class="btn btn-primary" v-if="reading.state !== 'failed'" @click="create" :aria-busy="sending || undefined" :disabled="sending || (ready === null)"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.create }}</button>
+    </template>
   </AppModal>
 </template>
 
 <style scoped>
-.import-score p {
-  margin: 0;
-}
 .import-score__title {
-  font-weight: 600;
-}
-.import-score__heading {
-  font-size: 1rem;
-  margin: 0 0 var(--space-1);
+  color: var(--color-text-strong);
+  font-size: var(--font-size-title);
+  overflow-wrap: anywhere;
 }
 .import-score__report {
-  margin: var(--space-2) 0 0;
-  padding-left: 1.25rem;
   display: grid;
-  gap: var(--space-1);
+  gap: var(--spacing-2xs);
+  margin-top: var(--spacing-xs);
+  padding: var(--spacing-sm);
 }
 .import-score__report li {
   overflow-wrap: anywhere;
 }
 .import-score__report li span + span {
-  margin-left: var(--space-2);
-}
-.import-score__muted {
-  color: var(--text-muted);
-}
-.import-score__error {
-  color: var(--danger);
+  margin-inline-start: var(--spacing-xs);
 }
 </style>

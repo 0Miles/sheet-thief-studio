@@ -5,7 +5,8 @@
 // merged. Leaving the page sends what is left at once; what cannot be saved is asked about first.
 // On a device that cannot be typed on (`canType`), the phrase is only drawn and played, and
 // nothing is ever saved.
-import { AppButton, AppConfirmDialog, AppModal, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
+import ArrowLeftIcon from "@master/icons-vue/native/16/soft/arrow-left";
+import { AppConfirmDialog, AppModal, AppTextField, Stack } from "@karyl-chan/ui";
 import { phraseDetails, type PhraseDetails, phraseLimits } from "@studio/contracts";
 import type { BarsFragment } from "@studio/score-model";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
@@ -180,46 +181,50 @@ onBeforeUnmount(() => {
     <AppHeader />
     <PhraseEditor ref="editor" :fragment="fragment" :editable="editable" :desktop-only="text.desktopOnly" @change="onChange">
       <template #lead>
-        <RouterLink class="page-back" :to="{ name: 'phrases' }">{{ text.library }}</RouterLink>
-        <h1 class="phrase__title" data-title>{{ name ?? (loadError ? strings.unknownError : strings.loading) }}</h1>
-        <AppButton v-if="editable && name !== null" variant="ghost" size="sm" data-rename @click="openDialog('rename')">{{ text.rename }}</AppButton>
-        <span v-if="editable && name !== null" class="phrase__save" :data-save="saveState">{{ text.save[saveState] }}</span>
+        <RouterLink class="btn btn-quiet btn-sm btn-hang-start" :to="{ name: 'phrases' }"><ArrowLeftIcon class="icon" aria-hidden="true" />{{ text.library }}</RouterLink>
+        <h1 class="editor-bar__title" data-title>{{ name ?? (loadError ? strings.unknownError : strings.loading) }}</h1>
+        <button v-if="editable && name !== null" type="button" class="btn btn-quiet btn-sm" data-rename @click="openDialog('rename')">{{ text.rename }}</button>
+        <span v-if="editable && name !== null" class="quiet" :data-save="saveState">{{ text.save[saveState] }}</span>
       </template>
       <template #banners>
-        <p v-if="loadError" class="phrase__error" role="alert">{{ loadError }}</p>
-        <div v-if="saveState === 'conflict'" class="phrase__banner" role="alert" data-conflict>
-          <span>{{ errorText("revision_conflict") }}</span>
-          <AppButton variant="ghost" size="sm" data-reload @click="emit('reload')">{{ text.reload }}</AppButton>
-          <AppButton variant="primary" size="sm" data-save-as-new @click="openDialog('saveAsNew')">{{ text.saveAsNew }}</AppButton>
+        <p v-if="loadError" class="banner banner-danger" role="alert"><span class="banner-content">{{ loadError }}</span></p>
+        <div v-if="saveState === 'conflict'" class="banner banner-danger" role="alert" data-conflict>
+          <div class="banner-content">
+            <span>{{ errorText("revision_conflict") }}</span>
+            <button type="button" class="btn btn-xs" data-reload @click="emit('reload')">{{ text.reload }}</button>
+            <button type="button" class="btn btn-primary btn-xs" data-save-as-new @click="openDialog('saveAsNew')">{{ text.saveAsNew }}</button>
+          </div>
         </div>
-        <div v-if="saveProblem" class="phrase__banner" role="alert" :data-save-problem="saveState">
-          <span>{{ saveProblem }}</span>
-          <AppButton v-if="canRetry" variant="ghost" size="sm" data-save-retry @click="retrySave">{{ text.retry }}</AppButton>
+        <div v-if="saveProblem" class="banner banner-danger" role="alert" :data-save-problem="saveState">
+          <div class="banner-content">
+            <span>{{ saveProblem }}</span>
+            <button v-if="canRetry" type="button" class="btn btn-xs" data-save-retry @click="retrySave">{{ text.retry }}</button>
+          </div>
         </div>
       </template>
       <template v-if="editable">
         <AppModal :visible="dialog === 'rename'" :title="strings.renamePhrase.title" :close-label="strings.renamePhrase.close" @close="closeDialog">
-          <form @submit.prevent="rename">
-            <Stack gap="4">
+          <form id="phrase-view-form" @submit.prevent="rename">
+            <Stack gap="md">
               <AppTextField v-model="dialogName" :label="strings.renamePhrase.name" name="name" :maxlength="phraseLimits.name.max" autofocus required />
-              <Cluster gap="2" justify="end">
-                <AppButton type="button" variant="ghost" @click="closeDialog">{{ strings.renamePhrase.cancel }}</AppButton>
-                <AppButton type="submit" variant="primary">{{ strings.renamePhrase.save }}</AppButton>
-              </Cluster>
             </Stack>
           </form>
+          <template #footer>
+            <button type="button" class="btn" @click="closeDialog">{{ strings.renamePhrase.cancel }}</button>
+            <button type="submit" form="phrase-view-form" class="btn btn-primary">{{ strings.renamePhrase.save }}</button>
+          </template>
         </AppModal>
         <AppModal :visible="dialog === 'saveAsNew'" :title="strings.saveAsNewPhrase.title" :close-label="strings.saveAsNewPhrase.close" @close="closeDialog">
-          <form @submit.prevent="saveAsNew">
-            <Stack gap="4">
+          <form id="phrase-view-form-2" @submit.prevent="saveAsNew">
+            <Stack gap="md">
               <AppTextField v-model="dialogName" :label="strings.saveAsNewPhrase.name" name="name" :maxlength="phraseLimits.name.max" autofocus required />
-              <p v-if="dialogError" class="phrase__error" role="alert">{{ dialogError }}</p>
-              <Cluster gap="2" justify="end">
-                <AppButton type="button" variant="ghost" @click="closeDialog">{{ strings.saveAsNewPhrase.cancel }}</AppButton>
-                <AppButton type="submit" variant="primary" :loading="sending">{{ strings.saveAsNewPhrase.save }}</AppButton>
-              </Cluster>
+              <div v-if="dialogError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ dialogError }}</p></div></div>
             </Stack>
           </form>
+          <template #footer>
+            <button type="button" class="btn" @click="closeDialog">{{ strings.saveAsNewPhrase.cancel }}</button>
+            <button type="submit" form="phrase-view-form-2" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ strings.saveAsNewPhrase.save }}</button>
+          </template>
         </AppModal>
         <AppConfirmDialog
           :visible="leaving !== null"
@@ -237,33 +242,3 @@ onBeforeUnmount(() => {
     </PhraseEditor>
   </template>
 </template>
-
-<style scoped>
-.phrase__title {
-  margin: 0;
-  font-size: 1.25rem;
-  overflow-wrap: anywhere;
-}
-.phrase__save {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.875rem;
-}
-.phrase__error {
-  margin: var(--space-4) var(--space-5);
-  color: var(--danger);
-}
-/* Above the phrase, never over it. */
-.phrase__banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--danger);
-  font-size: 0.875rem;
-}
-</style>

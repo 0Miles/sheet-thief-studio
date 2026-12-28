@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // "存成樂句" (docs/spec/phrases.md, section 3): the bars selected in a score, as they were when the
 // member asked, go to their own library under a name they may change first (`POST /api/phrases`).
-import { AppButton, AppModal, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
+import { AppModal, AppTextField, Stack } from "@karyl-chan/ui";
 import { phraseLimits } from "@studio/contracts";
 import { ref, watch } from "vue";
 
@@ -52,22 +52,15 @@ async function save(): Promise<void> {
 
 <template>
   <AppModal :visible="saving !== null" :title="text.open" :close-label="text.close" @close="close">
-    <form @submit.prevent="save">
-      <Stack gap="4">
+    <form id="save-phrase-dialog-form" @submit.prevent="save">
+      <Stack gap="md">
         <AppTextField v-model="name" :label="text.name" name="name" :maxlength="phraseLimits.name.max" autofocus required />
-        <p v-if="error" class="save-phrase__error" role="alert">{{ error }}</p>
-        <Cluster gap="2" justify="end">
-          <AppButton type="button" variant="ghost" @click="close">{{ text.cancel }}</AppButton>
-          <AppButton type="submit" variant="primary" :loading="sending">{{ text.save }}</AppButton>
-        </Cluster>
+        <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
       </Stack>
     </form>
+    <template #footer>
+      <button type="button" class="btn" @click="close">{{ text.cancel }}</button>
+      <button type="submit" form="save-phrase-dialog-form" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.save }}</button>
+    </template>
   </AppModal>
 </template>
-
-<style scoped>
-.save-phrase__error {
-  margin: 0;
-  color: var(--danger);
-}
-</style>

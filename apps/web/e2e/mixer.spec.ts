@@ -6,7 +6,7 @@ import { expect, type Page, test } from "./test";
 
 import { strings } from "../src/strings";
 import { ADMIN, EDITOR } from "./environment";
-import { barsShown, loggedIn, oneAfterAnother, openToPlay, pageErrors, recordBarsShown, scoreOf, seedScore, untilShown } from "./pages";
+import { barsShown, chosen, loggedIn, oneAfterAnother, openToPlay, pageErrors, recordBarsShown, scoreOf, seedScore, untilShown } from "./pages";
 
 const text = strings.score;
 
@@ -52,10 +52,10 @@ test("every setting is kept after a reload; the mix and the speed for this score
   await expect(mixer.getByLabel(text.mixer.soloOf(guitar!.name))).toBeChecked();
   await expect(mixer.getByLabel(text.mixer.volumeOf(guitar!.name))).toHaveValue("0.5");
   await expect(mixer.getByLabel(text.mixer.volumeOf(bass!.name))).toHaveValue("1");
-  await expect(mixer.getByLabel(text.mixer.speed)).toHaveValue("0.75");
+  await expect(chosen(mixer.getByLabel(text.mixer.speed))).toHaveText(text.mixer.percent(0.75));
   await expect(mixer.getByLabel(text.mixer.metronome)).toBeChecked();
   await expect(mixer.getByLabel(text.mixer.countIn)).toBeChecked();
-  await expect(mixer.getByLabel(text.mixer.whilePlaying)).toHaveValue("b");
+  await expect(chosen(mixer.getByLabel(text.mixer.whilePlaying))).toHaveText(text.mixer.modes.b);
   // And the player plays with them, not only the panel showing them.
   expect(await playerSettings(page)).toEqual({
     speed: 0.75,
@@ -72,9 +72,9 @@ test("every setting is kept after a reload; the mix and the speed for this score
   await expect(mixer.getByLabel(text.mixer.muteOf(otherBass!.name))).not.toBeChecked();
   await expect(mixer.getByLabel(text.mixer.soloOf(otherGuitar!.name))).not.toBeChecked();
   await expect(mixer.getByLabel(text.mixer.volumeOf(otherGuitar!.name))).toHaveValue("1");
-  await expect(mixer.getByLabel(text.mixer.speed)).toHaveValue("1");
+  await expect(chosen(mixer.getByLabel(text.mixer.speed))).toHaveText(text.mixer.percent(1));
   await expect(mixer.getByLabel(text.mixer.metronome)).toBeChecked();
-  await expect(mixer.getByLabel(text.mixer.whilePlaying)).toHaveValue("b");
+  await expect(chosen(mixer.getByLabel(text.mixer.whilePlaying))).toHaveText(text.mixer.modes.b);
   expect(await playerSettings(page)).toEqual({ speed: 1, metronome: true, countIn: true, loop: null, parts: {} });
   expect(errors).toEqual([]);
 });

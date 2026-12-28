@@ -455,3 +455,13 @@ export async function boxOnWords(page: Page, words: string): Promise<void> {
   const { x, y, width, height } = boxes[0]!;
   expect(at.x > x && at.x < x + width && at.y > y && at.y < y + height, `${JSON.stringify(boxes[0])} on ${JSON.stringify(at)}`).toBe(true);
 }
+
+/** What a select shows chosen: its value is the place of the option, not what it stands for. */
+export const chosen = (select: Locator) => select.locator("option:checked");
+/** Choose in a select on a phone, where it is a button that opens a sheet of the options. */
+export async function chooseInSheet(page: Page, button: Locator, label: string): Promise<void> {
+  await button.click();
+  await page.getByRole("option", { name: label, exact: true }).click();
+}
+/** The member's own menu at the end of the header. */
+export const accountMenu = (page: Page) => page.locator("[data-account]");

@@ -8,7 +8,8 @@
 // asks first.
 // On a device that cannot be typed on (`canType`), everything is shown and the result plays, but
 // nothing changes it: no saving, no discarding, no tuning chosen (left for a computer).
-import { AppButton, AppConfirmDialog, AppModal, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
+import ArrowLeftIcon from "@master/icons-vue/native/16/soft/arrow-left";
+import { AppConfirmDialog, AppModal, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
 import { type RecognitionDetails, recognitionDetails, phraseLimits, savedRecognition } from "@studio/contracts";
 import type { BarsFragment } from "@studio/score-model";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -171,50 +172,54 @@ onBeforeUnmount(() => {
     <AppHeader />
     <PhraseEditor ref="editor" :fragment="fragment" :editable="editable" :desktop-only="text.desktopOnly" :aside-width="ASIDE_WIDTH" :data-status="details?.status ?? 'loading'" @change="onChange">
       <template #lead>
-        <RouterLink class="page-back" :to="{ name: 'phrases' }">{{ text.library }}</RouterLink>
-        <h1 class="review__title">{{ text.title }}</h1>
-        <span v-if="editable && edited" class="review__muted" data-edited>{{ text.edited }}</span>
+        <RouterLink class="btn btn-quiet btn-sm btn-hang-start" :to="{ name: 'phrases' }"><ArrowLeftIcon class="icon" aria-hidden="true" />{{ text.library }}</RouterLink>
+        <h1 class="editor-bar__title">{{ text.title }}</h1>
+        <span v-if="editable && edited" class="quiet" data-edited>{{ text.edited }}</span>
       </template>
       <template #trail>
-        <Cluster v-if="editable && details !== null && details.status !== 'running'" gap="2" :wrap="false">
-          <AppButton v-if="details.status === 'succeeded'" variant="primary" size="sm" data-save-phrase @click="openDialog('save')">{{ text.save }}</AppButton>
-          <AppButton variant="ghost" size="sm" data-discard @click="openDialog('discard')">{{ text.discard }}</AppButton>
+        <Cluster v-if="editable && details !== null && details.status !== 'running'" gap="xs" :wrap="false">
+          <button v-if="details.status === 'succeeded'" type="button" class="btn btn-primary btn-sm" data-save-phrase @click="openDialog('save')">{{ text.save }}</button>
+          <button type="button" class="btn btn-quiet btn-sm" data-discard @click="openDialog('discard')">{{ text.discard }}</button>
         </Cluster>
-        <p v-if="!editable && details !== null && details.status !== 'succeeded'" class="review__muted" data-desktop-only>{{ text.desktopOnly }}</p>
+        <p v-if="!editable && details !== null && details.status !== 'succeeded'" class="quiet" data-desktop-only>{{ text.desktopOnly }}</p>
       </template>
       <template #banners>
-        <p v-if="loadError" class="review__banner review__banner--danger" role="alert">{{ loadError }}</p>
-        <p v-if="details === null && loadError === null" class="review__banner">{{ strings.loading }}</p>
-        <p v-else-if="details?.status === 'running'" class="review__banner" role="status" data-running>{{ text.running }}</p>
-        <div v-else-if="failure" class="review__banner review__banner--danger" role="alert" data-failed>
-          <strong>{{ text.failed(failure.reason) }}</strong>
-          <ul v-if="failure.pages.length > 0" class="review__list">
-            <li v-for="line in failure.pages" :key="line">{{ line }}</li>
-          </ul>
-          <span>{{ failure.advice }}</span>
+        <p v-if="loadError" class="banner banner-danger" role="alert"><span class="banner-content">{{ loadError }}</span></p>
+        <p v-if="details === null && loadError === null" class="banner"><span class="banner-content"><span class="spinner spinner-inline" aria-hidden="true"></span>{{ strings.loading }}</span></p>
+        <p v-else-if="details?.status === 'running'" class="banner" role="status" data-running><span class="banner-content"><span class="spinner spinner-inline" aria-hidden="true"></span>{{ text.running }}</span></p>
+        <div v-else-if="failure" class="banner banner-danger" role="alert" data-failed>
+          <div class="banner-content review__failure">
+            <strong>{{ text.failed(failure.reason) }}</strong>
+            <ul v-if="failure.pages.length > 0" class="review__list">
+              <li v-for="line in failure.pages" :key="line">{{ line }}</li>
+            </ul>
+            <span>{{ failure.advice }}</span>
+          </div>
         </div>
-        <div v-if="tuning" class="review__banner" :class="{ 'review__banner--warning': tuning.warning }" :role="tuning.warning ? 'alert' : undefined" :data-tuning-note="tuning.warning ? 'warning' : 'note'">
-          <span>{{ tuning.text }}</span>
-          <AppButton v-if="editable && tuning.warning" variant="ghost" size="sm" data-choose-tuning @click="chooseTuning">{{ text.chooseTuning }}</AppButton>
+        <div v-if="tuning" class="banner" :class="{ 'banner-warning': tuning.warning }" :role="tuning.warning ? 'alert' : undefined" :data-tuning-note="tuning.warning ? 'warning' : 'note'">
+          <div class="banner-content">
+            <span>{{ tuning.text }}</span>
+            <button v-if="editable && tuning.warning" type="button" class="btn btn-xs" data-choose-tuning @click="chooseTuning">{{ text.chooseTuning }}</button>
+          </div>
         </div>
       </template>
       <template #aside>
-        <aside class="review__aside" data-review-aside>
+        <aside class="side-panel review__aside" data-review-aside>
           <section v-if="report" data-skipped>
-            <h2 class="review__heading">{{ text.skippedTitle }}</h2>
+            <h2 class="side-panel__label">{{ text.skippedTitle }}</h2>
             <ul v-if="report.skipped.length > 0" class="review__list">
               <li v-for="(item, index) in report.skipped" :key="index" :data-skipped-item="item.code">{{ text.skipped(item) }}</li>
             </ul>
-            <p v-else class="review__muted">{{ text.noneSkipped }}</p>
+            <p v-else class="quiet">{{ text.noneSkipped }}</p>
           </section>
           <section v-if="report && report.warnings.length > 0" data-warnings>
-            <h2 class="review__heading">{{ text.warningsTitle }}</h2>
+            <h2 class="side-panel__label">{{ text.warningsTitle }}</h2>
             <ul class="review__list">
               <li v-for="(item, index) in report.warnings" :key="index">{{ text.warning(item) }}</li>
             </ul>
           </section>
           <section v-if="pages.length > 0" data-images>
-            <h2 class="review__heading">{{ text.images }}</h2>
+            <h2 class="side-panel__label">{{ text.images }}</h2>
             <template v-for="page in pages" :key="page">
               <img v-if="images[page]" class="review__image" :src="images[page]" :alt="text.imageAlt(page)" data-original />
             </template>
@@ -223,16 +228,16 @@ onBeforeUnmount(() => {
       </template>
       <template v-if="editable">
         <AppModal :visible="dialog === 'save'" :title="text.saveDialog.title" :close-label="text.saveDialog.close" @close="closeDialog">
-          <form @submit.prevent="save">
-            <Stack gap="4">
+          <form id="recognition-view-form" @submit.prevent="save">
+            <Stack gap="md">
               <AppTextField v-model="dialogName" :label="text.saveDialog.name" name="name" :maxlength="phraseLimits.name.max" autofocus required />
-              <p v-if="dialogError" class="review__error" role="alert">{{ dialogError }}</p>
-              <Cluster gap="2" justify="end">
-                <AppButton type="button" variant="ghost" @click="closeDialog">{{ text.saveDialog.cancel }}</AppButton>
-                <AppButton type="submit" variant="primary" :loading="sending">{{ text.saveDialog.save }}</AppButton>
-              </Cluster>
+              <div v-if="dialogError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ dialogError }}</p></div></div>
             </Stack>
           </form>
+          <template #footer>
+            <button type="button" class="btn" @click="closeDialog">{{ text.saveDialog.cancel }}</button>
+            <button type="submit" form="recognition-view-form" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.saveDialog.save }}</button>
+          </template>
         </AppModal>
         <AppConfirmDialog
           :visible="dialog === 'discard'"
@@ -266,66 +271,29 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.review__title {
-  margin: 0;
-  font-size: 1.25rem;
-}
-.review__muted {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.875rem;
-}
-/* Above the result, never over it. */
-.review__banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-surface);
-  font-size: 0.875rem;
-}
-.review__banner--danger {
-  color: var(--danger);
-}
-.review__banner--warning {
-  color: var(--warn-text);
-}
 .review__list {
-  box-sizing: border-box;
-  margin: 0;
-  padding-left: 1.25rem;
   width: 100%;
-}
-.review__error {
-  margin: 0;
-  color: var(--danger);
+  padding-inline-start: 1.25rem;
+  list-style: disc;
 }
 /* Beside the result: what was left out, and the images it was read from. */
-.review__aside {
+/* Why, on which pages, and what to do: under each other. */
+.review__failure {
   display: grid;
-  align-content: start;
-  gap: var(--space-4);
-  box-sizing: border-box;
+  justify-items: start;
+  gap: var(--spacing-3xs);
+  text-align: start;
+}
+.review__aside {
+  flex: 0 1 auto;
   width: min(28rem, 40%);
   /* Narrower where the panels of the editor are open on a small window, but still to be read. */
   min-width: 16rem;
-  padding: var(--space-4);
-  overflow: auto;
-  border-left: 1px solid var(--border);
-}
-.review__heading {
-  margin: 0 0 var(--space-2);
-  font-size: 1rem;
 }
 .review__image {
-  display: block;
-  max-width: 100%;
   height: auto;
-  margin-bottom: var(--space-2);
-  border: 1px solid var(--border);
+  margin-top: var(--spacing-xs);
+  border-radius: var(--radius-control);
 }
 /* A phone: the images under the result, not beside it. */
 @media (max-width: 767px) {
@@ -333,8 +301,8 @@ onBeforeUnmount(() => {
     width: auto;
     min-width: 0;
     max-height: 45%;
-    border-left: none;
-    border-top: 1px solid var(--border);
+    border-inline-start: 0;
+    border-top: 1px solid var(--color-line-divider);
   }
 }
 </style>

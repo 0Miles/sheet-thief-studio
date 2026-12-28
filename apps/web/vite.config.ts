@@ -25,23 +25,16 @@ export default defineConfig({
     // public/. The app itself reaches alphaTab through @studio/score-render (docs/adr/0003).
     alphaTab({ alphaTabSourceDir: fileURLToPath(new URL("../../packages/score-render/node_modules/@coderline/alphatab/dist", import.meta.url)) }),
   ],
-  // The icon component that fetches nothing: @karyl-chan/ui imports `@iconify/vue`, which asks
-  // api.iconify.design for each icon it is given. It gets the `Icon` of src/icons.ts instead,
-  // which draws the icons bundled there and reports a name that is not one of them.
-  // And zod, as every module here imports it, set to parse without eval before any schema is built
+  // zod, as every module here imports it, set to parse without eval before any schema is built
   // (packages/contracts/src/withoutEval.ts).
   resolve: {
     alias: [
-      { find: new RegExp("^@iconify/vue$"), replacement: fileURLToPath(new URL("src/icons.ts", import.meta.url)) },
       { find: new RegExp("^zod$"), replacement: fileURLToPath(new URL("../../packages/contracts/src/withoutEval.ts", import.meta.url)) },
     ],
   },
   // @karyl-chan/ui ships .vue/.ts source with module-level state (confirm dialog, toasts):
   // pre-bundling it beside the source files would create two copies of that state in dev.
-  optimizeDeps: {
-    exclude: ["@karyl-chan/ui"],
-    include: ["@karyl-chan/ui > @popperjs/core", "@karyl-chan/ui > nanoid"],
-  },
+  optimizeDeps: { exclude: ["@karyl-chan/ui"] },
   server: { port: 5183, strictPort: true, proxy, headers },
   preview: { port: 5183, strictPort: true, proxy, headers },
   build: { chunkSizeWarningLimit: 2500 },

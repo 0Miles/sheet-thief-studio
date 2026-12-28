@@ -29,7 +29,7 @@ test("a bass added, a part with content deleted (asked first, with its bars coun
   const panel = page.locator("[data-part-panel]");
   await expect(panel).toBeVisible();
   const add = panel.locator("[data-add-part]");
-  await add.getByLabel(text.preset).selectOption("bass4");
+  await add.getByLabel(text.preset).selectOption({ label: strings.presets.bass4 });
   await add.getByRole("button", { name: text.add }).click();
   await expect.poll(async () => (await scoreOf(page)).parts.map((part) => part.name)).toEqual(["吉他 1", "貝斯 1"]);
   const score = await scoreOf(page);
@@ -47,7 +47,7 @@ test("a bass added, a part with content deleted (asked first, with its bars coun
   await panel.locator(`[data-part-row][data-part-id="${guitar}"] [data-part-edit]`).click();
   const properties = panel.locator("[data-part-properties]");
   await expect(properties).toHaveAttribute("data-part-id", guitar!);
-  await properties.locator("[data-part-tuning]").getByLabel(text.tuning).selectOption("drop");
+  await properties.locator("[data-part-tuning]").getByLabel(text.tuning).selectOption({ label: strings.newScore.tunings.drop });
   await properties.locator("[data-part-tuning]").getByRole("button", { name: text.apply }).click();
   await expect.poll(async () => (await scoreOf(page)).parts[1]!.tuning).toEqual(tuningFor("drop", 6));
   const guitarFrets = (await scoreOf(page)).parts[1]!;
@@ -55,7 +55,7 @@ test("a bass added, a part with content deleted (asked first, with its bars coun
 
   // Deleted: asked first, told how many bars hold something.
   await panel.locator(`[data-part-row][data-part-id="${guitar}"]`).getByRole("button", { name: text.removeOf("吉他 1") }).click();
-  const dialog = page.getByRole("dialog", { name: text.confirmDelete.title });
+  const dialog = page.getByRole("alertdialog", { name: text.confirmDelete.title });
   await expect(dialog).toContainText(text.confirmDelete.message("吉他 1", 2));
   await dialog.getByRole("button", { name: text.confirmDelete.confirm }).click();
   await expect.poll(async () => (await scoreOf(page)).parts.map((part) => part.id)).toEqual([bass.id]);
@@ -116,7 +116,7 @@ test("a score two members left with no parts opens, drawn empty, and a part adde
 
   await page.locator("[data-toggle-parts]").click();
   const add = page.locator("[data-part-panel] [data-add-part]");
-  await add.getByLabel(text.preset).selectOption("guitar6");
+  await add.getByLabel(text.preset).selectOption({ label: strings.presets.guitar6 });
   await add.getByRole("button", { name: text.add }).click();
   await expect.poll(async () => (await scoreOf(page)).parts.map((part) => part.name)).toEqual(["吉他 1"]);
   const score = await scoreOf(page);
@@ -143,7 +143,7 @@ test("two members who each delete one of the last two parts at once leave no par
   const remove = async (page: typeof owner, partId: string, name: string) => {
     await page.locator("[data-toggle-parts]").click();
     await page.locator(`[data-part-row][data-part-id="${partId}"]`).getByRole("button", { name: text.removeOf(name) }).click();
-    await page.getByRole("dialog", { name: text.confirmDelete.title }).getByRole("button", { name: text.confirmDelete.confirm }).click();
+    await page.getByRole("alertdialog", { name: text.confirmDelete.title }).getByRole("button", { name: text.confirmDelete.confirm }).click();
   };
   await owner.context().setOffline(true);
   await expect(owner.locator('[data-sync="offline"]')).toBeVisible();
@@ -178,14 +178,14 @@ test("the question asked before deleting a part goes when another member deletes
   await openScore(owner, id);
   await openScore(editor, id);
   const [, bass] = (await scoreOf(owner)).parts.map((part) => part.id);
-  const question = editor.getByRole("dialog", { name: text.confirmDelete.title });
+  const question = editor.getByRole("alertdialog", { name: text.confirmDelete.title });
   await editor.locator("[data-toggle-parts]").click();
   await editor.locator(`[data-part-row][data-part-id="${bass}"]`).getByRole("button", { name: text.removeOf("貝斯 1") }).click();
   await expect(question).toBeVisible();
 
   await owner.locator("[data-toggle-parts]").click();
   await owner.locator(`[data-part-row][data-part-id="${bass}"]`).getByRole("button", { name: text.removeOf("貝斯 1") }).click();
-  await owner.getByRole("dialog", { name: text.confirmDelete.title }).getByRole("button", { name: text.confirmDelete.confirm }).click();
+  await owner.getByRole("alertdialog", { name: text.confirmDelete.title }).getByRole("button", { name: text.confirmDelete.confirm }).click();
   await expect(question).toBeHidden();
   await synced(owner);
   await owner.keyboard.press("Control+z");

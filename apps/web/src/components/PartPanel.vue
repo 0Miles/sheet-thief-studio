@@ -6,7 +6,11 @@
 // part. Its kind, its number of strings and of staves never change. Each change is one command of
 // the session, the page's.
 // Keys in its fields are theirs; Esc closes the panel, matched by the keymap's platform layer.
-import { AppButton, AppTextField } from "@karyl-chan/ui";
+import ArrowDownIcon from "@master/icons-vue/native/16/soft/arrow-down";
+import ArrowUpIcon from "@master/icons-vue/native/16/soft/arrow-up";
+import TrashIcon from "@master/icons-vue/native/16/soft/trash";
+import XIcon from "@master/icons-vue/native/16/soft/x";
+import { AppSelectField, AppTextField } from "@karyl-chan/ui";
 import { type KeyPlatform, textEntryEffectOf } from "@studio/score-editor";
 import {
   MAX_PART_NAME,
@@ -26,6 +30,8 @@ import {
 } from "@studio/score-model";
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 
+import { choices } from "../choices";
+import { fromOpenList } from "../popups";
 import { strings } from "../strings";
 
 const props = defineProps<{
@@ -54,9 +60,12 @@ const emit = defineEmits<{
   close: [];
 }>();
 const text = strings.score.parts;
-const TUNINGS = [...TUNING_OPTIONS, "custom"] as const;
+const PRESETS = choices(PART_PRESET_IDS, (id) => strings.presets[id]);
+const ADDED_TUNINGS = choices(TUNING_OPTIONS, (option) => strings.newScore.tunings[option]);
+const TUNINGS = choices([...TUNING_OPTIONS, "custom"] as const, (option) => strings.newScore.tunings[option]);
+const CLEFS = choices(PITCHED_CLEFS, (clef) => text.clefs[clef]);
 /** Every MIDI pitch a string can be tuned to, with its name. */
-const PITCHES = Array.from({ length: 128 }, (_, pitch) => ({ pitch, name: pitchName(pitch) }));
+const PITCHES = Array.from({ length: 128 }, (_, pitch) => ({ value: pitch, label: pitchName(pitch) }));
 const range = (schema: { minValue: number | null; maxValue: number | null }) => ({ min: schema.minValue ?? undefined, max: schema.maxValue ?? undefined });
 const CAPO = range(partSchemas.fretted.shape.capo);
 const PROGRAM = range(partSchemas.fretted.shape.program);
@@ -165,7 +174,7 @@ function onDrop(target: string): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (textEntryEffectOf(event, props.platform) === "cancelEntry") {
+  if (!fromOpenList(event) && textEntryEffectOf(event, props.platform) === "cancelEntry") {
     event.preventDefault();
     emit("close");
   }
@@ -173,22 +182,22 @@ function onKey(event: KeyboardEvent): void {
 
 const root = useTemplateRef<HTMLElement>("root");
 // Its first field: what a part is added as, or in the phrase editor the tuning or the first clef.
-onMounted(() => void nextTick(() => root.value?.querySelector("select")?.focus()));
+onMounted(() => void nextTick(() => root.value?.querySelector<HTMLElement>(".select")?.focus()));
 </script>
 
 <template>
-  <aside ref="root" class="part-panel" data-part-panel :aria-label="text.panel" @keydown="onKey">
-    <header class="part-panel__header">
-      <h2 class="part-panel__title">{{ text.panel }}</h2>
-      <AppButton variant="ghost" size="sm" data-close-parts @click="emit('close')">{{ text.close }}</AppButton>
+  <aside ref="root" class="side-panel" data-part-panel :aria-label="text.panel" @keydown="onKey">
+    <header class="side-panel__header">
+      <h2 class="side-panel__title">{{ text.panel }}</h2>
+      <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end" data-close-parts :aria-label="text.close" :title="text.close" @click="emit('close')"><XIcon class="icon" aria-hidden="true" /></button>
     </header>
-    <section v-if="!phrase" class="part-panel__group">
-      <h3 class="part-panel__label">{{ text.list }}</h3>
+    <section v-if="!phrase" class="side-panel__group">
+      <h3 class="side-panel__label">{{ text.list }}</h3>
       <ol class="part-panel__list">
         <li
           v-for="(part, index) in parts"
           :key="part.id"
-          class="part-panel__part"
+          class="well part-panel__part"
           data-part-row
           :data-part-id="part.id"
           :data-dragging="dragged === part.id || undefined"
@@ -201,162 +210,95 @@ onMounted(() => void nextTick(() => root.value?.querySelector("select")?.focus()
         >
           <button type="button" class="part-panel__name" data-part-edit :aria-pressed="part.id === editedId" :title="text.edit(part.name)" @click="editedId = part.id">
             <span>{{ part.name || strings.score.untitled }}</span>
-            <span class="part-panel__note">{{ text.kinds[part.kind] }}{{ part.kind === "fretted" ? ` · ${text.strings(part.tuning.length)}` : "" }}</span>
+            <span class="side-panel__note">{{ text.kinds[part.kind] }}{{ part.kind === "fretted" ? ` · ${text.strings(part.tuning.length)}` : "" }}</span>
           </button>
           <div class="part-panel__actions">
-            <AppButton variant="ghost" size="sm" data-part-up :disabled="index === 0" :aria-label="text.moveUp(part.name)" @click="step(part.id, -1)">{{ text.up }}</AppButton>
-            <AppButton variant="ghost" size="sm" data-part-down :disabled="index === parts.length - 1" :aria-label="text.moveDown(part.name)" @click="step(part.id, 1)">{{ text.down }}</AppButton>
-            <AppButton variant="ghost" size="sm" data-part-delete :disabled="parts.length === 1" :aria-label="text.removeOf(part.name)" @click="emit('remove', part.id)">{{ text.remove }}</AppButton>
+            <button type="button" class="btn btn-quiet btn-xs btn-square" data-part-up :disabled="index === 0" :aria-label="text.moveUp(part.name)" :title="text.moveUp(part.name)" @click="step(part.id, -1)"><ArrowUpIcon class="icon" aria-hidden="true" /></button>
+            <button type="button" class="btn btn-quiet btn-xs btn-square" data-part-down :disabled="index === parts.length - 1" :aria-label="text.moveDown(part.name)" :title="text.moveDown(part.name)" @click="step(part.id, 1)"><ArrowDownIcon class="icon" aria-hidden="true" /></button>
+            <button type="button" class="btn btn-quiet btn-xs btn-square" data-part-delete :disabled="parts.length === 1" :aria-label="text.removeOf(part.name)" :title="text.removeOf(part.name)" @click="emit('remove', part.id)"><TrashIcon class="icon" aria-hidden="true" /></button>
           </div>
         </li>
       </ol>
     </section>
-    <form v-if="!phrase" class="part-panel__group" data-add-part @submit.prevent="add">
-      <h3 class="part-panel__label">{{ text.add }}</h3>
-      <div class="part-panel__row">
-        <label class="native-label">
-          <span>{{ text.preset }}</span>
-          <select v-model="preset" name="preset" @change="addTuning = 'standard'">
-            <option v-for="item in PART_PRESET_IDS" :key="item" :value="item">{{ strings.presets[item] }}</option>
-          </select>
-        </label>
-        <label v-if="presetKind === 'fretted'" class="native-label">
-          <span>{{ text.tuning }}</span>
-          <select v-model="addTuning" name="tuning">
-            <option v-for="item in TUNING_OPTIONS" :key="item" :value="item">{{ strings.newScore.tunings[item] }}</option>
-          </select>
-        </label>
+    <form v-if="!phrase" class="side-panel__group" data-add-part @submit.prevent="add">
+      <h3 class="side-panel__label">{{ text.add }}</h3>
+      <div class="field-row">
+        <AppSelectField v-model="preset" class="select-sm" name="preset" :label="text.preset" :options="PRESETS" @update:model-value="addTuning = 'standard'" />
+        <AppSelectField v-if="presetKind === 'fretted'" v-model="addTuning" class="select-sm" name="tuning" :label="text.tuning" :options="ADDED_TUNINGS" />
       </div>
-      <p v-if="!canAdd[presetKind]" class="part-panel__warning" role="status" data-part-limit>{{ text.atLimit }}</p>
-      <AppButton type="submit" variant="primary" size="sm" :disabled="!canAdd[presetKind]">{{ text.add }}</AppButton>
+      <p v-if="!canAdd[presetKind]" class="side-panel__warning" role="status" data-part-limit>{{ text.atLimit }}</p>
+      <button type="submit" class="btn btn-sm" :disabled="!canAdd[presetKind]">{{ text.add }}</button>
     </form>
-    <section v-if="edited" class="part-panel__group" data-part-properties :data-part-id="edited.id">
-      <h3 v-if="!phrase" class="part-panel__label">{{ text.properties(edited.name) }}</h3>
-      <p class="part-panel__note">{{ text.fixed }}</p>
-      <form v-if="!phrase" class="part-panel__group" data-part-name @submit.prevent="applyName">
-        <AppTextField v-model="name" :label="text.name" name="name" :maxlength="MAX_PART_NAME" required />
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
+    <section v-if="edited" class="side-panel__group" data-part-properties :data-part-id="edited.id">
+      <h3 v-if="!phrase" class="side-panel__label">{{ text.properties(edited.name) }}</h3>
+      <p class="side-panel__note">{{ text.fixed }}</p>
+      <form v-if="!phrase" class="side-panel__group" data-part-name @submit.prevent="applyName">
+        <AppTextField size="sm" v-model="name" :label="text.name" name="name" :maxlength="MAX_PART_NAME" required />
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
       </form>
-      <form v-if="edited.kind === 'fretted'" class="part-panel__group" data-part-tuning @submit.prevent="applyTuning">
-        <label class="native-label">
-          <span>{{ text.tuning }}</span>
-          <select v-model="tuningOption" name="tuning">
-            <option v-for="item in TUNINGS" :key="item" :value="item">{{ strings.newScore.tunings[item] }}</option>
-          </select>
-        </label>
-        <div v-if="tuningOption === 'custom'" class="part-panel__row">
-          <label v-for="(_, index) in custom" :key="index" class="native-label">
-            <span>{{ strings.newScore.string(index + 1) }}</span>
-            <select v-model.number="custom[index]" :name="`string-${index + 1}`">
-              <option v-for="{ pitch, name: pitchLabel } in PITCHES" :key="pitch" :value="pitch">{{ pitchLabel }}</option>
-            </select>
-          </label>
+      <form v-if="edited.kind === 'fretted'" class="side-panel__group" data-part-tuning @submit.prevent="applyTuning">
+        <AppSelectField v-model="tuningOption" class="select-sm" name="tuning" :label="text.tuning" :options="TUNINGS" />
+        <div v-if="tuningOption === 'custom'" class="field-row">
+          <AppSelectField v-for="(_, index) in custom" :key="index" v-model="custom[index]!" class="select-sm" :name="`string-${index + 1}`" :label="strings.newScore.string(index + 1)" :options="PITCHES" />
         </div>
-        <p class="part-panel__note">{{ text.tuningHelp }}</p>
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
+        <p class="side-panel__note">{{ text.tuningHelp }}</p>
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
       </form>
-      <form v-if="edited.kind === 'fretted' && !phrase" class="part-panel__group" data-part-capo @submit.prevent="applyCapo">
-        <AppTextField v-model.number="capo" :label="text.capo" type="number" name="capo" :min="CAPO.min" :max="CAPO.max" :step="1" required />
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
+      <form v-if="edited.kind === 'fretted' && !phrase" class="side-panel__group" data-part-capo @submit.prevent="applyCapo">
+        <AppTextField size="sm" v-model.number="capo" :label="text.capo" type="number" name="capo" :min="CAPO.min" :max="CAPO.max" :step="1" required />
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
       </form>
-      <form v-if="edited.kind !== 'percussion' && !phrase" class="part-panel__group" data-part-program @submit.prevent="applyProgram">
-        <AppTextField v-model.number="program" :label="text.program" type="number" name="program" :min="PROGRAM.min" :max="PROGRAM.max" :step="1" required />
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
+      <form v-if="edited.kind !== 'percussion' && !phrase" class="side-panel__group" data-part-program @submit.prevent="applyProgram">
+        <AppTextField size="sm" v-model.number="program" :label="text.program" type="number" name="program" :min="PROGRAM.min" :max="PROGRAM.max" :step="1" required />
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
       </form>
-      <form v-for="(_, staff) in edited.kind === 'pitched' ? clefs : []" :key="staff" class="part-panel__group" data-part-clef @submit.prevent="applyClef(staff)">
-        <label class="native-label">
-          <span>{{ text.clef(staff + 1) }}</span>
-          <select v-model="clefs[staff]" :name="`clef-${staff + 1}`">
-            <option v-for="item in PITCHED_CLEFS" :key="item" :value="item">{{ text.clefs[item] }}</option>
-          </select>
-        </label>
-        <p class="part-panel__note">{{ text.clefHelp }}</p>
-        <AppButton type="submit" variant="primary" size="sm">{{ text.apply }}</AppButton>
+      <form v-for="(_, staff) in edited.kind === 'pitched' ? clefs : []" :key="staff" class="side-panel__group" data-part-clef @submit.prevent="applyClef(staff)">
+        <AppSelectField v-model="clefs[staff]!" class="select-sm" :name="`clef-${staff + 1}`" :label="text.clef(staff + 1)" :options="CLEFS" />
+        <p class="side-panel__note">{{ text.clefHelp }}</p>
+        <button type="submit" class="btn btn-sm">{{ text.apply }}</button>
       </form>
     </section>
   </aside>
 </template>
 
 <style scoped>
-.part-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  width: 18rem;
-  flex: none;
-  padding: var(--space-3) var(--space-4);
-  border-left: 1px solid var(--border);
-  background: var(--bg-surface);
-  overflow-y: auto;
-}
-.part-panel__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.part-panel__title {
-  margin: 0;
-  font-size: 1rem;
-}
-.part-panel__group {
-  display: grid;
-  gap: var(--space-2);
-}
-.part-panel__label {
-  margin: 0;
-  font-size: 0.875rem;
-}
 .part-panel__list {
   display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: var(--spacing-3xs);
+  width: 100%;
 }
 .part-panel__part {
-  display: grid;
-  gap: 0.125rem;
-  padding: var(--space-1) 0.375rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-base);
-  background: var(--bg-page);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3xs);
+  padding: var(--spacing-3xs);
   cursor: grab;
 }
 .part-panel__part[data-dragging] {
   opacity: 0.5;
 }
 .part-panel__name {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 0;
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  padding: var(--spacing-3xs) var(--spacing-xs);
   border: 0;
+  border-radius: var(--radius-control-sm);
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 0.875rem;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
+/* The one whose properties are below. */
 .part-panel__name[aria-pressed="true"] {
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-text-strong);
   font-weight: 600;
 }
-.part-panel__actions,
-.part-panel__row {
+.part-panel__actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-1) var(--space-2);
-}
-.part-panel__warning {
-  margin: 0;
-  color: var(--danger);
-  font-size: 0.75rem;
-}
-.part-panel__note {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: normal;
 }
 </style>

@@ -46,7 +46,7 @@ function press(tile: T): void {
       v-for="tile in tiles"
       :key="tile.id"
       type="button"
-      class="tiles__tile"
+      class="tool tiles__tile"
       :data-tile="tile.id"
       :data-roving="tile.id"
       :tabindex="tile.id === stop ? 0 : -1"
@@ -65,70 +65,12 @@ function press(tile: T): void {
 .tiles {
   display: flex;
   flex-wrap: wrap;
+  gap: 1px;
 }
-.tiles__tile {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+@media (pointer: fine) {
   /* Narrow enough for the seven note values side by side in the properties, a scroll bar beside them. */
-  min-width: 1.75rem;
-  min-height: 2rem;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  /* The size of the icon, which is one em. */
-  font-size: 1.25rem;
-  line-height: 1;
-  cursor: pointer;
-}
-.tiles__tile[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-bg);
-  color: var(--accent-text-strong);
-}
-/* Some of what is selected has it, some has not. */
-.tiles__tile[aria-pressed="mixed"] {
-  border-color: var(--accent);
-  border-style: dashed;
-}
-.tiles__tile[aria-disabled="true"] {
-  opacity: 0.4;
-  cursor: default;
-}
-.tiles__tile:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-@media (hover: hover) {
-  .tiles__tile:not([aria-disabled="true"]):not([aria-pressed="true"]):hover {
-    background: var(--bg-surface-2);
-  }
-}
-@media (pointer: coarse) {
   .tiles__tile {
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-  }
-}
-@media (forced-colors: active) {
-  .tiles__tile {
-    border-color: ButtonFace;
-  }
-  .tiles__tile[aria-pressed="true"] {
-    border-color: Highlight;
-    background: Highlight;
-    color: HighlightText;
-    forced-color-adjust: none;
-  }
-  .tiles__tile[aria-pressed="mixed"] {
-    border-color: Highlight;
-  }
-  .tiles__tile[aria-disabled="true"] {
-    color: GrayText;
-    opacity: 1;
+    min-width: 1.75rem;
   }
 }
 </style>

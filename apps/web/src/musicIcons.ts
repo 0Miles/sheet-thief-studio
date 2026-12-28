@@ -1,6 +1,6 @@
 // The musical icons of the interface: what the note toolbar, the palette, the properties panel and
 // the drum pads put on their buttons, drawn by MusicIcon.vue. The icons that are not music (pencil,
-// undo, redo) are Material Symbols and live in icons.ts.
+// undo, redo) are icons of @master/icons-vue.
 //
 // The glyphs are outlines extracted from the font Bravura 1.38, the one alphaTab draws the score
 // with (public/font/Bravura.otf), found by their SMuFL code points, scaled, placed, and rounded.

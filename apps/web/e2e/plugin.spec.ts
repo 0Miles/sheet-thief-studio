@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import type { APIRequestContext, Page } from "@playwright/test";
 
 import { strings } from "../src/strings";
-import { bindDiscord, drawn, newDiscordId, pageErrors, seedAccount, soundReady, synced, typeBeats } from "./pages";
+import { accountMenu, bindDiscord, drawn, newDiscordId, pageErrors, seedAccount, soundReady, synced, typeBeats } from "./pages";
 import { expect, test } from "./test";
 
 const BASE = "/plugin/sheet-thief-studio/";
@@ -43,7 +43,7 @@ test("a member logs in from the link of /studio under the bot's base path; a sco
   // Home, under the base path, the session out of the address and kept by the page.
   await expect(page).toHaveURL(BASE);
   await expect(page.getByRole("heading", { name: strings.home.title })).toBeVisible();
-  await expect(page.getByRole("link", { name: member.displayName })).toBeVisible();
+  await expect(accountMenu(page)).toHaveText(member.displayName);
   const session = await keptSession(page);
   expect(session).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
@@ -61,7 +61,8 @@ test("a member logs in from the link of /studio under the bot's base path; a sco
   await page.reload();
   await drawn(page);
 
-  await page.getByRole("button", { name: strings.header.logout }).click();
+  await accountMenu(page).click();
+  await page.getByRole("menuitem", { name: strings.header.logout }).click();
   await expect(page).toHaveURL(`${BASE}login`);
   await expect(page.getByText(karyl.instructions)).toBeVisible();
   expect(await keptSession(page)).toBeNull();

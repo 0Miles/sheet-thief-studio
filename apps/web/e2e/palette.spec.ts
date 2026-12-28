@@ -3,6 +3,7 @@
 // Keys and mouse are real ones; the page is read through `window.__studioTest` and the DOM only.
 import type { BeatJSON } from "@studio/score-model";
 
+import { strings } from "../src/strings";
 import { ADMIN } from "./environment";
 import { allFull, beatsIn, cursorOf, drawn, loggedIn, openScore, pageErrors, press, scoreOf, seedScore, synced, written } from "./pages";
 import { expect, type Page, test } from "./test";
@@ -197,7 +198,7 @@ test("the properties of a note of a TAB: its fret typed, a technique, a bend and
 
   await row(page, "techniques").locator('[data-tile="vibrato"]').click();
   await row(page, "bends").locator('[data-tile="bend-bend"]').click();
-  await properties(page).locator('select[name="bend"]').selectOption("4");
+  await properties(page).locator('select[name="bend"]').selectOption({ label: strings.properties.semitones(4) });
   expect(await note()).toEqual({ fret: 9, vibrato: true, bend: { type: "bend", semitones: 4 } });
   await row(page, "bends").locator('[data-tile="bend-preBend"]').click();
   expect(await note()).toEqual({ fret: 9, vibrato: true, bend: { type: "preBend", semitones: 4 } });

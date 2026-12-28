@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // One's own account (docs/spec/routes.md, section 1): the display name, the password, and
 // logging out of every device.
-import { AppButton, AppTextField, Stack } from "@karyl-chan/ui";
+import { AppTextField, Stack } from "@karyl-chan/ui";
 import { accountLimits, displayName as displayNameShape } from "@studio/contracts";
 import { ref } from "vue";
-import { RouterLink, useRouter } from "vue-router";
+import { useRouter } from "vue-router";
 
 import { refusal } from "../api";
 import AppHeader from "../components/AppHeader.vue";
@@ -63,53 +63,39 @@ async function logoutAll(): Promise<void> {
 
 <template>
   <AppHeader />
-  <main v-if="session.me" class="page page--narrow">
-    <Stack gap="6">
-      <Stack gap="2">
-        <RouterLink :to="{ name: 'home' }" class="page-back">{{ text.back }}</RouterLink>
-        <h1>{{ text.title }}</h1>
-        <p class="account__muted">{{ text.username(session.me.username) }}</p>
+  <main v-if="session.me" class="studio-page studio-page--narrow">
+    <Stack gap="lg">
+      <Stack gap="2xs">
+        <h1 class="heading heading-lg">{{ text.title }}</h1>
+        <p class="quiet">{{ text.username(session.me.username) }}</p>
       </Stack>
 
-      <section class="page-section">
-        <Stack gap="3">
-          <h2>{{ text.displayName.title }}</h2>
-          <form @submit.prevent="saveName">
-            <Stack gap="3">
-              <AppTextField v-model="name" :label="text.displayName.label" name="display-name" :maxlength="accountLimits.displayName.max" autocomplete="nickname" required />
-              <p v-if="nameError" class="account__error" role="alert">{{ nameError }}</p>
-              <p v-else-if="nameSaved" class="account__muted" role="status">{{ text.displayName.saved }}</p>
-              <div><AppButton type="submit" variant="primary" :loading="savingName">{{ text.displayName.save }}</AppButton></div>
-            </Stack>
-          </form>
-        </Stack>
+      <form class="card" @submit.prevent="saveName">
+        <header class="card-header"><h2 class="card-title">{{ text.displayName.title }}</h2></header>
+        <AppTextField v-model="name" :label="text.displayName.label" name="display-name" :maxlength="accountLimits.displayName.max" autocomplete="nickname" required />
+        <div v-if="nameError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ nameError }}</p></div></div>
+        <p v-else-if="nameSaved" class="quiet" role="status">{{ text.displayName.saved }}</p>
+        <footer class="card-footer">
+          <button type="submit" class="btn btn-primary" :aria-busy="savingName || undefined" :disabled="savingName"><span v-if="savingName" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.displayName.save }}</button>
+        </footer>
+      </form>
+
+      <section class="card">
+        <header class="card-header"><h2 class="card-title">{{ text.password.title }}</h2></header>
+        <p v-if="passwordChanged" class="alert alert-success" role="status">{{ text.password.changed }}</p>
+        <PasswordForm ask-current :submit-label="text.password.submit" @changed="passwordChanged = true" />
       </section>
 
-      <section class="page-section">
-        <Stack gap="3">
-          <h2>{{ text.password.title }}</h2>
-          <p v-if="passwordChanged" class="account__muted" role="status">{{ text.password.changed }}</p>
-          <PasswordForm ask-current :submit-label="text.password.submit" @changed="passwordChanged = true" />
-        </Stack>
-      </section>
-
-      <section class="page-section">
-        <Stack gap="3">
-          <h2>{{ text.logoutAll.title }}</h2>
-          <p class="account__muted">{{ text.logoutAll.help }}</p>
-          <p v-if="leaveError" class="account__error" role="alert">{{ leaveError }}</p>
-          <div><AppButton variant="danger" :loading="leaving" @click="logoutAll">{{ text.logoutAll.submit }}</AppButton></div>
-        </Stack>
+      <section class="card">
+        <header class="card-header">
+          <h2 class="card-title">{{ text.logoutAll.title }}</h2>
+          <p class="card-description">{{ text.logoutAll.help }}</p>
+        </header>
+        <div v-if="leaveError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ leaveError }}</p></div></div>
+        <footer class="card-footer">
+          <button type="button" class="btn btn-danger" :aria-busy="leaving || undefined" :disabled="leaving" @click="logoutAll"><span v-if="leaving" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.logoutAll.submit }}</button>
+        </footer>
       </section>
     </Stack>
   </main>
 </template>
-
-<style scoped>
-.account__muted {
-  color: var(--text-muted);
-}
-.account__error {
-  color: var(--danger);
-}
-</style>

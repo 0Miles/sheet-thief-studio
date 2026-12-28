@@ -4,7 +4,9 @@
 // and deleting are for devices that can be typed on only (`canType`); a phone or a tablet lists,
 // filters and searches. Every device recognizes images: they are uploaded, and the review page
 // opens; the recognitions not yet saved nor discarded are listed above the phrases (待審核).
-import { AppButton, AppConfirmDialog, AppModal, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
+import PlusIcon from "@master/icons-vue/native/16/soft/plus";
+import ScanIcon from "@master/icons-vue/native/16/soft/scan";
+import { AppConfirmDialog, AppModal, AppSelectField, AppTextField, Stack } from "@karyl-chan/ui";
 import {
   createdPhrase,
   createdRecognition,
@@ -25,13 +27,15 @@ import { RouterLink, useRouter } from "vue-router";
 
 import { ApiError, del, get, patchFor, postFor } from "../api";
 import AppHeader from "../components/AppHeader.vue";
+import { choices } from "../choices";
 import { canType } from "../device";
 import { uploadForm, uploadRefusal } from "../recognition";
 import { errorText, strings } from "../strings";
 
 const text = strings.phrases;
 const editable = canType();
-const KINDS = partKindSchema.options;
+const KIND_CHOICES = [{ value: "" as const, label: text.allKinds }, ...choices(partKindSchema.options, (kind) => text.kinds[kind])];
+const PRESET_CHOICES = choices(PART_PRESET_IDS, (id) => strings.presets[id]);
 /** How long the search waits after the last key before asking. */
 const SEARCH_DELAY_MS = 200;
 
@@ -181,81 +185,84 @@ function remove(): Promise<void> {
 
 <template>
   <AppHeader />
-  <main class="phrases page" :data-can-type="editable">
-    <Cluster gap="3" align="center" class="phrases__head">
-      <h1 class="page-head__title">{{ text.title }}</h1>
-      <AppButton variant="secondary" :loading="uploading" :title="text.recognizeHelp" data-recognize @click="picker?.click()">{{ text.recognize }}</AppButton>
-      <!-- No capture: a phone offers its camera and its photos alike (docs/spec/phrases.md, section 4). -->
-      <input ref="picker" class="phrases__picker" type="file" accept="image/*" multiple tabindex="-1" aria-hidden="true" data-recognize-input @change="recognize" />
-      <AppButton v-if="editable" variant="primary" @click="open('create')">{{ text.newPhrase }}</AppButton>
-    </Cluster>
-    <p v-if="uploadError" class="phrases__error" role="alert" data-upload-error>{{ uploadError }}</p>
-    <section v-if="recognitions && recognitions.length > 0" class="phrases__pending" data-pending>
-      <h2>{{ text.pending }}</h2>
-      <ul class="phrases__list">
-        <li v-for="item in recognitions" :key="item.id" class="phrases__item" :data-recognition="item.id">
-          <RouterLink class="phrases__name" :to="{ name: 'recognition', params: { id: item.id } }">{{ text.pendingStatus[item.status] }}</RouterLink>
-          <span class="phrases__muted">{{ text.pendingItem(item.pages, startedAt(item.createdAt)) }}</span>
-        </li>
-      </ul>
-    </section>
-    <Cluster gap="3" align="end" class="phrases__filters">
-      <label class="native-label">
-        <span>{{ text.kind }}</span>
-        <select v-model="kind">
-          <option value="">{{ text.allKinds }}</option>
-          <option v-for="item in KINDS" :key="item" :value="item">{{ text.kinds[item] }}</option>
-        </select>
-      </label>
-      <AppTextField v-model="search" class="phrases__search" :label="text.search" name="q" type="search" :maxlength="phraseLimits.name.max" />
-    </Cluster>
-    <!-- A refusal of a button that opens no dialog (copying). -->
-    <p v-if="error && dialog === null" class="phrases__error" role="alert">{{ error }}</p>
-    <p v-if="loadError" class="phrases__error" role="alert">{{ loadError }}</p>
-    <p v-else-if="phrases === null" class="state-loading">{{ strings.loading }}</p>
-    <p v-else-if="phrases.length === 0" class="state-empty">{{ kind === "" && search.trim() === "" ? text.empty : text.noMatch }}</p>
-    <ul v-else class="phrases__list">
-      <li v-for="phrase in phrases" :key="phrase.id" class="phrases__item" :data-phrase="phrase.id">
-        <RouterLink class="phrases__name" :to="{ name: 'phrase', params: { id: phrase.id } }">{{ phrase.name }}</RouterLink>
-        <span class="phrases__muted">{{ text.details(phrase) }}</span>
-        <Cluster v-if="editable" gap="1" :wrap="false">
-          <AppButton variant="ghost" size="sm" @click="open('rename', phrase)">{{ text.rename }}</AppButton>
-          <AppButton variant="ghost" size="sm" :disabled="sending" @click="duplicate(phrase)">{{ text.duplicate }}</AppButton>
-          <AppButton variant="ghost" size="sm" @click="open('delete', phrase)">{{ text.delete }}</AppButton>
-        </Cluster>
-      </li>
-    </ul>
+  <main class="studio-page" :data-can-type="editable">
+    <Stack gap="lg">
+      <div class="page-head">
+        <h1 class="heading heading-lg page-head__title">{{ text.title }}</h1>
+        <button type="button" class="btn" :title="text.recognizeHelp" data-recognize :aria-busy="uploading || undefined" :disabled="uploading" @click="picker?.click()">
+          <span v-if="uploading" class="spinner spinner-inline" aria-hidden="true"></span>
+          <ScanIcon v-else class="icon" aria-hidden="true" />
+          {{ text.recognize }}
+        </button>
+        <!-- No capture: a phone offers its camera and its photos alike (docs/spec/phrases.md, section 4). -->
+        <input ref="picker" class="phrases__picker" type="file" accept="image/*" multiple tabindex="-1" aria-hidden="true" data-recognize-input @change="recognize" />
+        <button v-if="editable" type="button" class="btn btn-primary" @click="open('create')"><PlusIcon class="icon" aria-hidden="true" />{{ text.newPhrase }}</button>
+      </div>
+      <div v-if="uploadError" class="alert alert-danger" role="alert" data-upload-error><div class="alert-body"><p class="alert-description">{{ uploadError }}</p></div></div>
+      <section v-if="recognitions && recognitions.length > 0" class="card" data-pending>
+        <header class="card-header"><h2 class="card-title">{{ text.pending }}</h2></header>
+        <ul class="list">
+          <li v-for="item in recognitions" :key="item.id" class="list-row" :data-recognition="item.id">
+            <div class="list-body">
+              <p class="list-title"><RouterLink class="link" :to="{ name: 'recognition', params: { id: item.id } }">{{ text.pendingStatus[item.status] }}</RouterLink></p>
+              <p class="list-description">{{ text.pendingItem(item.pages, startedAt(item.createdAt)) }}</p>
+            </div>
+          </li>
+        </ul>
+      </section>
+      <div class="field-row">
+        <div class="phrases__kind"><AppSelectField v-model="kind" :label="text.kind" :options="KIND_CHOICES" /></div>
+        <AppTextField v-model="search" class="phrases__search" :label="text.search" name="q" type="search" :maxlength="phraseLimits.name.max" />
+      </div>
+      <!-- A refusal of a button that opens no dialog (copying). -->
+      <div v-if="error && dialog === null" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
+      <div v-if="loadError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ loadError }}</p></div></div>
+      <p v-else-if="phrases === null" class="waiting"><span class="spinner" aria-hidden="true"></span>{{ strings.loading }}</p>
+      <div v-else-if="phrases.length === 0" class="card">
+        <div class="empty"><p class="empty-description">{{ kind === "" && search.trim() === "" ? text.empty : text.noMatch }}</p></div>
+      </div>
+      <div v-else class="card card-list">
+        <ul class="list list-wrap phrases__list">
+          <li v-for="phrase in phrases" :key="phrase.id" class="list-row" :data-phrase="phrase.id">
+            <div class="list-body">
+              <p class="list-title"><RouterLink class="list-link" :to="{ name: 'phrase', params: { id: phrase.id } }">{{ phrase.name }}</RouterLink></p>
+              <p class="list-description">{{ text.details(phrase) }}</p>
+            </div>
+            <div v-if="editable" class="list-end phrases__actions">
+              <button type="button" class="btn btn-quiet btn-sm" @click="open('rename', phrase)">{{ text.rename }}</button>
+              <button type="button" class="btn btn-quiet btn-sm" :disabled="sending" @click="duplicate(phrase)">{{ text.duplicate }}</button>
+              <button type="button" class="btn btn-quiet btn-sm" @click="open('delete', phrase)">{{ text.delete }}</button>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </Stack>
 
     <template v-if="editable">
       <AppModal :visible="dialog === 'create'" :title="strings.newPhrase.title" :close-label="strings.newPhrase.close" @close="close">
-        <form @submit.prevent="create">
-          <Stack gap="4">
+        <form id="phrases-view-form" @submit.prevent="create">
+          <Stack gap="md">
             <AppTextField v-model="name" :label="strings.newPhrase.name" name="name" :maxlength="phraseLimits.name.max" autofocus required />
-            <label class="native-label">
-              <span>{{ strings.newPhrase.preset }}</span>
-              <select v-model="preset" name="preset">
-                <option v-for="item in PART_PRESET_IDS" :key="item" :value="item">{{ strings.presets[item] }}</option>
-              </select>
-            </label>
-            <p v-if="error" class="phrases__error" role="alert">{{ error }}</p>
-            <Cluster gap="2" justify="end">
-              <AppButton type="button" variant="ghost" @click="close">{{ strings.newPhrase.cancel }}</AppButton>
-              <AppButton type="submit" variant="primary" :loading="sending">{{ strings.newPhrase.create }}</AppButton>
-            </Cluster>
+            <AppSelectField v-model="preset" name="preset" :label="strings.newPhrase.preset" :options="PRESET_CHOICES" />
+            <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
           </Stack>
         </form>
+        <template #footer>
+          <button type="button" class="btn" @click="close">{{ strings.newPhrase.cancel }}</button>
+          <button type="submit" form="phrases-view-form" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ strings.newPhrase.create }}</button>
+        </template>
       </AppModal>
       <AppModal :visible="dialog === 'rename'" :title="strings.renamePhrase.title" :close-label="strings.renamePhrase.close" @close="close">
-        <form @submit.prevent="rename">
-          <Stack gap="4">
+        <form id="phrases-view-form-2" @submit.prevent="rename">
+          <Stack gap="md">
             <AppTextField v-model="name" :label="strings.renamePhrase.name" name="name" :maxlength="phraseLimits.name.max" autofocus required />
-            <p v-if="error" class="phrases__error" role="alert">{{ error }}</p>
-            <Cluster gap="2" justify="end">
-              <AppButton type="button" variant="ghost" @click="close">{{ strings.renamePhrase.cancel }}</AppButton>
-              <AppButton type="submit" variant="primary" :loading="sending">{{ strings.renamePhrase.save }}</AppButton>
-            </Cluster>
+            <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
           </Stack>
         </form>
+        <template #footer>
+          <button type="button" class="btn" @click="close">{{ strings.renamePhrase.cancel }}</button>
+          <button type="submit" form="phrases-view-form-2" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ strings.renamePhrase.save }}</button>
+        </template>
       </AppModal>
       <AppConfirmDialog
         :visible="dialog === 'delete'"
@@ -275,57 +282,19 @@ function remove(): Promise<void> {
 </template>
 
 <style scoped>
-.phrases__head {
-  margin-bottom: var(--space-5);
+.phrases__list {
+  padding-block: var(--spacing-3xs);
 }
-.phrases > p {
-  margin-top: var(--space-4);
-}
-.phrases__filters {
-  margin-top: var(--space-4);
+.phrases__kind {
+  width: 11rem;
 }
 .phrases__search {
   flex: 1;
   min-width: 12rem;
 }
-/* One list with hairlines between its rows, not a stack of separate cards. */
-.phrases__list {
-  list-style: none;
-  margin: var(--space-4) 0 0;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  overflow: hidden;
-}
-.phrases__item {
+.phrases__actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  align-items: center;
-  padding: var(--space-3) var(--space-4);
-}
-.phrases__item + .phrases__item {
-  border-top: 1px solid var(--border);
-}
-.phrases__name {
-  font-weight: 600;
-  flex: 1;
-  min-width: 8rem;
-  overflow-wrap: anywhere;
-  color: var(--text);
-  text-decoration: none;
-}
-.phrases__name:hover {
-  color: var(--accent-text);
-  text-decoration: underline;
-}
-.phrases__muted {
-  color: var(--text-muted);
-}
-.phrases__error {
-  color: var(--danger);
-  margin: 0;
+  gap: var(--spacing-3xs);
 }
 /* Opened by its button: the picker itself is never seen. */
 .phrases__picker {
@@ -336,7 +305,10 @@ function remove(): Promise<void> {
   clip-path: inset(50%);
   opacity: 0;
 }
-.phrases__pending {
-  margin-top: var(--space-5);
+@media (max-width: 767px) {
+  .phrases__kind,
+  .phrases__search {
+    width: 100%;
+  }
 }
 </style>

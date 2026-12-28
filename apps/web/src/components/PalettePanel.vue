@@ -3,14 +3,17 @@
 // put on what is selected by a press. What the notes and beats hold is an action of the session, as
 // its key is (`run`); what the bars and the staff hold are the page's calls, each its own event.
 // Esc empties the search, then closes the palette, as its own key does.
-import { AppButton, AppTextField } from "@karyl-chan/ui";
+import XIcon from "@master/icons-vue/native/16/soft/x";
+import { AppSelectField, AppTextField } from "@karyl-chan/ui";
 import { type EditorAction, type KeyPlatform, pageEffectOf, textEntryEffectOf } from "@studio/score-editor";
 import { type KeySignature, keySigSchema, type PartKind, PITCHED_CLEFS, type PitchedClef, type RepeatChange, type TimeSignature } from "@studio/score-model";
 import { computed, ref, useTemplateRef } from "vue";
 
 import { actionName, actionTitle } from "../actionLabels";
+import { choices } from "../choices";
 import { type MarkGroup, marksOf } from "../marks";
 import type { SelectedNow } from "../selected";
+import { fromOpenList } from "../popups";
 import { strings } from "../strings";
 import MusicIcon from "./MusicIcon.vue";
 import PanelSection from "./PanelSection.vue";
@@ -58,7 +61,7 @@ const TIME_SIGS: readonly TimeSignature[] = (
   ] as const
 ).map(([numerator, denominator]) => ({ numerator, denominator }));
 const FIFTHS = Array.from({ length: 15 }, (_, index) => index - 7);
-const MODES = keySigSchema.shape.mode.options;
+const MODES = choices(keySigSchema.shape.mode.options, (option) => strings.score.bars.keyModes[option]);
 
 type SectionId = keyof typeof text.sections;
 
@@ -180,6 +183,7 @@ function onQuery(value: string): void {
 }
 
 function onKey(event: KeyboardEvent): void {
+  if (fromOpenList(event)) return;
   const leaving = textEntryEffectOf(event, props.platform) === "cancelEntry";
   if (!leaving && pageEffectOf(event, props.platform) !== "palette") return;
   event.preventDefault();
@@ -193,22 +197,17 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("input")?.foc
 </script>
 
 <template>
-  <aside ref="root" class="palette" data-palette :aria-label="text.title" @keydown="onKey">
-    <header class="palette__header">
-      <h2 class="palette__title">{{ text.title }}</h2>
-      <AppButton variant="ghost" size="sm" data-close-palette @click="emit('close')">{{ text.close }}</AppButton>
+  <aside ref="root" class="side-panel palette" data-palette :aria-label="text.title" @keydown="onKey">
+    <header class="side-panel__header palette__inset">
+      <h2 class="side-panel__title">{{ text.title }}</h2>
+      <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end" data-close-palette :aria-label="text.close" :title="text.close" @click="emit('close')"><XIcon class="icon" aria-hidden="true" /></button>
     </header>
-    <div class="palette__search">
-      <AppTextField :model-value="query" type="search" name="palette-search" :label="text.search" @update:model-value="onQuery" />
-      <p v-if="!editable" class="palette__note">{{ text.readOnly }}</p>
+    <div class="palette__inset palette__search">
+      <AppTextField size="sm" :model-value="query" type="search" name="palette-search" :label="text.search" @update:model-value="onQuery" />
+      <p v-if="!editable" class="side-panel__note">{{ text.readOnly }}</p>
     </div>
     <PanelSection v-for="section in shown" :key="section.id" :title="section.title" :data-palette-section="section.id" :open="!folded.has(section.id)" @update:open="fold(section.id, $event)">
-      <label v-if="section.id === 'keySigs'" class="native-label palette__mode">
-        <span>{{ text.keyMode }}</span>
-        <select v-model="mode" name="palette-mode">
-          <option v-for="item in MODES" :key="item" :value="item">{{ strings.score.bars.keyModes[item] }}</option>
-        </select>
-      </label>
+      <div v-if="section.id === 'keySigs'" class="palette__mode"><AppSelectField v-model="mode" class="select-sm" name="palette-mode" :label="text.keyMode" :options="MODES" /></div>
       <TileButtons :label="section.title" :tiles="section.tiles" @press="$event.press()">
         <template #default="{ tile }">
           <span v-if="tile.face?.kind === 'repeat'" class="palette__repeat" aria-hidden="true"><MusicIcon name="repeatEnd" />{{ text.repeatTimes(tile.face.times) }}</span>
@@ -225,46 +224,29 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("input")?.foc
           <MusicIcon v-else-if="tile.icon" :name="tile.icon" />
         </template>
       </TileButtons>
-      <p v-if="section.more" class="palette__note">{{ text.more }}</p>
+      <p v-if="section.more" class="side-panel__note">{{ text.more }}</p>
     </PanelSection>
-    <p class="palette__note palette__none" role="status" data-palette-none>{{ shown.length === 0 ? text.noneFound(query) : "" }}</p>
+    <p class="side-panel__note palette__inset" role="status" data-palette-none>{{ shown.length === 0 ? text.noneFound(query) : "" }}</p>
   </aside>
 </template>
 
 <style scoped>
+/* Its sections go from edge to edge. */
 .palette {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  flex: none;
-  width: 14rem;
-  border-right: 1px solid var(--border);
-  background: var(--bg-surface);
-  overflow-y: auto;
+  gap: 0;
+  width: 15rem;
+  padding: 0;
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--color-line-divider);
 }
-.palette__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-}
-.palette__title {
-  margin: 0;
-  font-size: 1rem;
+.palette__inset:not(:empty) {
+  padding: var(--spacing-xs) var(--spacing-md) 0;
 }
 .palette__search {
-  padding: 0 var(--space-3) var(--space-3);
+  margin-bottom: var(--spacing-sm);
 }
 .palette__mode {
-  margin-bottom: var(--space-2);
-}
-.palette__note {
-  margin: var(--space-2) 0 0;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-}
-.palette__none:not(:empty) {
-  padding-inline: var(--space-3);
+  margin-bottom: var(--spacing-xs);
 }
 /* The digits of a time signature one over the other, as the staff has them. */
 .palette__time {
@@ -279,7 +261,7 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("input")?.foc
   display: grid;
   justify-items: center;
   min-width: 2rem;
-  padding-block: var(--space-1);
+  padding-block: var(--spacing-3xs);
   font-size: 0.875rem;
   font-weight: 600;
 }
@@ -290,7 +272,7 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("input")?.foc
 .palette__repeat {
   display: inline-flex;
   align-items: center;
-  padding-inline: var(--space-1);
+  padding-inline: var(--spacing-3xs);
 }
 .palette__repeat,
 .palette__volta {
@@ -313,7 +295,7 @@ defineExpose({ focus: () => root.value?.querySelector<HTMLElement>("input")?.foc
 /* The bracket over the bars of a volta, its number in the corner. */
 .palette__volta {
   min-width: 1.5rem;
-  margin-inline: var(--space-1);
+  margin-inline: var(--spacing-3xs);
   padding: 2px 0 0 3px;
   border: solid currentColor;
   border-width: 1px 0 0 1px;

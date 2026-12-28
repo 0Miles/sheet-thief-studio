@@ -84,7 +84,7 @@ test("a recognition discarded is gone with its image", async ({ page }) => {
   await logInFromStart(page, ADMIN);
   const id = await recognizeImage(page, "six-strings");
   await page.locator("[data-discard]").click();
-  const question = page.getByRole("dialog", { name: text.discardDialog.title });
+  const question = page.getByRole("alertdialog", { name: text.discardDialog.title });
   await question.getByRole("button", { name: text.discardDialog.confirm }).click();
   await expect(page).toHaveURL("/phrases");
   await gone(page, id);
@@ -102,7 +102,7 @@ test("a tuning not understood is warned of; drop D chosen by hand is the tuning 
 
   await warning.getByRole("button", { name: text.chooseTuning }).click();
   const tuning = page.locator("[data-part-tuning]");
-  await tuning.getByLabel(strings.score.parts.tuning).selectOption("drop");
+  await tuning.getByLabel(strings.score.parts.tuning).selectOption({ label: strings.newScore.tunings.drop });
   await tuning.getByRole("button", { name: strings.score.parts.apply }).click();
   await expect.poll(async () => (await scoreOf(page)).parts[0]!.tuning).toEqual(tuningFor("drop", 6));
 

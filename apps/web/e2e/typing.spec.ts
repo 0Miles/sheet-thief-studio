@@ -121,7 +121,7 @@ test("an Editor bends a note with Shift+B, 2 semitones, and makes it 3 in the pr
   await page.keyboard.press("Shift+B");
   expect(await bendOf()).toEqual({ fret: 7, bend: { type: "bend", semitones: 2 } });
   // No key goes by semitones: the panel does, open beside the score from the start.
-  await page.locator('[data-properties] select[name="bend"]').selectOption("3");
+  await page.locator('[data-properties] select[name="bend"]').selectOption({ label: strings.properties.semitones(3) });
   expect(await bendOf()).toEqual({ fret: 7, bend: { type: "bend", semitones: 3 } });
   // The cursor stays on the note and its string.
   expect(await cursorOf(page)).toMatchObject({ at: "0", line: 1 });

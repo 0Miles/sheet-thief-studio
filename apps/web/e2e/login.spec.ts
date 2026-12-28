@@ -4,7 +4,7 @@ import { expect, test } from "./test";
 
 import { strings } from "../src/strings";
 import { ADMIN } from "./environment";
-import { logIn, pageErrors } from "./pages";
+import { accountMenu, logIn, pageErrors } from "./pages";
 
 test("someone not logged in is sent to /login; the admin logs in to /, and logging out goes back to /login", async ({ page }) => {
   const errors = pageErrors(page);
@@ -16,7 +16,8 @@ test("someone not logged in is sent to /login; the admin logs in to /, and loggi
   await expect(page.getByRole("heading", { name: strings.home.title })).toBeVisible();
   await expect(page.getByText(ADMIN.displayName)).toBeVisible();
 
-  await page.getByRole("button", { name: strings.header.logout }).click();
+  await accountMenu(page).click();
+  await page.getByRole("menuitem", { name: strings.header.logout }).click();
   await expect(page).toHaveURL("/login");
   // The session is gone on the server too, not only in the page.
   await page.goto("/");

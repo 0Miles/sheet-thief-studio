@@ -20,7 +20,7 @@ test("the GP7 sample imported on / shows its report, and once confirmed opens as
   const errors = pageErrors(page);
   const { account } = accountsFor(test.info());
   await logInFromStart(page, account("import", "匯入者"));
-  await expect(page.getByRole("button", { name: strings.home.importScore })).toBeVisible();
+  await expect(page.getByRole("button", { name: strings.home.importScore, exact: true })).toBeVisible();
 
   await choose(page, fixture("round-trip.gp"));
   const dialog = page.getByRole("dialog", { name: text.title });

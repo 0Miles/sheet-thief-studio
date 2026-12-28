@@ -39,14 +39,14 @@ test("an Owner deletes a score on its settings page, finds it in the deleted blo
   // The dialog asks first: cancelled, nothing is deleted.
   await owner.goto(`/scores/${id}/settings`);
   await owner.getByRole("region", { name: text.title }).getByRole("button", { name: text.action }).click();
-  const dialog = owner.getByRole("dialog", { name: text.title });
+  const dialog = owner.getByRole("alertdialog", { name: text.title });
   await expect(dialog).toContainText(text.message(title));
   await dialog.getByRole("button", { name: text.cancel, exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(owner).toHaveURL(`/scores/${id}/settings`);
 
   await owner.getByRole("region", { name: text.title }).getByRole("button", { name: text.action }).click();
-  await owner.getByRole("dialog", { name: text.title }).getByRole("button", { name: text.confirm, exact: true }).click();
+  await owner.getByRole("alertdialog", { name: text.title }).getByRole("button", { name: text.confirm, exact: true }).click();
 
   // Back on `/`: out of the scores, in the deleted block.
   await expect(owner).toHaveURL("/");

@@ -2,25 +2,28 @@
 
 ## Component library
 
-- Package and version: `@karyl-chan/ui@0.5.0`
-- Loading: everything is imported from the package root `@karyl-chan/ui`; `apps/web/src/main.ts` imports `@karyl-chan/ui/tokens.css` and then `./styles/app.css`, and calls `useColorScheme()` before the app mounts. The package's `reset.css`, `use-drawer.css` and `use-popover.css` are not loaded.
-- Bundled skill: none
+- Package and version: `@karyl-chan/ui@0.9.0`, which is Master UI (`@master/ui`): native elements with its classes, and Vue wrappers for what pops up
+- Loading: components and composables are imported from the package root `@karyl-chan/ui`; `apps/web/src/main.ts` imports `@karyl-chan/ui/base.css`, `@karyl-chan/ui/ui.css` and then `./styles/app.css`, and calls `useColorScheme()` before the app mounts. The library's CSS is in cascade layers, so a component's scoped style always wins.
+- Icons: `@master/icons-vue/native/16/soft/<name>`, drawn as `<XIcon class="icon" aria-hidden="true" />`; musical signs are `MusicIcon`
+- Bundled skill: none; the package's `README.md` has the rules and the markup of each class
 
 ## Tokens
 
-- Location: `@karyl-chan/ui/tokens.css` (the base set, light and dark), overridden and extended by `apps/web/src/styles/app.css` (the studio's `--accent*` and `--font-sans`)
-- Naming rule: color tokens carry their role in the name — `--bg-*` backgrounds, `--text-*` text, `--border*` borders, `--accent*` the brand accent, `--danger` errors, `--success-*` / `--warn-*` status (e.g. `--text-muted` is secondary text); `--space-0` … `--space-8` and `--radius-sm` … `--radius-pill` are scale steps with no role.
+- Location: `@karyl-chan/ui/ui.css` (light and dark), extended by `apps/web/src/styles/app.css`: `--color-brand` (the studio's orange), `--selected` / `--selected-wash` (what is selected on a score), `--studio-on-mark`, `--studio-header` (the height of the top bar) and `--font-sans`
+- Naming rule: `--color-surface-*`, `--color-text-*` and `--color-line-*` carry their role (`--color-text-muted` is secondary text); `--spacing-4xs` … `--spacing-5xl`, `--font-size-*`, `--height-control-*` and `--radius-*` are scales
+- The interface is ink on paper. `--color-brand` is for the cursor and the note about to be written on a score, nothing else.
+- The colors compute to `oklch()`, which alphaTab cannot read: a color goes to the renderer through `scoreColorsOf` (`apps/web/src/scoreColors.ts`)
 
 ## Shared components
 
 | Component | Location | Use when | Instead | Wraps |
 | --- | --- | --- | --- | --- |
-| `AppHeader` | `apps/web/src/components/AppHeader.vue` | The top bar of every page: the app name linking home, the admin and account links, and logout | — | — |
+| `AppHeader` | `apps/web/src/components/AppHeader.vue` | The top bar of every page: the app name linking home, the links between the pages, and the account's menu (settings, logout; on a phone the pages too) | — | — |
 | `DrawFailed` | `apps/web/src/components/DrawFailed.vue` | A score could not be drawn (music font or layout worker failed) and the page offers to try again | A plain error text for failures that are not about drawing | — |
 | `DrumPads` | `apps/web/src/components/DrumPads.vue` | The pads of the drum pieces under a score while the cursor is on a percussion part; tells each press as an `EditorAction` | — | — |
 | `InlineTextEntry` | `apps/web/src/components/InlineTextEntry.vue` | Typing a short text at its place on the drawn score, such as the text of a beat, from a key | A field of `PropertiesPanel` for the same value typed in the panel | — |
 | `LyricEntry` | `apps/web/src/components/LyricEntry.vue` | Typing lyrics under the staff, syllable by syllable, on the drawn score | `InlineTextEntry` for a single text | — |
-| `MusicIcon` | `apps/web/src/components/MusicIcon.vue` | A musical sign as an icon (a note value, an accidental, a technique), in the color and size of the text around it | `Icon` of `apps/web/src/icons.ts` for a sign that is not musical | — |
+| `MusicIcon` | `apps/web/src/components/MusicIcon.vue` | A musical sign as an icon (a note value, an accidental, a technique), in the color and size of the text around it | An icon of `@master/icons-vue` for a sign that is not musical | — |
 | `NoteToolbar` | `apps/web/src/components/NoteToolbar.vue` | The tools of note input over a score that can be edited: input mode, note values, dots, rest, tie, accidentals, tuplets, voices, undo and redo | The page's own toolbar for bars, panels and playing | — |
 | `PalettePanel` | `apps/web/src/components/PalettePanel.vue` | The marks to put on the selection, by kind and searchable, at the left of a score; `phrase` leaves out what a phrase does not hold | `PropertiesPanel` to see and change what the selection already holds | — |
 | `PanelSection` | `apps/web/src/components/PanelSection.vue` | A titled part of the palette or of the properties that folds away; a press of the pointer on its title leaves the focus where it is | A plain heading for a part that never folds | — |
@@ -30,12 +33,18 @@
 | `PlayerControls` | `apps/web/src/components/PlayerControls.vue` | Play / pause / stop of a drawn score, and where playback is | — | — |
 | `PropertiesPanel` | `apps/web/src/components/PropertiesPanel.vue` | What the selected note, beat and bar hold, each value changed there, at the right of a score; `phrase` leaves out what a phrase does not hold | `PalettePanel` to put a mark on many beats at once | — |
 | `ScoreCursor` | `apps/web/src/components/ScoreCursor.vue` | One's own cursor, and the note a click would write, inside the overlay `<svg>` over a drawn score | — | — |
-| `TileButtons` | `apps/web/src/components/TileButtons.vue` | A group of small icon buttons in the palette or the properties, one stop of the Tab key | `AppButton` for a button with a text; `NoteToolbar` has its own buttons | — |
+| `TileButtons` | `apps/web/src/components/TileButtons.vue` | A group of small icon buttons in the palette or the properties, one stop of the Tab key | `<button class="btn">` for a button with a text; `NoteToolbar` has its own buttons | — |
 
 ## Conventions
 
-- Wrappers: none; pages and components use `@karyl-chan/ui` components directly, with no wrapper layer
-- A button that stays on (`AppButton` with `variant="ghost"` and `:aria-pressed`) gets its pressed look from `apps/web/src/styles/app.css`: give it no style of its own
+- What pops up is always a component of the library: `AppModal`, `AppConfirmDialog`, `AppMenu`, `AppPopover`, and `AppSelectField` for one value of a list. Everything else is plain markup with the library's classes (`btn`, `badge`, `card`, `list`, `alert`, `banner`, `check`, …); do not make a component that only turns props into classes.
+- The options of an `AppSelectField` come from `choices(values, labelOf)` (`apps/web/src/choices.ts`). Its `class` and `data-*` go on the control; put a width on an element around it. On a phone it is a button that opens a sheet.
+- Dialogs, popovers and the list of a select are the browser's own, which moves the focus as they close and sends the keys pressed in an open list through the panel around it. Move the focus with `afterPopup`, and let `fromOpenList` keys pass (`apps/web/src/popups.ts`). A dialog puts the focus on its close button unless a field has `autofocus`.
+- The text of a `.banner` goes in a `.banner-content`: the banner itself is a grid of three columns
+- The library's own words that no prop reaches are set in `apps/web/src/libraryTexts.ts`
+- A button with an icon alone has an `aria-label` and the same `title`
+- The studio's own classes are in `apps/web/src/styles/app.css`: `.studio-page` and `.page-head` (pages), `.editor-bar` (the bars over a score), `.side-panel` (the panels beside it), `.tool` (the small buttons of `NoteToolbar` and `TileButtons`, filled with ink while on), `.score-entry` and `.mark-*` (what is drawn or typed over a score). `.page` and `.player` are the library's: do not use the names.
+- What holds a score the engine draws has `data-score-host`, which gives the drawing back the box model the library's reset takes away
 - New shared components: go in `apps/web/src/components/`; come with typed `defineProps` / `defineEmits` in `<script setup lang="ts">`, every text from `apps/web/src/strings.ts`; no barrel export, no story
 - Duplicates: none
 

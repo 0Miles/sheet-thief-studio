@@ -5,7 +5,7 @@
 // with, so what Shift does with a key, one more piece on the same beat, is here a switch as well,
 // and Shift with a click or with Enter.
 // The pads are one stop of the Tab key; the arrow keys go from pad to pad.
-import { AppButton } from "@karyl-chan/ui";
+import XIcon from "@master/icons-vue/native/16/soft/x";
 import type { EditorAction } from "@studio/score-editor";
 import { DRUM_PIECES, type DrumPieceName } from "@studio/score-model";
 import { computed, ref, useId } from "vue";
@@ -55,13 +55,10 @@ const { tabIndexOf, onFocusin, onKeydown } = useRovingFocus("kick", { grid: true
 <template>
   <section class="drum-pads" data-drum-pads :aria-labelledby="titleId">
     <header class="drum-pads__header">
-      <h2 :id="titleId" class="drum-pads__title">{{ text.title }}</h2>
-      <label class="drum-pads__switch" :title="text.toBeatHelp">
-        <input v-model="toBeat" type="checkbox" data-to-beat :aria-describedby="helpId" />
-        {{ text.toBeat }}
-      </label>
+      <h2 :id="titleId" class="side-panel__title drum-pads__title">{{ text.title }}</h2>
+      <label class="check" :title="text.toBeatHelp"><input v-model="toBeat" type="checkbox" class="checkbox" data-to-beat :aria-describedby="helpId" />{{ text.toBeat }}</label>
       <span :id="helpId" hidden>{{ text.toBeatHelp }}</span>
-      <AppButton class="drum-pads__close" variant="ghost" size="sm" data-close-drum-pads @click="emit('close')">{{ text.close }}</AppButton>
+      <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end drum-pads__close" data-close-drum-pads :aria-label="text.close" :title="text.close" @click="emit('close')"><XIcon class="icon" aria-hidden="true" /></button>
     </header>
     <div class="drum-pads__grid" role="toolbar" :aria-labelledby="titleId" @focusin="onFocusin" @keydown="onKeydown">
       <button
@@ -89,27 +86,19 @@ const { tabIndexOf, onFocusin, onKeydown } = useRovingFocus("kick", { grid: true
 .drum-pads {
   display: grid;
   flex: none;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-5) var(--space-3);
-  border-top: 1px solid var(--border);
-  background: var(--bg-surface);
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-lg) var(--spacing-sm);
+  border-top: 1px solid var(--color-line-divider);
+  background: var(--color-surface-raised);
 }
 .drum-pads__header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-4);
+  gap: var(--spacing-3xs) var(--spacing-md);
 }
 .drum-pads__title {
-  margin: 0;
-  font-size: 0.875rem;
-}
-.drum-pads__switch {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  min-height: 1.5rem;
-  font-size: 0.875rem;
+  flex: none;
 }
 .drum-pads__close {
   margin-left: auto;
@@ -117,7 +106,7 @@ const { tabIndexOf, onFocusin, onKeydown } = useRovingFocus("kick", { grid: true
 /* Pads of one width in as many columns as fit, never more than nine, so that the 18 of them make
    two whole rows on a wide screen. On a low one the grid scrolls: the score keeps its room. */
 .drum-pads__grid {
-  --gap: var(--space-1);
+  --gap: var(--spacing-3xs);
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(max(7rem, (100% - 8 * var(--gap)) / 9), 1fr));
   gap: var(--gap);
@@ -131,11 +120,11 @@ const { tabIndexOf, onFocusin, onKeydown } = useRovingFocus("kick", { grid: true
   min-width: 0;
   min-height: 2.75rem;
   /* The key stands in the corner on the right. */
-  padding: var(--space-1) 1.5rem var(--space-1) var(--space-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-base);
-  background: var(--bg-page);
-  color: var(--text);
+  padding: var(--spacing-3xs) 1.5rem var(--spacing-3xs) var(--spacing-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-inset);
+  color: var(--color-text-strong);
   font: inherit;
   line-height: 1.25;
   text-align: left;
@@ -144,40 +133,44 @@ const { tabIndexOf, onFocusin, onKeydown } = useRovingFocus("kick", { grid: true
   touch-action: manipulation;
 }
 .drum-pads__name {
-  font-size: 0.8125rem;
+  font-size: var(--font-size-secondary);
   font-weight: 600;
 }
 .drum-pads__also {
-  color: var(--text-muted);
-  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-label);
 }
 .drum-pads__key {
   position: absolute;
-  top: var(--space-1);
+  top: var(--spacing-3xs);
   right: 0.375rem;
-  color: var(--accent-text);
-  font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--font-size-meta);
   font-weight: 700;
 }
 @media (hover: hover) {
   .drum-pads__pad:not([aria-disabled="true"]):hover {
-    border-color: var(--accent);
+    background: var(--color-surface-inset-hover);
   }
 }
 .drum-pads__pad:not([aria-disabled="true"]):active {
-  border-color: var(--accent);
-  background: var(--accent-bg);
+  background: var(--color-surface-inverse);
+  color: var(--color-text-inverse);
+}
+.drum-pads__pad:not([aria-disabled="true"]):active .drum-pads__also {
+  color: inherit;
 }
 .drum-pads__pad[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
 .drum-pads__pad:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
 @media (forced-colors: active) {
+  .drum-pads__pad {
+    border: 1px solid ButtonBorder;
+  }
   .drum-pads__pad[aria-disabled="true"] {
     color: GrayText;
     opacity: 1;

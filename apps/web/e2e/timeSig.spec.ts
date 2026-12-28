@@ -7,7 +7,7 @@ import * as Y from "yjs";
 import { strings } from "../src/strings";
 import { ADMIN } from "./environment";
 import { expect, type Page, test } from "./test";
-import { allFull, createPhrase, cursorOf, drawn, loggedIn, openPhrase, openScore, pageErrors, press, runName, scoreOf, seedScore, synced, written } from "./pages";
+import { allFull, chosen, createPhrase, cursorOf, drawn, loggedIn, openPhrase, openScore, pageErrors, press, runName, scoreOf, seedScore, synced, written } from "./pages";
 
 const HALF: TypedDuration = { value: 2 };
 const QUARTER: TypedDuration = { value: 4 };
@@ -110,12 +110,12 @@ test("the cursor stays on its music; a tuplet a new barline would cross refuses 
   await press(page, "Control+Home", "ArrowRight", "ArrowRight", "Control+5");
   const before = await scoreOf(page);
   await page.locator('[data-bar-panel] input[name="numerator"]').fill("7");
-  await page.locator('[data-bar-panel] select[name="denominator"]').selectOption("16");
+  await page.locator('[data-bar-panel] select[name="denominator"]').selectOption({ label: strings.newScore.beatUnits[16] });
   await page.locator('[data-bar-panel] input[name="numerator"]').press("Enter");
   await expect(page.getByText(strings.score.hints.notDivisible)).toBeVisible();
   expect((await scoreOf(page)).parts).toEqual(before.parts);
   await expect(page.locator('[data-bar-panel] input[name="numerator"]')).toHaveValue("4");
-  await expect(page.locator('[data-bar-panel] select[name="denominator"]')).toHaveValue("4");
+  await expect(chosen(page.locator('[data-bar-panel] select[name="denominator"]'))).toHaveText(strings.newScore.beatUnits[4]);
   expect(errors).toEqual([]);
 });
 

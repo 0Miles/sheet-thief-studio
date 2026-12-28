@@ -1,217 +1,296 @@
-/* Sheet Thief Studio theme on top of @karyl-chan/ui tokens. */
+/* Sheet Thief Studio on top of @karyl-chan/ui (Master UI): what the library leaves to the page. */
 
 :root {
   --font-sans: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif;
 
-  --accent: #c2410c;
-  --accent-bg: rgba(194, 65, 12, 0.12);
-  --accent-text: #c2410c;
-  --accent-text-strong: #9a3412;
+  /* The studio's one hue. The interface is ink; the hue marks where one writes on a score. */
+  --color-brand: light-dark(#c2410c, #f97316);
+  --color-brand-text: light-dark(#c2410c, #fdba74);
 
-  /* The outline of what is selected on a score. */
-  --selected: #2563eb;
+  /* What is selected on a score, its outline and its wash. */
+  --selected: var(--color-info);
+  --selected-wash: color-mix(in oklab, var(--color-info) 18%, transparent);
+  /* White on a mark in a member's colour, or in a hue. */
+  --studio-on-mark: #fff;
+
+  /* The bar at the top of every page; the editors fill the window under it. */
+  --studio-header: 3.25rem;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --accent: #f97316;
-    --accent-bg: rgba(249, 115, 22, 0.16);
-    --accent-text: #fdba74;
-    --accent-text-strong: #fed7aa;
-    --selected: #60a5fa;
-  }
-}
-
-:root[data-theme="dark"] {
-  --accent: #f97316;
-  --accent-bg: rgba(249, 115, 22, 0.16);
-  --accent-text: #fdba74;
-  --accent-text-strong: #fed7aa;
-  --selected: #60a5fa;
-}
-
-body {
-  margin: 0;
-  font-family: var(--font-sans);
-  line-height: 1.55;
-  background: var(--bg-page);
-  color: var(--text);
-  -webkit-font-smoothing: antialiased;
-}
-
-/* A link reads as one: the accent's text colour, its underline a little apart from the letters.
-   Links with a role of their own (back links, list titles, the header) set their own look. */
-a {
-  color: var(--accent-text);
-  text-underline-offset: 0.2em;
-}
-
-/* The page shell every page of lists and forms shares: one width for lists, one for forms. The
-   editor, the phrase editor and the versions page use the whole width instead. */
-.page {
-  box-sizing: border-box;
+/* The page every list and form shares: one width for lists, one for forms. The editor, the phrase
+   editor and the versions use the whole width instead. */
+.studio-page {
   width: 100%;
-  max-width: 56rem;
+  max-width: 60rem;
   margin-inline: auto;
-  padding: var(--space-6) var(--space-5) var(--space-8);
+  padding: var(--spacing-xl) var(--spacing-lg) var(--spacing-3xl);
 }
-.page--narrow {
-  max-width: 40rem;
+.studio-page--narrow {
+  max-width: 44rem;
 }
-.page--full {
+.studio-page--full {
   max-width: none;
 }
 @media (max-width: 767px) {
-  .page {
-    padding: var(--space-5) var(--space-4) var(--space-7);
+  .studio-page {
+    padding: var(--spacing-lg) var(--spacing-md) var(--spacing-2xl);
   }
 }
-.page h1,
-.page h2,
-.page h3 {
-  margin: 0;
-  color: var(--text-strong);
-  line-height: 1.3;
+
+/* A page's name, and what can be done on the page at the other end of the line. */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
 }
-.page h1 {
-  font-size: 1.625rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+.page-head__title {
+  flex: 1;
+  min-width: min-content;
 }
-.page h2 {
-  font-size: 1.0625rem;
-  font-weight: 600;
-}
-.page p {
-  margin: 0;
+/* What the page is about (a score's title after "settings"), quieter than the page's name. */
+.page-head__of {
+  margin-inline-start: var(--spacing-sm);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-title);
+  font-weight: 400;
 }
 
-/* The head of a page: where it is from, its name, and its own actions on the right. */
-.page-head__title {
-  flex: 1 1 auto;
-  min-width: 0;
+/* A quiet line: help, a rule, a state in words. */
+.quiet {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-secondary);
   overflow-wrap: anywhere;
 }
-/* What the page is of (a score's title after "settings"), quieter than the page's name. */
-.page-head__of {
-  margin-left: var(--space-3);
-  color: var(--text-muted);
-  font-size: 1rem;
-  font-weight: 400;
-  letter-spacing: 0;
-}
-.page-back {
-  align-self: flex-start;
-  color: var(--text-muted);
-  font-size: 0.875rem;
-  text-decoration: none;
-}
-.page-back:hover {
-  color: var(--text);
-  text-decoration: underline;
-}
-/* Waiting for what the page asked the server for: a quiet line with a turning mark, unlike the
-   empty state below, which is a framed panel. */
-.state-loading {
+
+/* Waiting for what the page asked the server for: a spinner and a word. */
+.waiting {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  color: var(--text-muted);
-}
-.state-loading::before {
-  content: "";
-  flex: none;
-  width: 0.875em;
-  height: 0.875em;
-  border: 2px solid var(--border-strong);
-  border-top-color: var(--accent);
-  border-radius: var(--radius-pill);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .state-loading::before {
-    animation: state-turn 0.8s linear infinite;
-  }
-}
-@keyframes state-turn {
-  to {
-    transform: rotate(1turn);
-  }
-}
-/* Nothing to list: a framed panel where the list would be. */
-.state-empty {
-  padding: var(--space-6) var(--space-5);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-lg);
-  color: var(--text-muted);
-  text-align: center;
+  gap: var(--spacing-xs);
+  color: var(--color-text-muted);
 }
 
-/* The native selects the app keeps (their keys are the browser's own: arrows change a closed one,
-   typing picks an option), and the few native inputs a page focuses itself: drawn like the
-   library's text field beside them. */
-select,
-.native-input {
-  box-sizing: border-box;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background-color: var(--bg-surface);
-  color: var(--text);
+/* A list in a card goes from edge to edge, its rows inset as the card's words are. */
+.card-list {
+  --card-padding: 0;
+  --list-inset: 1.25rem;
+  overflow: clip;
+}
+
+/* A line of fields with the button that sends them. */
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--spacing-xs);
+}
+
+/* Two words for one control on a line: its name, quiet, before it. */
+.inline-field {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-secondary);
+  white-space: nowrap;
+}
+
+/*
+ * A small button of the note toolbar, the palette and the properties: its glyph is one em. One that
+ * is on is filled with ink, as a primary button is: the library's pressed look, a shade darker, is
+ * not told from its neighbours at a glance, and in input mode one reads the note's length off these.
+ */
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control-sm);
+  background: transparent;
+  color: var(--color-text-body);
   font: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
 }
-select:hover,
-.native-input:hover {
-  border-color: var(--border-strong);
+.tool[aria-pressed="true"] {
+  background: var(--color-surface-inverse);
+  color: var(--color-text-inverse);
 }
-select:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+/* Some of what is selected has it, some has not. */
+.tool[aria-pressed="mixed"] {
+  border: 1px dashed var(--color-text-strong);
 }
-/* A button that stays on (a panel's own, open): looks it, as a button of the note toolbar does. */
-.app-btn.app-btn--ghost[aria-pressed="true"],
-.app-btn.app-btn--ghost[aria-pressed="true"]:hover {
-  border-color: var(--accent);
-  background: var(--accent-bg);
-  color: var(--accent-text-strong);
+.tool[aria-expanded="true"] {
+  background: var(--color-surface-inset);
+}
+.tool[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+.tool:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .tool:not([aria-disabled="true"], [aria-pressed="true"]):hover {
+    background: var(--color-surface-inset);
+  }
+}
+@media (pointer: coarse) {
+  .tool {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
 }
 @media (forced-colors: active) {
-  .app-btn.app-btn--ghost[aria-pressed="true"] {
+  .tool {
+    border-color: ButtonFace;
+  }
+  .tool[aria-pressed="true"] {
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
   }
+  .tool[aria-pressed="mixed"] {
+    border-color: Highlight;
+  }
+  .tool[aria-disabled="true"] {
+    color: GrayText;
+    opacity: 1;
+  }
 }
 
-/* The name over a native control, as small and quiet as the library field's own. */
-.native-label {
-  display: grid;
-  gap: var(--space-1);
+/* A panel beside the score: its name and the button that closes it, then groups of what it has. */
+.side-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  width: 18rem;
+  min-height: 0;
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  border-inline-start: 1px solid var(--color-line-divider);
+  background: var(--color-surface-raised);
+  font-size: var(--font-size-secondary);
+  overflow-y: auto;
 }
-/* In a form, as tall as the library's text field beside it (its own padding is no token); in a
-   toolbar a select keeps its compact height. */
-.native-label > select,
-.native-label > .native-input {
-  min-height: 2.5625rem;
+.side-panel__header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
 }
-.native-label > span:first-child {
-  color: var(--text-muted);
-  font-size: 0.75rem;
+.side-panel__title {
+  flex: 1;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-control);
   font-weight: 600;
 }
-
-/* Keyboard focus on the native controls and links the app draws itself: always visible. */
-a:focus-visible,
-summary:focus-visible,
-select:focus-visible,
-.native-input:focus-visible,
-input[type="checkbox"]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.side-panel__group {
+  display: grid;
+  gap: var(--spacing-xs);
+  justify-items: start;
+}
+.side-panel__group > form,
+.side-panel__group > .field,
+.side-panel__group > .list,
+.side-panel__group > .field-row {
+  width: 100%;
+}
+.side-panel__label {
+  color: var(--color-text-strong);
+  font-size: var(--font-size-secondary);
+  font-weight: 600;
+}
+.side-panel__note,
+.side-panel__warning {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-meta);
+  font-weight: 400;
+}
+.side-panel__warning {
+  color: var(--color-danger);
 }
 
-/* One part of a page under its own heading, set off from the part before it by a hairline. */
-.page-section {
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--border);
+/* The row of everything over the editor's score: quiet, on the surface of the bar above it. */
+.editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-lg);
+  border-bottom: 1px solid var(--color-line-divider);
+  background: var(--color-surface-raised);
+}
+.editor-bar__title {
+  color: var(--color-text-strong);
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .editor-bar {
+    padding-inline: var(--spacing-md);
+  }
+}
+
+/* What the editors draw over a score. Filled only, as the cursor is: a stroke would reach past the rectangle. */
+.mark-playhead {
+  fill: color-mix(in oklab, var(--color-info) 12%, transparent);
+}
+.mark-selection {
+  fill: var(--selected-wash);
+}
+/* Dashed: what is done there changes every part. Its stroke is inside the rectangle (`structureBoxesOf`). */
+.mark-structure {
+  fill: none;
+  stroke: var(--selected);
+  stroke-dasharray: 6 4;
+}
+
+/* A box over the score that a text is typed in, in the theme's colours as the score is. */
+.score-entry {
+  position: absolute;
+  z-index: 6;
+  padding: 0 0.375rem;
+  border: 1px solid var(--color-brand);
+  border-radius: var(--radius-control-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text-strong);
+  font: inherit;
+  font-size: var(--font-size-secondary);
+  /* Unlike the score under it. */
+  user-select: text;
+}
+
+/* A mark that is part of the text around it. */
+kbd {
+  font-family: inherit;
+}
+
+/*
+ * What alphaTab draws keeps the box model it lays out for: the library's reset makes every svg a
+ * block no wider than its parent, which would move or shrink the systems under the overlays.
+ */
+[data-score-host] svg {
+  display: inline;
+  max-width: none;
+}
+[data-score-host],
+[data-score-host] * {
+  box-sizing: content-box;
+}
+
+/* A smaller text has Safari on an iPhone zoom the page in as the field gets the focus. */
+@media (pointer: coarse) {
+  .input,
+  .input-group-field {
+    font-size: 1rem;
+  }
 }

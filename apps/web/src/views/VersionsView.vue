@@ -7,7 +7,8 @@
 // open under it, the version is written in that document once the server made a version of what
 // the score is now (restore.ts), and the member is back on the score, where Ctrl+Z undoes it
 // (docs/spec/collab.md, 8.5). Anyone who is not a member sees the 404 page.
-import { AppButton, AppConfirmDialog, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
+import ArrowLeftIcon from "@master/icons-vue/native/16/soft/arrow-left";
+import { AppConfirmDialog, AppTextField, Cluster, Stack } from "@karyl-chan/ui";
 import { createdVersion, type ScoreDetails, scoreDetails, scoreSchema, versionLimits, versionList, type VersionSummary, versionSummary } from "@studio/contracts";
 import { keyNameOf } from "@studio/score-editor";
 import type { ScoreJSON } from "@studio/score-model";
@@ -239,77 +240,79 @@ function saveNow(): Promise<void> {
   <NotFoundView v-if="notFound" />
   <template v-else>
     <AppHeader />
-    <main class="versions page page--full">
-      <Stack gap="5">
-        <Stack gap="2">
-          <RouterLink :to="{ name: 'score', params: { id } }" class="page-back">{{ text.back }}</RouterLink>
-          <h1>{{ text.title }}<span v-if="details" class="page-head__of">{{ details.title || strings.score.untitled }}</span></h1>
-          <p class="versions__muted">{{ text.help }}</p>
+    <main class="studio-page studio-page--full">
+      <Stack gap="lg">
+        <Stack gap="2xs">
+          <RouterLink :to="{ name: 'score', params: { id } }" class="btn btn-quiet btn-sm btn-hang-start versions__back"><ArrowLeftIcon class="icon" aria-hidden="true" />{{ text.back }}</RouterLink>
+          <h1 class="heading heading-lg">{{ text.title }}<span v-if="details" class="page-head__of">{{ details.title || strings.score.untitled }}</span></h1>
+          <p class="quiet">{{ text.help }}</p>
         </Stack>
-        <p v-if="error" class="versions__error" role="alert">{{ error }}</p>
-        <p v-if="versions === null && error === null" class="state-loading">{{ strings.loading }}</p>
-        <form v-if="canWrite" class="versions__save" novalidate data-save-version @submit.prevent="saveNow">
-          <Stack gap="2">
-            <h2>{{ text.save.title }}</h2>
-            <p class="versions__muted">{{ text.save.help }}</p>
-            <Cluster gap="2" align="end">
-              <AppTextField v-model="newName" :label="text.name" name="version-name" :maxlength="MAX_NAME" autocomplete="off" required />
-              <AppButton type="submit" variant="primary" :loading="sending" :disabled="newName.trim() === ''">{{ text.save.submit }}</AppButton>
-            </Cluster>
-          </Stack>
-        </form>
-        <div v-if="versions" class="versions__body">
-          <section class="versions__list" :aria-label="text.list">
-            <p v-if="versions.length === 0" class="state-empty">{{ text.empty }}</p>
-            <ul v-else>
-              <li
-                v-for="version in versions"
-                :key="version.id"
-                class="versions__item"
-                :class="{ 'versions__item--selected': version.id === selected }"
-                data-version
-                :data-version-id="version.id"
-                :data-reason="version.reason"
-                :data-named="version.name !== null"
-              >
-                <div class="versions__line">
-                  <time :datetime="version.createdAt" class="versions__time">{{ timeOf(version) }}</time>
-                  <span class="versions__muted">{{ text.reasons[version.reason] }}</span>
-                  <span class="versions__muted">{{ text.size(version.byteSize) }}</span>
-                </div>
-                <div v-if="version.name !== null" class="versions__name" data-version-name>
-                  <span class="versions__tag">{{ text.named }}</span>
-                  {{ version.name }}
-                </div>
-                <form v-if="naming === version.id" class="versions__naming" novalidate data-naming @submit.prevent="saveName(version)">
-                  <Stack gap="2">
-                    <AppTextField v-model="nameDraft" :label="text.renameOf(timeOf(version))" name="version-rename" :maxlength="MAX_NAME" autocomplete="off" full-width />
-                    <!-- A member's own version keeps a name (docs/spec/collab.md, 8.4). -->
-                    <p class="versions__muted">{{ version.reason === "manual" ? text.nameRuleManual : text.nameRule }}</p>
-                    <Cluster gap="2">
-                      <AppButton type="submit" variant="primary" size="sm" :loading="sending" :disabled="version.reason === 'manual' && nameDraft.trim() === ''">{{ text.saveName }}</AppButton>
-                      <AppButton variant="ghost" size="sm" @click="naming = null">{{ text.cancel }}</AppButton>
-                    </Cluster>
-                  </Stack>
-                </form>
-                <Cluster v-else gap="2">
-                  <AppButton variant="ghost" size="sm" data-preview @click="preview(version)">{{ text.preview }}</AppButton>
-                  <AppButton v-if="canWrite" variant="ghost" size="sm" data-rename @click="startNaming(version)">{{ text.rename }}</AppButton>
-                  <AppButton v-if="canWrite" variant="ghost" size="sm" data-restore :disabled="sending" @click="restoring = version">{{ text.restore.action }}</AppButton>
-                </Cluster>
-              </li>
-            </ul>
-          </section>
-          <section class="versions__preview" :aria-label="text.preview" data-preview-pane :data-ready="selected !== null && drawnVersion === selected" :data-shown="drawnVersion ?? undefined">
-            <Cluster gap="2" align="center">
-              <h2>{{ selectedVersion ? text.previewOf(timeOf(selectedVersion)) : text.preview }}</h2>
-              <PlayerControls v-if="previewed" :state="playerState" :stopped="stopped" :bar="playingBar" @toggle="togglePlay" @stop="stop" />
-            </Cluster>
-            <p class="versions__muted">{{ selected === null ? text.choose : text.previewHelp }}</p>
-            <p v-if="previewError" class="versions__error" role="alert">{{ previewError }}</p>
+        <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
+        <p v-if="versions === null && error === null" class="waiting"><span class="spinner" aria-hidden="true"></span>{{ strings.loading }}</p>
+        <div v-if="versions || canWrite" class="versions__body">
+          <div class="versions__side">
+            <form v-if="canWrite" class="card" novalidate data-save-version @submit.prevent="saveNow">
+              <header class="card-header">
+                <h2 class="card-title">{{ text.save.title }}</h2>
+                <p class="card-description">{{ text.save.help }}</p>
+              </header>
+              <AppTextField v-model="newName" :label="text.name" name="version-name" :maxlength="MAX_NAME" autocomplete="off" required>
+                <template #append>
+                  <button type="submit" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending || newName.trim() === ''"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.save.submit }}</button>
+                </template>
+              </AppTextField>
+            </form>
+            <section v-if="versions" class="card card-list" :aria-label="text.list">
+              <div v-if="versions.length === 0" class="empty"><p class="empty-description">{{ text.empty }}</p></div>
+              <ul v-else>
+                <li
+                  v-for="version in versions"
+                  :key="version.id"
+                  class="versions__item"
+                  :aria-current="version.id === selected || undefined"
+                  data-version
+                  :data-version-id="version.id"
+                  :data-reason="version.reason"
+                  :data-named="version.name !== null"
+                >
+                  <div class="versions__line">
+                    <time :datetime="version.createdAt" class="versions__time">{{ timeOf(version) }}</time>
+                    <span class="quiet">{{ text.reasons[version.reason] }}</span>
+                    <span class="quiet">{{ text.size(version.byteSize) }}</span>
+                  </div>
+                  <div v-if="version.name !== null" class="versions__name" data-version-name>
+                    <span class="badge badge-sm">{{ text.named }}</span>
+                    {{ version.name }}
+                  </div>
+                  <form v-if="naming === version.id" novalidate data-naming @submit.prevent="saveName(version)">
+                    <Stack gap="xs">
+                      <!-- A member's own version keeps a name (docs/spec/collab.md, 8.4). -->
+                      <AppTextField v-model="nameDraft" :label="text.renameOf(timeOf(version))" :hint="version.reason === 'manual' ? text.nameRuleManual : text.nameRule" name="version-rename" :maxlength="MAX_NAME" autocomplete="off" />
+                      <Cluster gap="xs">
+                        <button type="submit" class="btn btn-primary btn-sm" :aria-busy="sending || undefined" :disabled="sending || (version.reason === 'manual' && nameDraft.trim() === '')"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ text.saveName }}</button>
+                        <button type="button" class="btn btn-sm" @click="naming = null">{{ text.cancel }}</button>
+                      </Cluster>
+                    </Stack>
+                  </form>
+                  <div v-else class="versions__actions">
+                    <button type="button" class="btn btn-quiet btn-sm btn-hang-start" data-preview @click="preview(version)">{{ text.preview }}</button>
+                    <button v-if="canWrite" type="button" class="btn btn-quiet btn-sm" data-rename @click="startNaming(version)">{{ text.rename }}</button>
+                    <button v-if="canWrite" type="button" class="btn btn-quiet btn-sm" data-restore :disabled="sending" @click="restoring = version">{{ text.restore.action }}</button>
+                  </div>
+                </li>
+              </ul>
+            </section>
+          </div>
+          <section v-if="versions" class="card versions__preview" :aria-label="text.preview" data-preview-pane :data-ready="selected !== null && drawnVersion === selected" :data-shown="drawnVersion ?? undefined">
+            <header class="card-header">
+              <h2 class="card-title">{{ selectedVersion ? text.previewOf(timeOf(selectedVersion)) : text.preview }}</h2>
+              <p class="card-description">{{ selected === null ? text.choose : text.previewHelp }}</p>
+            </header>
+            <PlayerControls v-if="previewed" :state="playerState" :stopped="stopped" :bar="playingBar" @toggle="togglePlay" @stop="stop" />
+            <div v-if="previewError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ previewError }}</p></div></div>
             <div class="versions__score-host">
               <DrawFailed v-if="drawFailed" @retry="retryDrawing" />
-              <div ref="host"></div>
+              <div ref="host" data-score-host></div>
             </div>
           </section>
         </div>
@@ -331,76 +334,61 @@ function saveNow(): Promise<void> {
 </template>
 
 <style scoped>
-.versions__muted {
-  margin: 0;
-  color: var(--text-muted);
-}
-.versions__error {
-  margin: 0;
-  color: var(--danger);
-}
-.versions__save {
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--border);
+.versions__back {
+  align-self: flex-start;
 }
 .versions__body {
   display: grid;
   grid-template-columns: minmax(18rem, 26rem) minmax(0, 1fr);
-  gap: var(--space-5);
+  gap: var(--spacing-lg);
   align-items: start;
+}
+.versions__side {
+  display: grid;
+  gap: var(--spacing-md);
+  min-width: 0;
 }
 @media (max-width: 767px) {
   .versions__body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.versions__list ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--space-2);
-}
 .versions__item {
   display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  gap: var(--spacing-3xs);
+  padding: var(--spacing-sm) 1.25rem;
 }
-.versions__item--selected {
-  border-color: var(--accent, var(--text));
+.versions__item + .versions__item {
+  border-top: 1px solid var(--color-line-divider);
 }
-.versions__line {
+/* The one shown beside the list. */
+.versions__item[aria-current="true"] {
+  background: var(--color-surface-inset);
+  box-shadow: inset 2px 0 0 var(--color-text-strong);
+}
+.versions__line,
+.versions__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+  gap: var(--spacing-3xs) var(--spacing-sm);
   font-variant-numeric: tabular-nums;
 }
+.versions__actions {
+  gap: var(--spacing-3xs);
+}
 .versions__time {
-  font-weight: 600;
+  color: var(--color-text-strong);
 }
 .versions__name {
   overflow-wrap: anywhere;
 }
-.versions__tag {
-  margin-right: var(--space-2);
-  padding: 0 0.375rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
 .versions__preview {
-  display: grid;
-  gap: var(--space-3);
   min-width: 0;
 }
 .versions__score-host {
-  --draw-failed-inset: 1rem;
+  --draw-failed-inset: 0;
   min-height: 12rem;
   overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
 }
 </style>

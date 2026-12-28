@@ -12,7 +12,11 @@
 // finds the member's rights changed closes the score, for ScorePage to open it anew or leave it
 // (docs/spec/collab.md, section 7). A score nobody may change here opens read-only (access.ts).
 import { HocuspocusProvider } from "@hocuspocus/provider";
-import { AppButton, AppConfirmDialog } from "@karyl-chan/ui";
+import HistoryIcon from "@master/icons-vue/native/16/soft/history";
+import PencilIcon from "@master/icons-vue/native/16/soft/pencil";
+import SettingsIcon from "@master/icons-vue/native/16/soft/settings";
+import XIcon from "@master/icons-vue/native/16/soft/x";
+import { AppConfirmDialog, AppSelectField } from "@karyl-chan/ui";
 import { type ClosedNotice, type CollabTicket, type PhraseSummary, type Role, scoreDetails } from "@studio/contracts";
 import { createEditorSession, decideView, type EditorSession, type SessionHint, textEntryEffectOf, type View } from "@studio/score-editor";
 import {
@@ -83,6 +87,7 @@ import { partMix, type PlaybackOptions, saveMix, savePlayback, type ScoreMix, st
 import { type DropSpot, dropSpotOf, phraseContents } from "../phraseSidebar";
 import { barsOfPart, FLAG_STROKE, flagMarksOf, type FlagMark, STRUCTURE_STROKE } from "../overlay";
 import { hasOwnKeys } from "../ownKeys";
+import { afterPopup, fromOpenList } from "../popups";
 import { joinPresence, localStateOf, membersOf, type Peer, type PeerMark, peerMarksOf, type PresenceLink, selectionBoxes, TAG } from "../presence";
 import { barsToSave, type BarsToSave } from "../savePhrase";
 import { useReadMark } from "../readMark";
@@ -229,7 +234,7 @@ const scroller = ref<HTMLElement>();
 const end = ref<HTMLElement>();
 /** The keyboard back on the score, where it is. */
 function focusScore(): void {
-  scroller.value?.focus({ preventScroll: true });
+  afterPopup(() => scroller.value?.focus({ preventScroll: true }));
 }
 const score = shallowRef<ScoreJSON | null>(null);
 /** The parts of the score, to choose from. */
@@ -281,7 +286,7 @@ function toggleMixer(): void {
 
 /** Esc in the mixer closes it, as it does every panel. */
 function onMixerKey(event: KeyboardEvent): void {
-  if (textEntryEffectOf(event, keyPlatform()) !== "cancelEntry") return;
+  if (fromOpenList(event) || textEntryEffectOf(event, keyPlatform()) !== "cancelEntry") return;
   event.preventDefault();
   closeSide();
 }
@@ -503,7 +508,12 @@ const deletion = computed(() => {
 // The part asked about is gone (another member deleted it): the question goes, and does not come
 // back by itself if the part does (an undo).
 watch(deletion, (asked) => {
-  if (asked === null) deleting.value = null;
+  if (asked !== null) return;
+  deleting.value = null;
+  // The part went with the button that asked, whoever deleted it: the keyboard is not left with nothing.
+  afterPopup(() => {
+    if (document.activeElement === document.body) focusScore();
+  });
 });
 
 /** The contents of the phrases previewed and dropped, each asked for once per revision. */
@@ -800,8 +810,8 @@ function onScale(scale: number): void {
 }
 
 /** The narrow Read view's part switcher: the part chosen is the one shown, now and the next time this score is opened here. */
-function onNarrowPart(event: Event): void {
-  const partId = (event.target as HTMLSelectElement).value;
+function onNarrowPart(partId: string | null): void {
+  if (partId === null) return;
   narrowPart.value = partId;
   saveNarrowPart(scoreId, partId);
   showChosenParts();
@@ -1209,76 +1219,74 @@ onBeforeUnmount(() => {
   <template v-else>
     <AppHeader />
     <main class="score" :data-view="view" :data-layout="view && (narrow ? 'narrow' : 'wide')" :data-input-mode="editing ? input.mode : undefined" @keydown="onPageKey($event, false)">
-      <header class="score__toolbar">
+      <header>
         <!-- Which score, and who is on it: the score's own line. -->
-        <div class="score__identity">
+        <div class="editor-bar">
           <TitleEditor v-if="editingTitle && score && view === 'editable'" :platform="keyPlatform()" :title="score.title" :artist="score.artist" @apply="applyTitle" @cancel="cancelTitle" />
           <template v-else>
-            <h1 class="score__title" data-title>{{ shownTitle }}</h1>
-            <span v-if="score?.artist" class="score__artist" data-artist>{{ score.artist }}</span>
-            <AppButton v-if="view === 'editable' && score" variant="ghost" size="sm" data-edit-title :title="text.heading.editTitle" @click="editingTitle = true">
-              {{ text.heading.edit }}
-            </AppButton>
+            <h1 class="editor-bar__title" data-title>{{ shownTitle }}</h1>
+            <span v-if="score?.artist" class="quiet" data-artist>{{ score.artist }}</span>
+            <button v-if="view === 'editable' && score" type="button" class="btn btn-quiet btn-xs btn-square" data-edit-title :aria-label="text.heading.edit" :title="text.heading.editTitle" @click="editingTitle = true"><PencilIcon class="icon" aria-hidden="true" /></button>
           </template>
-          <span v-if="!loadError" class="score__sync" :data-sync="shownSync">{{ syncText[shownSync] }}</span>
+          <span v-if="!loadError" class="badge badge-dot" :class="{ 'badge-success': shownSync === 'synced', 'badge-danger': shownSync === 'offline' }" :data-sync="shownSync">{{ syncText[shownSync] }}</span>
           <div class="score__around">
             <ul v-if="members.length > 0" class="score__members" data-members :aria-label="text.presence.members">
-              <li v-for="member in members" :key="member.accountId" class="score__member" data-member :data-account="member.accountId" :data-mode="member.mode">
+              <li v-for="member in members" :key="member.accountId" class="badge badge-outline score__member" data-member :data-account="member.accountId" :data-mode="member.mode">
                 <span class="score__member-dot" :style="{ background: member.color }"></span>
                 <span>{{ member.displayName }}</span>
-                <span v-if="member.mode === 'read'" class="score__member-mode">{{ text.presence.reading }}</span>
+                <span v-if="member.mode === 'read'" class="quiet">{{ text.presence.reading }}</span>
               </li>
             </ul>
-            <RouterLink v-if="opening && !isGuest" class="score__settings" data-versions-link :to="{ name: 'score-versions', params: { id: opening.scoreId } }">{{ text.versions }}</RouterLink>
-            <RouterLink v-if="opening && !isGuest" class="score__settings" :to="{ name: 'score-settings', params: { id: opening.scoreId } }">{{ text.settings }}</RouterLink>
+            <RouterLink v-if="opening && !isGuest" class="btn btn-quiet btn-sm" data-versions-link :to="{ name: 'score-versions', params: { id: opening.scoreId } }"><HistoryIcon class="icon" aria-hidden="true" />{{ text.versions }}</RouterLink>
+            <RouterLink v-if="opening && !isGuest" class="btn btn-quiet btn-sm" :to="{ name: 'score-settings', params: { id: opening.scoreId } }"><SettingsIcon class="icon" aria-hidden="true" />{{ text.settings }}</RouterLink>
           </div>
         </div>
         <!-- What can be done with it, in groups: playing, how it is shown, editing, the flags. -->
-        <div v-if="view" class="score__tools">
+        <div v-if="view" class="editor-bar score__tools">
           <template v-if="!narrow">
             <div class="score__group" role="group" :aria-label="text.toolbar.playback">
               <PlayerControls :state="playerState" :stopped="stopped" :bar="playingBar" @toggle="onToolbar(togglePlay)" @stop="onToolbar(stop)" @retry="onToolbar(retrySound)" />
             </div>
             <div class="score__group" role="group" :aria-label="text.toolbar.view">
               <DisplayControls :parts="parts" :hidden="display.hidden" :scale="display.scale" @hide="onHide" @scale="onScale" />
-              <AppButton variant="ghost" size="sm" data-toggle-mixer :aria-pressed="mixerOpen" :title="text.mixer.openKey(keyOf('mixer'))" @click="toggleMixer">
+              <button type="button" class="btn btn-quiet btn-sm" data-toggle-mixer :aria-pressed="mixerOpen" :title="text.mixer.openKey(keyOf('mixer'))" @click="toggleMixer">
                 {{ text.mixer.open }}
-              </AppButton>
+              </button>
               <ExportMenu v-if="!isGuest && score" @export="onToolbar(() => exportAs($event))" />
             </div>
           </template>
           <div v-if="view === 'editable' || editing" class="score__group" role="group" :aria-label="text.toolbar.edit">
             <div v-if="view === 'editable'" class="score__bars">
-              <AppButton variant="ghost" size="sm" data-insert-bar :title="text.bars.insertKey(keyOf({ effect: 'insertBarBefore' }))" @click="onToolbar(() => session?.insertBar('before'))">
+              <button type="button" class="btn btn-quiet btn-sm" data-insert-bar :title="text.bars.insertKey(keyOf({ effect: 'insertBarBefore' }))" @click="onToolbar(() => session?.insertBar('before'))">
                 {{ text.bars.insert }}
-              </AppButton>
-              <AppButton variant="ghost" size="sm" data-delete-bars :title="text.bars.removeKey(keyOf({ effect: 'deleteBars' }))" @click="onToolbar(() => session?.deleteBars())">
+              </button>
+              <button type="button" class="btn btn-quiet btn-sm" data-delete-bars :title="text.bars.removeKey(keyOf({ effect: 'deleteBars' }))" @click="onToolbar(() => session?.deleteBars())">
                 {{ text.bars.remove }}
-              </AppButton>
-              <AppButton variant="ghost" size="sm" data-toggle-palette :aria-pressed="paletteOpen" :title="strings.palette.openKey(keyOf('palette'))" @click="togglePalette">
+              </button>
+              <button type="button" class="btn btn-quiet btn-sm" data-toggle-palette :aria-pressed="paletteOpen" :title="strings.palette.openKey(keyOf('palette'))" @click="togglePalette">
                 {{ strings.palette.open }}
-              </AppButton>
-              <AppButton variant="ghost" size="sm" data-toggle-panel :aria-pressed="propertiesOpen" :title="strings.properties.openKey(keyOf('properties'))" @click="toggleProperties">
+              </button>
+              <button type="button" class="btn btn-quiet btn-sm" data-toggle-panel :aria-pressed="propertiesOpen" :title="strings.properties.openKey(keyOf('properties'))" @click="toggleProperties">
                 {{ strings.properties.open }}
-              </AppButton>
-              <AppButton v-if="onDrums" variant="ghost" size="sm" data-toggle-drum-pads :aria-pressed="drumPadsOpen" :title="strings.drumPads.openKey(keyOf('drumPads'))" @click="toggleDrumPads">
+              </button>
+              <button v-if="onDrums" type="button" class="btn btn-quiet btn-sm" data-toggle-drum-pads :aria-pressed="drumPadsOpen" :title="strings.drumPads.openKey(keyOf('drumPads'))" @click="toggleDrumPads">
                 {{ strings.drumPads.open }}
-              </AppButton>
-              <AppButton variant="ghost" size="sm" data-toggle-parts :aria-pressed="partsOpen" :title="text.parts.panelKey(keyOf('partsPanel'))" @click="toggleEditSide('parts')">
+              </button>
+              <button type="button" class="btn btn-quiet btn-sm" data-toggle-parts :aria-pressed="partsOpen" :title="text.parts.panelKey(keyOf('partsPanel'))" @click="toggleEditSide('parts')">
                 {{ text.parts.panel }}
-              </AppButton>
-              <AppButton variant="ghost" size="sm" data-toggle-phrases :aria-pressed="sidebarOpen" :title="text.phraseSidebar.openKey(keyOf('phraseSidebar'))" @click="toggleEditSide('phrases')">
+              </button>
+              <button type="button" class="btn btn-quiet btn-sm" data-toggle-phrases :aria-pressed="sidebarOpen" :title="text.phraseSidebar.openKey(keyOf('phraseSidebar'))" @click="toggleEditSide('phrases')">
                 {{ text.phraseSidebar.open }}
-              </AppButton>
+              </button>
             </div>
             <!--
               Without a range of bars the button is disabled only to assistive technology (aria-disabled):
               it stays in the keys' order, its description saying why, and a press does nothing.
             -->
             <template v-if="editing">
-              <AppButton
-                variant="ghost"
-                size="sm"
+              <button
+                type="button"
+                class="btn btn-quiet btn-sm"
                 data-save-phrase
                 :class="{ score__unavailable: selectedBars === null }"
                 :aria-disabled="selectedBars === null"
@@ -1287,7 +1295,7 @@ onBeforeUnmount(() => {
                 @click="openSavePhrase"
               >
                 {{ strings.savePhrase.open }}
-              </AppButton>
+              </button>
               <span id="save-phrase-why" hidden>{{ strings.savePhrase.barsOnly }}</span>
             </template>
           </div>
@@ -1301,16 +1309,13 @@ onBeforeUnmount(() => {
               @next="onToolbar(goToNextFlag)"
             />
           </div>
-          <label v-if="narrow && parts.length > 0" class="score__part">
-            {{ text.display.part }}
-            <select data-part-switcher :value="narrowPart ?? undefined" @change="onNarrowPart">
-              <option v-for="part in parts" :key="part.id" :value="part.id">{{ part.name }}</option>
-            </select>
-          </label>
+          <div v-if="narrow && parts.length > 0" class="inline-field">
+            <span aria-hidden="true">{{ text.display.part }}</span>
+            <AppSelectField class="select-sm" data-part-switcher :aria-label="text.display.part" :drawer-title="text.display.part" :model-value="narrowPart" :options="parts.map((part) => ({ value: part.id, label: part.name }))" @update:model-value="onNarrowPart" />
+          </div>
         </div>
         <NoteToolbar
           v-if="view === 'editable'"
-          class="score__notes"
           :input="input"
           :kind="selected.kind"
           editable
@@ -1328,24 +1333,28 @@ onBeforeUnmount(() => {
           words is not read out everywhere. The notice itself (`.score__notice`) is in it only while
           there is one, so that "no notice" is no element, as before.
         -->
-        <div class="score__status" role="status">
-          <p v-if="notice" class="score__notice">
-            <span>{{ notice }}</span>
-            <AppButton variant="ghost" size="sm" @click="dismissNotice">{{ text.dismiss }}</AppButton>
+        <div role="status">
+          <p v-if="notice" class="banner banner-info score__notice">
+            <span class="banner-content">
+              <span>{{ notice }}</span>
+              <button type="button" class="btn btn-quiet btn-xs" @click="dismissNotice">{{ text.dismiss }}</button>
+            </span>
           </p>
         </div>
       </header>
-      <p v-if="loadError" class="score__error" role="alert">{{ loadError }}</p>
-      <p v-if="gone" class="score__error" role="alert">{{ strings.guest.gone }}</p>
-      <p v-else-if="closedBecause" class="score__error" role="alert" data-closed>
-        <span>{{ text.closed.reasons[closedBecause] }}</span>
-        <AppButton variant="ghost" size="sm" @click="reloadFromServer">{{ text.closed.reload }}</AppButton>
-      </p>
+      <div v-if="loadError" class="alert alert-danger score__alert" role="alert"><div class="alert-body"><p class="alert-description">{{ loadError }}</p></div></div>
+      <div v-if="gone" class="alert alert-danger score__alert" role="alert"><div class="alert-body"><p class="alert-description">{{ strings.guest.gone }}</p></div></div>
+      <div v-else-if="closedBecause" class="banner banner-danger" role="alert" data-closed>
+        <div class="banner-content">
+          <span>{{ text.closed.reasons[closedBecause] }}</span>
+          <button type="button" class="btn btn-xs" @click="reloadFromServer">{{ text.closed.reload }}</button>
+        </div>
+      </div>
       <!-- Once the score is open: before, there is nothing to keep editing. Typing goes on only in the edit view one types in. -->
-      <p v-else-if="view && shownSync === 'offline'" class="score__banner" role="status" data-offline>
-        {{ view === "editable" ? text.offline.editing : text.offline.reading }}
+      <p v-else-if="view && shownSync === 'offline'" class="banner banner-warning" role="status" data-offline>
+        <span class="banner-content">{{ view === "editable" ? text.offline.editing : text.offline.reading }}</span>
       </p>
-      <p v-if="behind" class="score__banner score__banner--note" role="status" data-behind>{{ text.mixer.behind }}</p>
+      <p v-if="behind" class="banner" role="status" data-behind><span class="banner-content">{{ text.mixer.behind }}</span></p>
       <div class="score__body">
       <PalettePanel
         v-if="paletteOpen"
@@ -1378,10 +1387,10 @@ onBeforeUnmount(() => {
       >
         <div class="score__page">
           <DrawFailed v-if="drawFailed" @retry="onToolbar(retryDrawing)" />
-          <div ref="host" :data-ready="ready" :data-parts="shown.join(',')"></div>
+          <div ref="host" data-score-host :data-ready="ready" :data-parts="shown.join(',')"></div>
           <!-- Also in a score two members left with no bars, which the engine may not report drawn: +bar brings it back. -->
           <div v-if="view === 'editable' && (ready || score?.bars.length === 0)" ref="end" class="score__end">
-            <AppButton variant="ghost" size="sm" data-append-bar :title="text.bars.appendTitle" @click="onToolbar(() => session?.appendBar())">{{ text.bars.append }}</AppButton>
+            <button type="button" class="btn btn-sm" data-append-bar :title="text.bars.appendTitle" @click="onToolbar(() => session?.appendBar())">{{ text.bars.append }}</button>
           </div>
           <svg v-if="view" class="score__overlay" aria-hidden="true">
             <!-- Invisible: they only tell the e2e tests where no overlay may go. -->
@@ -1398,12 +1407,12 @@ onBeforeUnmount(() => {
               :width="mark.rect.width"
               :height="mark.rect.height"
             />
-            <rect v-if="playheadRect" data-playhead class="score__playhead" :x="playheadRect.x" :y="playheadRect.y" :width="playheadRect.width" :height="playheadRect.height" />
+            <rect v-if="playheadRect" data-playhead class="mark-playhead" :x="playheadRect.x" :y="playheadRect.y" :width="playheadRect.width" :height="playheadRect.height" />
             <rect
               v-for="(box, index) in selectionRects"
               :key="`selection-${index}`"
               data-selection
-              class="score__selection"
+              class="mark-selection"
               :x="box.x"
               :y="box.y"
               :width="box.width"
@@ -1413,7 +1422,7 @@ onBeforeUnmount(() => {
               v-for="(box, index) in structureRects"
               :key="`structure-${index}`"
               data-structure
-              class="score__structure"
+              class="mark-structure"
               :stroke-width="STRUCTURE_STROKE"
               :x="box.x"
               :y="box.y"
@@ -1555,10 +1564,10 @@ onBeforeUnmount(() => {
         @drop="dropAtCursor"
         @drag="onDrag"
       />
-      <aside v-if="mixerOpen && view && !narrow" ref="mixerPanel" class="score__side" data-mixer-panel tabindex="-1" :aria-label="text.mixer.title" @keydown="onMixerKey">
-        <header class="score__side-header">
-          <h2 class="score__side-title">{{ text.mixer.title }}</h2>
-          <AppButton variant="ghost" size="sm" @click="closeSide">{{ text.mixer.close }}</AppButton>
+      <aside v-if="mixerOpen && view && !narrow" ref="mixerPanel" class="side-panel score__side" data-mixer-panel tabindex="-1" :aria-label="text.mixer.title" @keydown="onMixerKey">
+        <header class="side-panel__header">
+          <h2 class="side-panel__title">{{ text.mixer.title }}</h2>
+          <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end" :aria-label="text.mixer.close" :title="text.mixer.close" @click="closeSide"><XIcon class="icon" aria-hidden="true" /></button>
         </header>
         <MixerControls :parts="mixerParts" :mix="mix" :playback="playback" :loop="loopText" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
       </aside>
@@ -1589,9 +1598,9 @@ onBeforeUnmount(() => {
       </section>
       <footer v-if="narrow" class="score__playbar" data-playbar>
         <PlayerControls :state="playerState" :stopped="stopped" :bar="playingBar" @toggle="onToolbar(togglePlay)" @stop="onToolbar(stop)" @retry="onToolbar(retrySound)" />
-        <AppButton variant="ghost" size="sm" :aria-expanded="drawerOpen" @click="drawerOpen = !drawerOpen">
+        <button type="button" class="btn btn-quiet btn-sm" :aria-expanded="drawerOpen" @click="drawerOpen = !drawerOpen">
           {{ drawerOpen ? text.display.closeOptions : text.display.options }}
-        </AppButton>
+        </button>
       </footer>
     </main>
   </template>
@@ -1601,174 +1610,67 @@ onBeforeUnmount(() => {
 .score {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 3rem);
+  height: calc(100vh - var(--studio-header));
   /* A phone's browser bars come and go: the player at the bottom stays in sight. */
-  height: calc(100dvh - 3rem);
-}
-.score__toolbar {
-  display: grid;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-surface);
-}
-/* The score's own line: its title and state on the left, who is on it and where else to go on the right. */
-.score__identity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-2) var(--space-5);
+  height: calc(100dvh - var(--studio-header));
 }
 .score__around {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-4);
+  gap: var(--spacing-xs) var(--spacing-md);
   margin-left: auto;
-  font-size: 0.875rem;
-}
-.score__settings {
-  color: var(--text-muted);
-  text-decoration: none;
-}
-.score__settings:hover {
-  color: var(--text);
-  text-decoration: underline;
+  font-size: var(--font-size-secondary);
 }
 /* The tools, in groups set apart by a hairline: playing, showing, editing, the flags. */
 .score__tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  /* Narrow enough for one line at 1280 px on drums too, whose button would else push the score down. */
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-2) var(--space-5);
-  border-top: 1px solid var(--border);
-  background: var(--bg-page);
+  background: var(--color-surface-base);
 }
-/* The note toolbar's own line: its hairline is above it, the toolbar's own below. */
-.score__toolbar .score__notes {
-  border-top: 1px solid var(--border);
-  border-bottom: 0;
+/* Narrow enough for one line at 1280 px on drums too, whose button would else push the score down. */
+.score__tools :deep(.btn-quiet:not(.btn-square)) {
+  padding-inline: var(--spacing-xs);
 }
 .score__group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-2);
+  gap: var(--spacing-3xs) var(--spacing-xs);
 }
 .score__group + .score__group {
-  padding-left: var(--space-3);
-  border-left: 1px solid var(--border);
+  padding-left: var(--spacing-sm);
+  border-left: 1px solid var(--color-line-divider);
 }
-.score[data-layout="narrow"] .score__identity,
-.score[data-layout="narrow"] .score__tools {
-  padding-inline: var(--space-4);
-}
-.score__part {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: 0.875rem;
-}
-/* In the toolbar: as tall as the small buttons beside it. */
-.score__part select {
-  padding-block: 0;
+.score__alert {
+  margin: var(--spacing-md) var(--spacing-lg);
 }
 .score__playbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border-top: 1px solid var(--border);
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md);
+  border-top: 1px solid var(--color-line-divider);
 }
 .score__drawer {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--spacing-sm);
   /* The score keeps some room above it on a phone: the drawer scrolls instead. */
   max-height: 45vh;
   overflow-y: auto;
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border);
-}
-/* The mixer at the side of the score, as the panels of the edit view are. */
-.score__side {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  width: 18rem;
-  flex: none;
-  padding: var(--space-3) var(--space-4);
-  border-left: 1px solid var(--border);
-  background: var(--bg-surface);
-  overflow-y: auto;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-top: 1px solid var(--color-line-divider);
 }
 /* It has the focus only as it opens, for the keys to go on from there: no part of it to press. */
 .score__side:focus {
   outline: none;
 }
-.score__side-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.score__side-title {
-  margin: 0;
-  font-size: 1rem;
-}
-.score__title {
-  margin: 0;
-  color: var(--text-strong);
-  font-size: 1.125rem;
-  font-weight: 700;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-.score__artist {
-  color: var(--text-muted);
-}
-.score__sync {
-  color: var(--text-muted);
-  font-size: 0.875rem;
-}
-.score__sync[data-sync="offline"] {
-  color: var(--danger);
-}
-.score__status:not(:empty) {
-  padding: var(--space-2) var(--space-5);
-  border-top: 1px solid var(--border);
-}
-.score__notice {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: 0.875rem;
-}
 .score__mark-name {
-  margin: 0;
-  padding: var(--space-1) var(--space-4);
-  border-top: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--text-strong);
-  font-size: 0.875rem;
+  padding: var(--spacing-3xs) var(--spacing-md);
+  border-top: 1px solid var(--color-line-divider);
+  background: var(--color-surface-raised);
+  color: var(--color-text-strong);
+  font-size: var(--font-size-secondary);
   text-align: center;
-}
-.score__error {
-  margin: var(--space-4) var(--space-5);
-  color: var(--danger);
-}
-/* Above the score, never over it: the score moves down while it is there. */
-.score__banner {
-  margin: 0;
-  padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--danger);
-  font-size: 0.875rem;
-}
-.score__banner--note {
-  color: var(--text-muted);
 }
 /* The palette, the score, and the panel at its side. */
 .score__body {
@@ -1802,12 +1704,12 @@ onBeforeUnmount(() => {
 .score__bars {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--spacing-3xs);
 }
 .score__end {
   display: flex;
   justify-content: center;
-  padding: var(--space-2) 0 var(--space-5);
+  padding: var(--spacing-xs) 0 var(--spacing-lg);
 }
 .score__scroller {
   flex: 1;
@@ -1817,12 +1719,12 @@ onBeforeUnmount(() => {
   overflow-anchor: none;
   outline: none;
   /* The score is drawn in the theme's colours (`followTheme`), on the theme's surface. */
-  background: var(--bg-surface);
+  background: var(--color-surface-raised);
 }
-/* Focused by the keys (or by the page as it opens): an accent line along its top says the keys
+/* Focused by the keys (or by the page as it opens): a line along its top says the keys
    now go to the score; quieter than a ring around the whole page of it. */
 .score__scroller:focus-visible {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 2px 0 var(--color-focus);
 }
 @media (forced-colors: active) {
   .score__scroller:focus-visible {
@@ -1848,47 +1750,33 @@ onBeforeUnmount(() => {
  */
 .score__flag--box {
   fill: none;
-  stroke: rgba(220, 38, 38, 0.7);
+  stroke: color-mix(in oklab, var(--color-danger) 80%, transparent);
 }
 .score__flag--box[data-kind="invalidContent"] {
-  stroke: rgba(124, 58, 237, 0.7);
+  stroke: light-dark(#7c3aed, #a78bfa);
   stroke-dasharray: 4 3;
 }
 /* A mark on a note: filled only, as the cursor is. */
 .score__flag--note {
-  fill: rgba(220, 38, 38, 0.3);
-}
-/* Filled only, as the cursor is. */
-.score__playhead {
-  fill: rgba(37, 99, 235, 0.12);
-}
-/* Filled only, as the cursor is. */
-.score__selection {
-  fill: rgba(37, 99, 235, 0.18);
-}
-/* Dashed over every part: what is done there changes all of them. Its stroke is inside the rectangle (`structureBoxesOf`). */
-.score__structure {
-  fill: none;
-  stroke: var(--selected);
-  stroke-dasharray: 6 4;
+  fill: color-mix(in oklab, var(--color-danger) 30%, transparent);
 }
 /* Where a phrase dragged would go: filled only, as the selection is. */
 .score__drop {
-  fill: rgba(22, 163, 74, 0.22);
+  fill: color-mix(in oklab, var(--color-success) 22%, transparent);
 }
 /* A part of another kind: the phrase cannot be dropped there. */
 .score__drop--refused {
-  fill: rgba(220, 38, 38, 0.22);
+  fill: color-mix(in oklab, var(--color-danger) 22%, transparent);
 }
 .score__drop-label {
   position: absolute;
   z-index: 5;
   overflow: hidden;
-  padding: 0 var(--space-1);
+  padding: 0 var(--spacing-3xs);
   border-radius: 3px;
-  background: rgba(220, 38, 38, 0.85);
-  color: var(--text-on-accent);
-  font-size: 0.75rem;
+  background: #b91c1c;
+  color: var(--studio-on-mark);
+  font-size: var(--font-size-meta);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -1907,10 +1795,9 @@ onBeforeUnmount(() => {
 .score__name-tag {
   position: absolute;
   z-index: 5;
-  box-sizing: border-box;
   overflow: hidden;
   border-radius: 3px;
-  color: var(--text-on-accent);
+  color: var(--studio-on-mark);
   white-space: nowrap;
   text-overflow: ellipsis;
   pointer-events: none;
@@ -1921,23 +1808,17 @@ onBeforeUnmount(() => {
 .score__members {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 0.875rem;
+  gap: var(--spacing-3xs) var(--spacing-sm);
+  font-size: var(--font-size-secondary);
 }
 .score__member {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--spacing-3xs);
 }
 .score__member-dot {
   width: 0.625rem;
   height: 0.625rem;
   border-radius: 50%;
-}
-.score__member-mode {
-  color: var(--text-muted);
 }
 </style>

@@ -102,15 +102,12 @@ importers:
       '@hocuspocus/provider':
         specifier: ^4.8.0
         version: 4.8.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
-      '@iconify/vue':
-        specifier: ^5.0.5
-        version: 5.0.5(vue@3.5.45(typescript@6.0.3))
       '@karyl-chan/ui':
-        specifier: 0.5.0
-        version: 0.5.0(@iconify/vue@5.0.5(vue@3.5.45(typescript@6.0.3)))(@popperjs/core@2.11.8)(nanoid@6.0.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(vue-router@5.5.0(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(rolldown@1.2.19)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(tsx@4.23.15))(vue@3.5.45(typescript@6.0.3)))(vue@3.5.45(typescript@6.0.3))
-      '@popperjs/core':
-        specifier: ^2.11.8
-        version: 2.11.8
+        specifier: 0.9.0
+        version: 0.9.0(@master/css@2.3.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(vue-router@5.5.0(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(rolldown@1.2.19)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(tsx@4.23.15))(vue@3.5.45(typescript@6.0.3)))(vue@3.5.45(typescript@6.0.3))
+      '@master/icons-vue':
+        specifier: 1.1.0
+        version: 1.1.0(vue@3.5.45(typescript@6.0.3))
       '@studio/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -557,14 +554,6 @@ packages:
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
 
-  '@iconify/types@2.0.0':
-    resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
-
-  '@iconify/vue@5.0.5':
-    resolution: {integrity: sha512-O4SHjEKCQ2KTupa0tOd7MIuDdi8Pg6y9fCvsqccX8nYW8Wuy+ZbEgpzw7gZTN3ThyFjY9uo29ZLZ8MQjjMJRBw==}
-    peerDependencies:
-      vue: '>=3.0.0'
-
   '@ioredis/commands@1.10.0':
     resolution: {integrity: sha512-UmeW7z4LfctwoQ5wkhVzgq8tXkreED2xZGpX+Bg+zA+WJFZCT6c062AfCK/Dfk81xZnnwdhJCUMkitihRaoC2Q==}
 
@@ -597,13 +586,10 @@ packages:
       vue:
         optional: true
 
-  '@karyl-chan/ui@0.5.0':
-    resolution: {integrity: sha512-nErDSVPUpEDoa+TgGXrpdQKvDAhhlfonvUoRUmsT5f8Bgz7ZgyFsrld2lUYX5BxAaOYg+1tykJ4MaU6846YsrQ==}
+  '@karyl-chan/ui@0.9.0':
+    resolution: {integrity: sha512-4Fqk2BCubMASE6Yg25oEQn47wuOHEhvR6yLgxqwvhQM8e+SEkPrZDmNKMtICwe0o4A9lB/h4ACouqMnH5DhO9A==}
     engines: {node: '>=22'}
     peerDependencies:
-      '@iconify/vue': '>=5'
-      '@popperjs/core': '>=2'
-      nanoid: '>=3'
       pinia: '>=3'
       vue: '>=3.5'
       vue-router: '>=4'
@@ -622,6 +608,98 @@ packages:
 
   '@lifeomic/attempt@3.1.0':
     resolution: {integrity: sha512-QZqem4QuAnAyzfz+Gj5/+SLxqwCAw2qmt7732ZXodr6VDWGeYLG6w1i/vYLa55JQM9wRuBKLmXmiZ2P0LtE5rw==}
+
+  '@master/css-binding-darwin-arm64@2.3.2':
+    resolution: {integrity: sha512-+2VHCg5HkXCSGvGJ3TFmJoABz1E6LcuKo+8rhiOas6PdS6aZmgBouf5T/wgAPcexzClhdUOpDdAmxhHxW91KVg==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@master/css-binding-darwin-x64@2.3.2':
+    resolution: {integrity: sha512-B90lOAo+wSqbvVFS/bwt7VSupSY0kSYXmowB2y8fjr46jKV/iPpo8vTWERSL2tfU7p+BQJ0fKmAlI1UUccF5jA==}
+    engines: {node: '>=24'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@master/css-binding-linux-arm64-gnu@2.3.2':
+    resolution: {integrity: sha512-YUclOaCiG+1dG0PDCSv1Q2ItTHmaaQpI6A6UhuP+Hb/OGidV0ecI8S9mdpnnVwa7HLz7PU/JAXutBqP2KaGskw==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@master/css-binding-linux-arm64-musl@2.3.2':
+    resolution: {integrity: sha512-UJSDwPKRjaQm7++HvK2W6SvNIo2+BWBN2C/0i/RUJSlKSA7SEqvP+Joq5TwC38QYJsZhe0D5TaP/JrnB9zq7xg==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@master/css-binding-linux-x64-gnu@2.3.2':
+    resolution: {integrity: sha512-4byuilDWT+mZmjJPv+/kuQxQVrYyRsGki5dSZTpgN4QJJEt3vFglzqJi2f4/Q72fBBTB38gFq55elbmNZQNjdg==}
+    engines: {node: '>=24'}
+    cpu: [x64]
+    os: [linux]
+
+  '@master/css-binding-linux-x64-musl@2.3.2':
+    resolution: {integrity: sha512-F7Dw0SLeunhcraVWb+oB/+HsN+0MKeQwJZV99QRbHnn7OGsJYTWwJfSdHfuCrWXpgkoyjR+38v06+slhseN24Q==}
+    engines: {node: '>=24'}
+    cpu: [x64]
+    os: [linux]
+
+  '@master/css-binding-wasm-compiler@2.3.2':
+    resolution: {integrity: sha512-FDGisnhDUCORmlajUTpKuD40K7aJg7t/P+HSeAC8aAkyFuOUO0dwwNfM0z/ZIXRJKur4I102bvfSr1MCXfgLfg==}
+    engines: {node: '>=24'}
+
+  '@master/css-binding-wasm-engine@2.3.2':
+    resolution: {integrity: sha512-0QYCG++5NOH6VISuE4QB3wQrlyzYy6mtZdXyymJy/hJyZC8eOTHEV+ZEVnjnalMaSeOlLqlYUYLnYaP6gCk65g==}
+    engines: {node: '>=24'}
+
+  '@master/css-binding-wasm-tooling@2.3.2':
+    resolution: {integrity: sha512-opCzEvZguOC3EUYe9fzIvu4XSfMg0QshY2oec4miXrhXNfybfY3JxcZ+oyhBu5vjHKMmhMh6csT0jSy3DyIvVA==}
+    engines: {node: '>=24'}
+
+  '@master/css-binding-win32-arm64-msvc@2.3.2':
+    resolution: {integrity: sha512-dSK/aTY72z/qq/pgzFW+9REx0ER6sb+4CwknxcCmAtMknV83/56jQ+JQCtKzE62xoatoSTVoAV+bBkCPyx3H1Q==}
+    engines: {node: '>=24'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@master/css-binding-win32-x64-msvc@2.3.2':
+    resolution: {integrity: sha512-t7xMHre9NcGbC17tNkYG+unQoO04/yT+i10ymzpXh+O4+UEbN0sYiddbnNhj92LaA6DOHb9mazyiyCqqllAd3Q==}
+    engines: {node: '>=24'}
+    cpu: [x64]
+    os: [win32]
+
+  '@master/css-binding@2.3.2':
+    resolution: {integrity: sha512-2Ao2voJHAJCcHMnwmYKDuYAbmcFQwyVL1kl8sv1TFttnknXQtbXuVhRR4c96cCW8JJKadYw2rKBtScgHTiMFLQ==}
+    engines: {node: '>=24'}
+
+  '@master/css-preset@2.3.2':
+    resolution: {integrity: sha512-sW+ETfuCy6nVwlUV62Ed0csIwgyX8CTHq1XXQbPq8vuT5maaBonNMU/W58kuRbtELPzv3BdlvwLfg8wuRCG03g==}
+    engines: {node: '>=24'}
+
+  '@master/css-schema@2.3.2':
+    resolution: {integrity: sha512-HVzhA87KzFeTnhXR1M5bmZ3tXf5Y6LLbAq2RQylWF2Rjdlovu1gnMLnXj9C7qOJdXe0WAhz5IPku3VG9LOOb8A==}
+    engines: {node: '>=24'}
+
+  '@master/css@2.3.2':
+    resolution: {integrity: sha512-LQzbstfxUZRUA+CrU74qZ4IOUkzwBrYungNBC7YUKdcoqHLTt5HJzE8YAIgYmSnGfvcCXI0Hp8mezGe37qfk7Q==}
+    engines: {node: '>=24'}
+
+  '@master/icons-vue@1.1.0':
+    resolution: {integrity: sha512-vPew8vTnd3hRSz19RsVUORQuO/nhVqhxrvOOcsOnR7FeFmQbJnWjpjGJQPIFTawFzGb4cH2+L7sN73FOaWw7JQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      vue: '>=3.5 <4'
+
+  '@master/icons@1.1.0':
+    resolution: {integrity: sha512-43G/a4QhF6EuSTZSjotjJIQv2XIhzI1canbbUF2gQlnoMMY6llNk37QXvTl+FP+rV5UO/7qGFEuqgpdEbr+ZyQ==}
+    engines: {node: '>=22'}
+
+  '@master/ui@2.6.0':
+    resolution: {integrity: sha512-Io0+5oLr+iFxNZD1S3QsFPVVfMqg+5S5CP3zkv/t1IV/LOgiovfF+IB12VEDLifsd2U56XicjtAnmR3DmyF5jQ==}
+    hasBin: true
+    peerDependencies:
+      '@master/css': ^2.1.9
 
   '@napi-rs/wasm-runtime@1.2.6':
     resolution: {integrity: sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw==}
@@ -734,9 +812,6 @@ packages:
     resolution: {integrity: sha512-iGURLGuKDLakSEl7Pgfv8h7f+XLT+V861Wfhz0zlEl5nyFuKUopdkFBPKqTllTUp06aOwPuH8iuUEb3yp3MpbQ==}
     engines: {node: '>=20'}
     hasBin: true
-
-  '@popperjs/core@2.11.8':
-    resolution: {integrity: sha512-P1st0aksCrn9sGZhp8GMYwBnQsbvAWsZAX44oXNNvLHGqAOcoVxmjZiohstwQ7SqKnbR47akdNi+uleWD8+g6A==}
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     resolution: {integrity: sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==}
@@ -1845,6 +1920,7 @@ packages:
   postcss-selector-parser@7.2.0:
     resolution: {integrity: sha512-Khh/tERVBn0I1499dvBSHY0pWJloMJWUxDsOBM0CCDPAcVZ10Jl2L1qy1f19uEX22spa8Mv7DCdEQJc0cGwBhQ==}
     engines: {node: '>=4'}
+    deprecated: Double-escapes CSS Modules class names (#362). Use 7.2.1.
 
   postcss@8.5.32:
     resolution: {integrity: sha512-LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g==}
@@ -2655,13 +2731,6 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@iconify/types@2.0.0': {}
-
-  '@iconify/vue@5.0.5(vue@3.5.45(typescript@6.0.3))':
-    dependencies:
-      '@iconify/types': 2.0.0
-      vue: 3.5.45(typescript@6.0.3)
-
   '@ioredis/commands@1.10.0': {}
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -2691,15 +2760,16 @@ snapshots:
       ioredis: 5.11.1
       vue: 3.5.45(typescript@6.0.3)
 
-  '@karyl-chan/ui@0.5.0(@iconify/vue@5.0.5(vue@3.5.45(typescript@6.0.3)))(@popperjs/core@2.11.8)(nanoid@6.0.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(vue-router@5.5.0(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(rolldown@1.2.19)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(tsx@4.23.15))(vue@3.5.45(typescript@6.0.3)))(vue@3.5.45(typescript@6.0.3))':
+  '@karyl-chan/ui@0.9.0(@master/css@2.3.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(vue-router@5.5.0(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(rolldown@1.2.19)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(tsx@4.23.15))(vue@3.5.45(typescript@6.0.3)))(vue@3.5.45(typescript@6.0.3))':
     dependencies:
-      '@iconify/vue': 5.0.5(vue@3.5.45(typescript@6.0.3))
-      '@popperjs/core': 2.11.8
-      nanoid: 6.0.2
+      '@master/icons-vue': 1.1.0(vue@3.5.45(typescript@6.0.3))
+      '@master/ui': 2.6.0(@master/css@2.3.2)
       pinia: 4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3))
       vue: 3.5.45(typescript@6.0.3)
     optionalDependencies:
       vue-router: 5.5.0(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(rolldown@1.2.19)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(tsx@4.23.15))(vue@3.5.45(typescript@6.0.3))
+    transitivePeerDependencies:
+      - '@master/css'
 
   '@keyv/bigmap@1.3.1(keyv@5.6.0)':
     dependencies:
@@ -2710,6 +2780,83 @@ snapshots:
   '@keyv/serialize@1.1.1': {}
 
   '@lifeomic/attempt@3.1.0': {}
+
+  '@master/css-binding-darwin-arm64@2.3.2':
+    optional: true
+
+  '@master/css-binding-darwin-x64@2.3.2':
+    optional: true
+
+  '@master/css-binding-linux-arm64-gnu@2.3.2':
+    optional: true
+
+  '@master/css-binding-linux-arm64-musl@2.3.2':
+    optional: true
+
+  '@master/css-binding-linux-x64-gnu@2.3.2':
+    optional: true
+
+  '@master/css-binding-linux-x64-musl@2.3.2':
+    optional: true
+
+  '@master/css-binding-wasm-compiler@2.3.2':
+    dependencies:
+      '@master/css-schema': 2.3.2
+
+  '@master/css-binding-wasm-engine@2.3.2':
+    dependencies:
+      '@master/css-schema': 2.3.2
+
+  '@master/css-binding-wasm-tooling@2.3.2':
+    dependencies:
+      '@master/css-schema': 2.3.2
+
+  '@master/css-binding-win32-arm64-msvc@2.3.2':
+    optional: true
+
+  '@master/css-binding-win32-x64-msvc@2.3.2':
+    optional: true
+
+  '@master/css-binding@2.3.2':
+    dependencies:
+      '@master/css-binding-wasm-compiler': 2.3.2
+      '@master/css-binding-wasm-engine': 2.3.2
+      '@master/css-binding-wasm-tooling': 2.3.2
+      '@master/css-schema': 2.3.2
+    optionalDependencies:
+      '@master/css-binding-darwin-arm64': 2.3.2
+      '@master/css-binding-darwin-x64': 2.3.2
+      '@master/css-binding-linux-arm64-gnu': 2.3.2
+      '@master/css-binding-linux-arm64-musl': 2.3.2
+      '@master/css-binding-linux-x64-gnu': 2.3.2
+      '@master/css-binding-linux-x64-musl': 2.3.2
+      '@master/css-binding-win32-arm64-msvc': 2.3.2
+      '@master/css-binding-win32-x64-msvc': 2.3.2
+
+  '@master/css-preset@2.3.2':
+    dependencies:
+      '@master/css-schema': 2.3.2
+
+  '@master/css-schema@2.3.2':
+    dependencies:
+      csstype: 3.2.3
+
+  '@master/css@2.3.2':
+    dependencies:
+      '@master/css-binding': 2.3.2
+      '@master/css-preset': 2.3.2
+      '@master/css-schema': 2.3.2
+
+  '@master/icons-vue@1.1.0(vue@3.5.45(typescript@6.0.3))':
+    dependencies:
+      '@master/icons': 1.1.0
+      vue: 3.5.45(typescript@6.0.3)
+
+  '@master/icons@1.1.0': {}
+
+  '@master/ui@2.6.0(@master/css@2.3.2)':
+    dependencies:
+      '@master/css': 2.3.2
 
   '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)':
     dependencies:
@@ -2792,8 +2939,6 @@ snapshots:
   '@playwright/test@1.65.0':
     dependencies:
       playwright: 1.65.0
-
-  '@popperjs/core@2.11.8': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true

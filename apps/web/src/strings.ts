@@ -351,9 +351,6 @@ export const strings = {
       edit: (name: string) => `修改「${name}」的屬性`,
       moveUp: (name: string) => `把「${name}」往上移`,
       moveDown: (name: string) => `把「${name}」往下移`,
-      up: "上移",
-      down: "下移",
-      remove: "刪除",
       removeOf: (name: string) => `刪除「${name}」`,
       add: "新增聲部",
       preset: "聲部種類",
@@ -862,6 +859,7 @@ export const strings = {
     logout: "登出",
     account: "帳號設定",
     admin: "後台",
+    pages: "主要頁面",
   },
   // /account, and /account/password where a temporary password must be changed first (docs/spec/accounts.md, section 1).
   account: {
@@ -1260,6 +1258,8 @@ export const strings = {
   } satisfies Partial<Record<ErrorCode, string>>,
   unknownError: "發生錯誤，請稍後再試。",
   loading: "載入中…",
+  /** The close button of a sheet that a menu or a select is on a phone. */
+  close: "關閉",
 } as const;
 
 /** What to tell the person about an error answer. */

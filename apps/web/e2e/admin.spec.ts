@@ -8,7 +8,7 @@ import { expect, test } from "./test";
 
 import { strings } from "../src/strings";
 import { ADMIN, OUTSIDER } from "./environment";
-import { accountsFor, logIn, loggedIn, logInFromStart, newDiscordId, pageErrors, seedAccount, seedScore } from "./pages";
+import { accountMenu, accountsFor, loggedIn, logIn, logInFromStart, newDiscordId, pageErrors, seedAccount, seedScore } from "./pages";
 
 const text = strings.admin;
 
@@ -64,7 +64,7 @@ test("an admin makes an account on /admin, which logs in; resets its password, d
 
   // Disabled: logged out again, and the password no longer logs in.
   await row.getByRole("button", { name: text.disable }).click();
-  const confirm = page.getByRole("dialog", { name: text.disableAccount.title });
+  const confirm = page.getByRole("alertdialog", { name: text.disableAccount.title });
   await expect(confirm).toContainText(text.disableAccount.message(username));
   await confirm.getByRole("button", { name: text.disableAccount.confirm }).click();
   await expect(page.getByRole("status")).toHaveText(text.wasDisabled(username));
@@ -106,7 +106,7 @@ test("an admin hands a disabled Owner's score to a member on /admin, who then fi
   await expect(row.locator(`[data-score="${id}"]`)).toHaveCount(0);
 
   await row.getByRole("button", { name: text.disable }).click();
-  await page.getByRole("dialog", { name: text.disableAccount.title }).getByRole("button", { name: text.disableAccount.confirm }).click();
+  await page.getByRole("alertdialog", { name: text.disableAccount.title }).getByRole("button", { name: text.disableAccount.confirm }).click();
   await expect(row).toHaveAttribute("data-disabled", "true");
   // Beside the disabled account: the score's title and its members who can log in, nothing of its content.
   const listed = row.getByRole("list", { name: text.orphaned.label(owning.username) }).locator(`[data-score="${id}"]`);
@@ -172,7 +172,7 @@ test("an admin binds a Discord id to an account on /admin and unbinds it; one bo
   await expect(page.locator(`[data-account="${second.username}"]`).locator("[data-discord]")).toHaveCount(0);
 
   await row.getByRole("button", { name: text.discord.unbind }).click();
-  const unbind = page.getByRole("dialog", { name: text.discord.unbindTitle });
+  const unbind = page.getByRole("alertdialog", { name: text.discord.unbindTitle });
   await expect(unbind).toContainText(text.discord.unbindMessage(first.username, discordId));
   await unbind.getByRole("button", { name: text.discord.unbind }).click();
   await expect(unbind).toBeHidden();
@@ -204,7 +204,7 @@ test("a username that is taken is refused in the dialog", async ({ page }) => {
 test("anyone but an admin finds the page of nothing at /admin, and no way to it", async ({ page }) => {
   const errors = pageErrors(page);
   await logInFromStart(page, OUTSIDER);
-  await expect(page.getByRole("link", { name: OUTSIDER.displayName })).toBeVisible();
+  await expect(accountMenu(page)).toHaveText(OUTSIDER.displayName);
   await expect(page.getByRole("link", { name: strings.header.admin })).toHaveCount(0);
   await page.goto("/admin");
   await expect(page.getByRole("heading", { name: strings.notFound.title })).toBeVisible();

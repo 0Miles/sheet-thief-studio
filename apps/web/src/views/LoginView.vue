@@ -2,7 +2,7 @@
 // Logging in. On its own, with a username and password; behind the karyl-chan bot, whose proxy
 // drops the session cookie, by a link of its `/studio` command, and this page says why the last
 // link logged nobody in (docs/spec/karyl-login.md, section 7).
-import { AppButton, AppTextField, Stack } from "@karyl-chan/ui";
+import { AppTextField } from "@karyl-chan/ui";
 import { ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -57,24 +57,22 @@ async function submit(): Promise<void> {
 
 <template>
   <main class="login">
-    <section v-if="viaBot" class="login__form" data-karyl-login>
-      <Stack gap="4">
-        <h1 class="login__title">{{ strings.app.name }}</h1>
-        <p v-if="session.expired && !linkError" class="login__expired" role="status">{{ strings.login.expired }}</p>
-        <p v-if="linkError" class="login__error" role="alert">{{ linkError }}</p>
-        <p class="login__karyl">{{ karyl.instructions }}</p>
-      </Stack>
+    <section v-if="viaBot" class="card login__form" data-karyl-login>
+      <header class="card-header"><h1 class="card-title">{{ strings.app.name }}</h1></header>
+      <p v-if="session.expired && !linkError" class="alert alert-info" role="status">{{ strings.login.expired }}</p>
+      <div v-if="linkError" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ linkError }}</p></div></div>
+      <p>{{ karyl.instructions }}</p>
     </section>
-    <form v-else class="login__form" @submit.prevent="submit">
-      <Stack gap="4">
-        <h1 class="login__title">{{ strings.app.name }}</h1>
-        <p v-if="session.expired" class="login__expired" role="status">{{ strings.login.expired }}</p>
-        <AppTextField v-model="username" :label="strings.login.username" name="username" autocomplete="username" autofocus required />
-        <AppTextField v-model="password" :label="strings.login.password" name="password" type="password" autocomplete="current-password" required />
-        <p v-if="error" class="login__error" role="alert">{{ error }}</p>
-        <AppButton type="submit" variant="primary" block :loading="sending">{{ strings.login.submit }}</AppButton>
-        <p class="login__help">{{ strings.login.help }}</p>
-      </Stack>
+    <form v-else class="card login__form" @submit.prevent="submit">
+      <header class="card-header">
+        <h1 class="card-title">{{ strings.app.name }}</h1>
+      </header>
+      <p v-if="session.expired" class="alert alert-info" role="status">{{ strings.login.expired }}</p>
+      <AppTextField v-model="username" :label="strings.login.username" name="username" autocomplete="username" autofocus required />
+      <AppTextField v-model="password" :label="strings.login.password" name="password" type="password" autocomplete="current-password" required />
+      <div v-if="error" class="alert alert-danger" role="alert"><div class="alert-body"><p class="alert-description">{{ error }}</p></div></div>
+      <button type="submit" class="btn btn-primary" :aria-busy="sending || undefined" :disabled="sending"><span v-if="sending" class="spinner spinner-inline" aria-hidden="true"></span>{{ strings.login.submit }}</button>
+      <p class="quiet">{{ strings.login.help }}</p>
     </form>
   </main>
 </template>
@@ -84,35 +82,12 @@ async function submit(): Promise<void> {
   display: grid;
   place-items: center;
   min-height: 100vh;
-  padding: var(--space-5);
-  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: var(--spacing-lg);
 }
 .login__form {
-  width: min(22rem, 100%);
-  padding: var(--space-6);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  box-sizing: border-box;
-}
-.login__title {
-  margin: 0;
-  font-size: 1.25rem;
-}
-.login__expired {
-  margin: 0;
-  font-size: 0.875rem;
-}
-.login__error {
-  margin: 0;
-  color: var(--danger);
-}
-.login__karyl {
-  margin: 0;
-}
-.login__help {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--text-muted);
+  --card-padding: var(--spacing-xl);
+  --card-title-size: 1.25rem;
+  width: min(24rem, 100%);
 }
 </style>

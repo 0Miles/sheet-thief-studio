@@ -1,6 +1,7 @@
 // Bars inserted and deleted, and the panel of the cursor's bar (#22; docs/spec/commands.md,
 // section 6; docs/spec/keymap.md, sections 2, 5 and 7). Every key goes through the real keyboard;
 // the page is read through `window.__studioTest` and the DOM only.
+import { strings } from "../src/strings";
 import { expect, test } from "./test";
 import { addPart, createScore } from "@studio/score-model";
 import * as Y from "yjs";
@@ -265,7 +266,7 @@ test("the panel sets a repeat over the selected bars, voltas, a key, a section a
   for (let bar = 4; bar > 1; bar--) await page.keyboard.press("Control+ArrowLeft");
   await page.keyboard.press("F8");
   await expect(page.locator("[data-panel-bar]")).toHaveAttribute("data-bar", "1");
-  await panel.locator('select[name="fifths"]').selectOption("1");
+  await panel.locator('select[name="fifths"]').selectOption({ label: strings.score.bars.keyName({ fifths: 1, mode: "major" }) });
   await panel.locator("[data-panel-key-sig]").getByRole("button", { name: "套用" }).click();
   await panel.locator('input[name="section"]').fill("前奏");
   await panel.locator('input[name="section"]').press("Enter");
