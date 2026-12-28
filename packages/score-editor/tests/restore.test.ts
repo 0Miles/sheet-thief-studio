@@ -63,7 +63,7 @@ test("read-only, or with a version this code cannot read, nothing is restored", 
   const writer = band();
   const before = writer.json();
   expect(writer.session.replaceScore({ ...before, schemaVersion: SCHEMA_VERSION + 1 })).toBe(false);
-  expect(writer.session.replaceScore({ title: "不是團譜" })).toBe(false);
+  expect(writer.session.replaceScore({ title: "不是樂譜" })).toBe(false);
   expect(writer.json()).toEqual(before);
   expect(writer.session.canUndo).toBe(false);
 });

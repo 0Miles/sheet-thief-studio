@@ -51,7 +51,7 @@ afterAll(async () => {
 const send = (method: "GET" | "POST", url: string, session: string, payload?: object) => apiCall(app, method, url, session, payload);
 
 /** A score of Anna's with these other members, in this order; Anna is then disabled unless told otherwise. */
-async function annasScore(members: Record<string, "editor" | "viewer">, { disabled = true, title = "停用者的團譜" } = {}): Promise<string> {
+async function annasScore(members: Record<string, "editor" | "viewer">, { disabled = true, title = "停用者的樂譜" } = {}): Promise<string> {
   const anna = await sessionOf(app, "anna", PASSWORD);
   const id = await createScore(app, anna, title);
   // Straight in the database: the Owner's lookups of usernames are limited.
@@ -83,7 +83,7 @@ test("an admin hands a disabled Owner's score to a member who can log in: the me
 
 test("no transfer while the Owner can log in, to anyone who is no member, to a disabled member, or to the Owner; nothing changes", async () => {
   // A score of Ben's, who can log in, with Cara.
-  const enabled = await createScore(app, await sessionOf(app, "ben", PASSWORD), "班的團譜");
+  const enabled = await createScore(app, await sessionOf(app, "ben", PASSWORD), "班的樂譜");
   await ScoreMember.create({ scoreId: enabled, accountId: ids.cara!, role: "editor" });
   const id = await annasScore({ ben: "editor", cara: "viewer" });
   await setDisabled(ids.cara!, true);
@@ -134,7 +134,7 @@ test("the list shows each score of a disabled Owner: its title, its Owner and it
   const second = await annasScore({}, { title: "A 曲" });
   await setDisabled(ids.dan!, true);
   // Ben's own, whose Owner can log in, is not listed.
-  await createScore(app, await sessionOf(app, "ben", PASSWORD), "班的團譜");
+  await createScore(app, await sessionOf(app, "ben", PASSWORD), "班的樂譜");
 
   const response = await send("GET", "/api/admin/orphaned-scores", admin);
 

@@ -167,14 +167,14 @@ server 先開始服務，再向 bot 註冊；bot 還沒準備好時 SDK 會在�
 
 ## 10. 備份 Postgres
 
-所有要保存的資料（帳號、團譜、版本、樂句、辨識）都在 Postgres。
+所有要保存的資料（帳號、樂譜、版本、樂句、辨識）都在 Postgres。
 
 ```bash
 mkdir -p backups
 docker compose exec -T postgres pg_dump -U studio -d studio -Fc > "backups/studio-$(date +%Y%m%d-%H%M%S).dump"
 ```
 
-- 用 cron 之類的排程每天做一次，並把 `backups/` 複製到這台主機以外的地方。dump 裡有密碼雜湊與所有團譜，照祕密的等級保管。
+- 用 cron 之類的排程每天做一次，並把 `backups/` 複製到這台主機以外的地方。dump 裡有密碼雜湊與所有樂譜，照祕密的等級保管。
 - Redis 不必備份：裡面是 session、速率限制、共編 ticket 與用過的登入連結。遺失的結果是所有人要重新登入。
 - 辨識服務沒有狀態。
 

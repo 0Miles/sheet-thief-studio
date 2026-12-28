@@ -19,7 +19,7 @@ async function drawnScore(page: Page): Promise<ScoreJSON> {
 test("a score created on / opens by itself, as the server made it, the same after reloading; / lists it, and someone else gets the 404 page", async ({ page, browser }) => {
   const errors = pageErrors(page);
   // A title of its own, so that the list of an earlier run of this test does not hold it too.
-  const title = `測試團譜 ${test.info().repeatEachIndex}-${Date.now()}`;
+  const title = `測試樂譜 ${test.info().repeatEachIndex}-${Date.now()}`;
   await logInFromStart(page, ADMIN);
 
   await page.getByRole("button", { name: strings.home.newScore }).click();
@@ -60,7 +60,7 @@ test("the parts, time signature and tempo chosen in the dialog are the score tha
   await logInFromStart(page, ADMIN);
 
   await page.getByRole("button", { name: strings.home.newScore }).click();
-  await page.getByLabel(strings.newScore.scoreTitle).fill(`選好的團譜 ${test.info().repeatEachIndex}-${Date.now()}`);
+  await page.getByLabel(strings.newScore.scoreTitle).fill(`選好的樂譜 ${test.info().repeatEachIndex}-${Date.now()}`);
   const rows = page.locator("[data-part-row]");
   // Two six-string guitars in Drop tuning (the first line starts as one six-string guitar).
   await rows.nth(0).getByLabel(strings.newScore.count).fill("2");

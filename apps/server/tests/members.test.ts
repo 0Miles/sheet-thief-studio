@@ -294,7 +294,7 @@ test("an Editor made a Viewer is disconnected, and what it sends once back is dr
   expect(await canChange(ben, "檢視者改的標題")).toBe(false);
   expect(await canChange(cara, "另一位編輯者改的標題")).toBe(true);
   expect(await canChange(anna, "擁有者改的標題")).toBe(true);
-  expect(await canChange(bensOwn, "自己的團譜")).toBe(true);
+  expect(await canChange(bensOwn, "自己的樂譜")).toBe(true);
   // What the Viewer wrote stays in its own document: it reached nobody (which of the others' titles won is theirs to settle).
   expect([metaOf(anna.doc).get("title"), metaOf(cara.doc).get("title")]).not.toContain("檢視者改的標題");
   expect(others.map((wasClosed) => wasClosed())).toEqual([false, false, false]);

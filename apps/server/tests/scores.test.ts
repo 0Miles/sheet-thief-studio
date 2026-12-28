@@ -71,12 +71,12 @@ test("anyone logged in creates a score and is its Owner; it is listed among thei
 });
 
 test("a score is opened by its members only; anyone else, and everyone once it is deleted, gets the same 404", async () => {
-  const id = await createScore(app, anna, "測試團譜");
+  const id = await createScore(app, anna, "測試樂譜");
   await ScoreMember.create({ scoreId: id, accountId: benId, role: "viewer" });
   const owner = { accountId: annaId, displayName: "安娜" };
 
-  expect((await get(`/api/scores/${id}`, anna)).json()).toEqual({ id, title: "測試團譜", artist: null, role: "owner", owner });
-  expect((await get(`/api/scores/${id}`, ben)).json()).toEqual({ id, title: "測試團譜", artist: null, role: "viewer", owner });
+  expect((await get(`/api/scores/${id}`, anna)).json()).toEqual({ id, title: "測試樂譜", artist: null, role: "owner", owner });
+  expect((await get(`/api/scores/${id}`, ben)).json()).toEqual({ id, title: "測試樂譜", artist: null, role: "viewer", owner });
 
   await ScoreMember.destroy({ where: { scoreId: id, role: "viewer" } });
   for (const response of [await get(`/api/scores/${id}`, ben), await askTicket(app, id, ben)]) {
@@ -187,7 +187,7 @@ test("a score has 1 to 16 parts, at most 15 of them other than drums; a part a t
     [{ preset: "keys", tuning: [] }],
     [{ preset: "banjo" }],
   ]) {
-    const response = await create({ title: "測試團譜", parts });
+    const response = await create({ title: "測試樂譜", parts });
     expect([response.statusCode, response.json().code]).toEqual([400, "invalid_request"]);
   }
   // Refused before the database is asked for anything.
@@ -201,22 +201,22 @@ test("a score needs a title of 1 to 100 characters, a time signature, a tempo an
     { title: "" },
     { title: "   " },
     { title: "x".repeat(101) },
-    { title: "測試團譜", timeSig: { numerator: 0, denominator: 4 } },
-    { title: "測試團譜", timeSig: { numerator: 33, denominator: 4 } },
-    { title: "測試團譜", timeSig: { numerator: 4, denominator: 3 } },
-    { title: "測試團譜", tempo: 19 },
-    { title: "測試團譜", tempo: 401 },
-    { title: "測試團譜", bars: 0 },
-    { title: "測試團譜", bars: 1001 },
+    { title: "測試樂譜", timeSig: { numerator: 0, denominator: 4 } },
+    { title: "測試樂譜", timeSig: { numerator: 33, denominator: 4 } },
+    { title: "測試樂譜", timeSig: { numerator: 4, denominator: 3 } },
+    { title: "測試樂譜", tempo: 19 },
+    { title: "測試樂譜", tempo: 401 },
+    { title: "測試樂譜", bars: 0 },
+    { title: "測試樂譜", bars: 1001 },
   ]) {
     const response = await create(payload);
     expect([response.statusCode, response.json().code]).toEqual([400, "invalid_request"]);
   }
-  expect((await create({ title: "測試團譜" }, "https://elsewhere.example")).statusCode).toBe(403);
+  expect((await create({ title: "測試樂譜" }, "https://elsewhere.example")).statusCode).toBe(403);
   // Refused before the database is asked for anything.
   expect(made).not.toHaveBeenCalled();
   // Any tempo of the range, not only whole ones.
-  expect((await storedContent(await create({ title: "測試團譜", tempo: 92.5 }))).bars[0]?.tempo).toBe(92.5);
+  expect((await storedContent(await create({ title: "測試樂譜", tempo: 92.5 }))).bars[0]?.tempo).toBe(92.5);
   // The longest title there may be, and more bars than the dialog's eight.
   const longest = await storedContent(await create({ title: "x".repeat(100), bars: 12 }));
   expect([longest.title, longest.bars.length]).toEqual(["x".repeat(100), 12]);

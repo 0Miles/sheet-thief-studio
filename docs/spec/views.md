@@ -58,7 +58,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 
 - 輸入模式的 `hitTest` 帶著目前的聲線與所選時值（含附點）的長度當格線（`HitOptions`）：休止裡面每隔一個時值就是一個可以放的位置，連音裡只有它的拍點，弱起小節畫出來的結尾也算。
 - **預覽音符**：跟著滑鼠顯示放下去會是什麼、在哪裡（空小節的第一拍在小節開頭，不在畫在正中間的休止上；輸入模式的游標也是，`boundsOf` 的 `placing`）：五線譜是音符頭，鼓是那條線的鼓件自己的符頭（鈸、hi-hat 與 side stick 是 ×；一條線有好幾個鼓件時是最近用鍵或按鈕輸入的那個），TAB 是最近輸入的格號。鼓件與格號問 `EditorSession.noteOn`，和放下去的是同一個。滑鼠離開譜面、離開輸入模式、捲動中，以及觸控或沒有 hover 的筆都不顯示；不進保留區域（第 9 節）、不接收滑鼠、對螢幕閱讀器隱藏（`data-note-preview`）。
-- 寫法在 `apps/web/src/scorePointer.ts`（`useScorePointer`）與 `notePreview.ts`，團譜與樂句編輯器共用。
+- 寫法在 `apps/web/src/scorePointer.ts`（`useScorePointer`）與 `notePreview.ts`，樂譜與樂句編輯器共用。
 - 一般模式裡，點譜紙上沒有小節的地方（標題、左右邊、聲部名稱）只結束記號的選取，游標不動。
 - 只處理主要按鈕；點在「＋小節」按鈕、其他互動元素或捲軸上不算。
 - 兩種編輯視圖與樂句編輯器裡，拖曳、`Shift`＋點與連點都不選取譜面的文字（`user-select: none`）：選取的是音，不是畫出來的字。拍點文字與歌詞的輸入框照常。
@@ -67,9 +67,9 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 
 ### 2.2 記號畫在哪裡
 
-- `ScoreRenderer.markAt(x, y)` 回傳點到的記號（[`commands.md`](commands.md) 5.10 的 `Mark`），`boundsOfMark(mark)` 回傳它畫在哪裡：每個 system 的每行譜表一個框。兩者都只用團譜的 id，不給出 alphaTab 的物件。三種視圖都用這兩個，同步回答。Read view 在 worker 裡排版：worker 每畫一個 system 之前，先把它的墨水告訴引擎，引擎記下來並通知 `onMarksTold`，殼就把疊層重新放一次。還沒畫到的 system 沒有記號，畫到了才有。
+- `ScoreRenderer.markAt(x, y)` 回傳點到的記號（[`commands.md`](commands.md) 5.10 的 `Mark`），`boundsOfMark(mark)` 回傳它畫在哪裡：每個 system 的每行譜表一個框。兩者都只用樂譜的 id，不給出 alphaTab 的物件。三種視圖都用這兩個，同步回答。Read view 在 worker 裡排版：worker 每畫一個 system 之前，先把它的墨水告訴引擎，引擎記下來並通知 `onMarksTold`，殼就把疊層重新放一次。還沒畫到的 system 沒有記號，畫到了才有。
 - 比的是到**墨水**的距離，不是到外框的，所以長圓滑線底下的音與空白照樣點得到。4 px 以內最近的一個才算（`markAt` 的 `reach`；Read view 用手指點時是 8 px）；線條（圓滑線、連結線、漸強漸弱、滑音）很細，多給 1.5 px。最近的兩個距離差不到 1 px 時分不出點的是哪一個，兩個都不選，照沒有記號處理；縮到 100% 以下時，這兩個數字跟著縮小，所以 100% 分得出的，縮小後照樣分得出。同一種的兩個記號畫在完全相同的地方時（TAB 兩條聲線的連音），看起來只有一個，選第一聲線的。
-- 找的方式（`packages/score-render/src/ink.ts` 記下墨水，`marks.ts` 認出是團譜的哪個記號）見 [ADR 0003](../adr/0003-renderer-behind-an-interface.md)。不用 worker 時，每個 system 第一次被問到才算，重新排版後重來。
+- 找的方式（`packages/score-render/src/ink.ts` 記下墨水，`marks.ts` 認出是樂譜的哪個記號）見 [ADR 0003](../adr/0003-renderer-behind-an-interface.md)。不用 worker 時，每個 system 第一次被問到才算，重新排版後重來。
 - 一條弧線蓋住好幾個音時（TAB 上連續的 hammer-on／pull-off），依音切成一段一段，點到哪一段就是哪一個；連續的泛音那條線切在兩個拍點的中間。裝飾音的墨水包含它的符桿、符尾與斜線。
 - **選取的樣子**：每個框用選取的顏色填滿並加實線邊框（`data-mark`），比墨水多出 2 px，整個墨水都在框裡；強制色彩模式用 `Highlight`。同時游標自己的框變淡，看得出選的是記號，不是音。
   - 框碰到保留區域（第 9 節）時不切掉墨水，也不移開：上緣或右緣往內縮；記號的墨水佔到那兩側時，右上角缺一塊，邊框繞著保留區域走（`overlay.ts` 的 `markBoxesOf`、`outlineOf`）。
@@ -105,7 +105,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 | 記號 | 力度、演奏記號、線條、裝飾音、弦樂技巧（只有 fretted）、反覆與跳房子、拍號、調號、譜號；可以搜尋。這裡只放上去，其他的值與清除在屬性面板。點一下套用到選取的地方，效果同鍵（[`commands.md`](commands.md) 5.4、第 6 節） |
 | 屬性 | 沒有選取時是動作會改的那個拍點：輸入模式裡剛輸入的音，不是游標前進到的位置（[`commands.md`](commands.md) 第 1 節，`EditorSession.target`）；記號面板與音符工具列的按下狀態也照它。例外是時值、附點與升降：輸入模式裡它們改的是下一個音，所以按下的是下一個音的設定，和音符工具列相同。選取的音（音高或弦與格號、技巧、推弦的半音數）、拍點（時值、連音、記號、文字、歌詞）、小節（[`commands.md`](commands.md) 第 6 節的欄位，`BarPanel.vue`）。選到的值不一致時標「不一」。改格號只改那個音，不覆蓋拍點，輸入模式也是。欄位按 `Enter` 或離開時套用，`Esc` 不套用 |
 
-- **第一次打開**：視窗寬度至少 1280 px 時屬性面板開著，至少 1440 px 時記號面板也開著。之後照成員上次的選擇，存在 localStorage（`studio.panels`），所有團譜與樂句共用；聲部、混音、樂句側欄不記。寫法在 `apps/web/src/editorPanels.ts`（`useEditorPanels`）。
+- **第一次打開**：視窗寬度至少 1280 px 時屬性面板開著，至少 1440 px 時記號面板也開著。之後照成員上次的選擇，存在 localStorage（`studio.panels`），所有樂譜與樂句共用；聲部、混音、樂句側欄不記。寫法在 `apps/web/src/editorPanels.ts`（`useEditorPanels`）。
 - **旁邊另有一欄時**：審核頁（[`phrases.md`](phrases.md) 第 7 節）的原圖佔 448 px，先從視窗寬度扣掉，所以第一次打開時屬性面板要視窗至少 1728 px、記號面板至少 1888 px 才自己開著（`useEditorPanels` 的 `beside`）。
 - 開關面板的按鈕，面板開著時是按下的樣子，和音符工具列的按鈕相同（`app.css` 的 `[aria-pressed="true"]`）。
 - **文字放大或視窗很小時**：譜面至少保留 20rem × 15rem，放不下的部分用捲動看到，不擠掉譜面。
@@ -136,7 +136,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 - 用 worker 排版。
 - 成員在 Read view 裡：Presence 的 `mode` 是 `"read"`、`cursor` 是 `null`，出現在成員列表上。
 - 訪客在 Read view 裡：不出現在 Presence，也看不到 Presence；沒有匯出按鈕。這只是介面上的限制，**不是安全邊界**：訪客的瀏覽器裡已經有完整的內容。
-- 訪客的網址列保持 `/s/<token>`，不換成團譜 id。
+- 訪客的網址列保持 `/s/<token>`，不換成樂譜 id。
 
 ## 6. 顯示選項
 
@@ -144,7 +144,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 - 每個成員自己的顯示選項只有：
   - 顯示哪些聲部（`ScoreRenderer.showParts`）。
   - 縮放。
-- 兩者存在 localStorage，以團譜 id 區分（補充：鍵是 `studio.display.<scoreId>`）。
+- 兩者存在 localStorage，以樂譜 id 區分（補充：鍵是 `studio.display.<scoreId>`）。
   - **補充**（#32）：值是 `{ hidden: string[]; scale: number }`。存的是**隱藏**的聲部，所以之後新增的聲部預設顯示；全部被隱藏時（例如隱藏的聲部之外的都被刪掉）顯示全部。縮放只有 50%、75%、100%、125%、150%、200%，讀不懂的值當成 100%。最後一個顯示中的聲部不能隱藏。實作在 `apps/web/src/display.ts`，介面是工具列的「顯示聲部」選單與「縮放」。
   - **補充**（#32）：在編輯視圖隱藏了游標所在的聲部時，游標移到第一個顯示中的聲部的同一個小節。
   - **看不到的不會被改到**：隱藏的聲部夾在選取的兩端之間時，不算在選取裡，作用在選取上的動作（刪除、記號、時值、剪下、複製、`R`…）都不碰它；貼上跳過它，寫到下一個顯示中的聲部；`Ctrl+A` 選取的是顯示中的聲部；`Alt+↑/↓`、`Shift+↑/↓` 與 `Ctrl+Home` 不會停在它上面。選取的一端所在的聲部被隱藏時，選取結束。結構操作（小節）照舊影響所有聲部，隱藏的也是：小節是共用的，介面以虛線框標示。殼用 `EditorSession.hide(partIds)` 告訴 session 哪些聲部沒有顯示。
@@ -162,7 +162,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 
 窄螢幕的 Read view（寬度小於 768 px）：
 
-- 預設一次只顯示一個聲部，用聲部切換器換。各團譜上次選的聲部存在 localStorage（補充：鍵是 `studio.narrowPart.<scoreId>`）；沒有紀錄時用第一個聲部。
+- 預設一次只顯示一個聲部，用聲部切換器換。各樂譜上次選的聲部存在 localStorage（補充：鍵是 `studio.narrowPart.<scoreId>`）；沒有紀錄時用第一個聲部。
 - 用 Page 版面，每行小節數交給 alphaTab 依寬度決定。
 - 播放列固定在底部，混音面板收在抽屜裡。
   - **補充**（#32）：播放列是頁面版面的最後一列，譜面捲動區在它上面結束，所以播放列從不疊在譜面上；抽屜打開時在播放列上方，把譜面往上推，也不疊在譜面上。抽屜裡是縮放與混音（#33）；抽屜最高 45vh，放不下就在抽屜裡捲動。聲部切換器在上方的工具列。
@@ -194,7 +194,7 @@ interface PresenceState {
 - 形狀由 `packages/contracts` 的 `presenceCursor`、`presenceSelection` 檢查。形狀不符的當成 null，不猜。
 - `EditorSession` 只輸出本機的 `{ cursor, selection }`；寫入 `provider.awareness` 由 Vue 殼負責。成員隱藏了哪些聲部（`Selection.hidden`，第 6 節）是自己的事，不送出（`localStateOf`）；所以選取跨過他隱藏的聲部時，別人看到的選取框也蓋住那個聲部。
 - 伺服器在 `beforeHandleAwareness` 用連線的 context 覆寫 `accountId`、`displayName`、`color`，並移除訪客的狀態（ADR 0005、[`collab.md`](collab.md)）。
-- **顏色**：把 `accountId` 雜湊到一組 8 色的調色盤，同一個人在每份團譜都是同一個顏色。撞色時靠名牌區分。
+- **顏色**：把 `accountId` 雜湊到一組 8 色的調色盤，同一個人在每份樂譜都是同一個顏色。撞色時靠名牌區分。
   - **補充**：雜湊用 32 位元 FNV-1a，取 `hash mod 8`。
   - **補充**：調色盤依序是 `#d73a49`、`#22863a`、`#005cc5`、`#e36209`、`#6f42c1`、`#0598bc`、`#b31d8f`、`#8a6d3b`。顏色只在伺服器算，寫在 server 的程式裡。
 - 同一個帳號開多個分頁：每個分頁的游標都畫出來，成員列表只列一次。
@@ -233,9 +233,9 @@ interface PresenceState {
 - **較新的 schema**：以唯讀開啟，提示重新整理（[`schema.md`](schema.md) 第 9 節）。
   - **補充**（#35）：判斷是 `apps/web/src/access.ts` 的 `readOnlyReasonOf`（文件的 `meta.schemaVersion` 比 `SCHEMA_VERSION` 新）與 `openedView`（可編輯視圖變成唯讀編輯視圖，另外兩種不變）。每次畫譜時都檢查：同步後第一次畫就發現的，以唯讀編輯視圖開始；已經在可編輯視圖打譜時才變新的（新版伺服器遷移過），丟掉本機文件、以唯讀重新開啟。伺服器的 `readOnly` 通知（#109）走同一個入口（`ScoreView.vue` 的 `lockReadOnly`，理由是通知的 `reason`）。
   - **補充**（#35）：被鎖成唯讀的 Owner 或 Editor 按了會修改的鍵時，提示的是鎖住的理由，不是「檢視者無法修改」。
-- **補充**：**缺少遷移步驟**：伺服器回報這份團譜缺少遷移步驟（連線被設成 readOnly，[`schema.md`](schema.md) 第 10 節；回報是 `reason: "missingMigration"` 或 `"migrationFailed"` 的 `readOnly` 通知，[`collab.md`](collab.md) 2.1）時，客戶端也以唯讀開啟並提示原因，免得 Editor 打的字被伺服器丟掉。
-  - **補充**（#109）：只鎖 Owner 與 Editor（Viewer、訪客本來就唯讀，不提示）。已在可編輯視圖才收到通知時，以唯讀重新開啟，而且重新開啟的團譜一開始就是唯讀。鎖住之後分頁內不自動解除，到頁面重新載入為止；`strings.score.readOnly` 的三則文字都說明要重新整理頁面。Read 視圖（無法打字的裝置）被鎖時不建立還原用的無游標 session；已經建立的，鎖住時收掉（`destroy`），復原、重做不再寫進本機文件。丟掉本機修改時重新開啟的說明寫明這件事。已鎖的 Editor 被降成 Viewer 時，按會修改的鍵提示「檢視者無法修改」，不沿用鎖的理由（`access.ts` 的 `whyRefused`）。版本頁在已鎖時按「還原」，顯示鎖住的理由（`restore.ts` 的 `{ locked }`），不顯示「團譜還在載入」。細節在 [`collab.md`](collab.md) 2.1。e2e 在 `apps/web/e2e/readOnly.spec.ts`（`seedScore` 的 `schemaVersion: 0`：沒有任何遷移步驟從 schema 0 出發）。
-- **補充**（#102）：**伺服器不再接受這個分頁**：伺服器送來 `closed` 通知（`reason: "tooDeep"`，[`collab.md`](collab.md) 2.1、第 9 節）時，分頁停止重連，同步指示器停在「離線」，在譜面上方顯示 `strings.score.closed` 的說明（`data-closed`，取代離線橫幅：恢復連線也不會合併），說明之後的修改不會儲存，並給「重新載入」按鈕：以伺服器上的內容重新開啟團譜，這個分頁沒儲存的修改全部丟掉。
+- **補充**：**缺少遷移步驟**：伺服器回報這份樂譜缺少遷移步驟（連線被設成 readOnly，[`schema.md`](schema.md) 第 10 節；回報是 `reason: "missingMigration"` 或 `"migrationFailed"` 的 `readOnly` 通知，[`collab.md`](collab.md) 2.1）時，客戶端也以唯讀開啟並提示原因，免得 Editor 打的字被伺服器丟掉。
+  - **補充**（#109）：只鎖 Owner 與 Editor（Viewer、訪客本來就唯讀，不提示）。已在可編輯視圖才收到通知時，以唯讀重新開啟，而且重新開啟的樂譜一開始就是唯讀。鎖住之後分頁內不自動解除，到頁面重新載入為止；`strings.score.readOnly` 的三則文字都說明要重新整理頁面。Read 視圖（無法打字的裝置）被鎖時不建立還原用的無游標 session；已經建立的，鎖住時收掉（`destroy`），復原、重做不再寫進本機文件。丟掉本機修改時重新開啟的說明寫明這件事。已鎖的 Editor 被降成 Viewer 時，按會修改的鍵提示「檢視者無法修改」，不沿用鎖的理由（`access.ts` 的 `whyRefused`）。版本頁在已鎖時按「還原」，顯示鎖住的理由（`restore.ts` 的 `{ locked }`），不顯示「樂譜還在載入」。細節在 [`collab.md`](collab.md) 2.1。e2e 在 `apps/web/e2e/readOnly.spec.ts`（`seedScore` 的 `schemaVersion: 0`：沒有任何遷移步驟從 schema 0 出發）。
+- **補充**（#102）：**伺服器不再接受這個分頁**：伺服器送來 `closed` 通知（`reason: "tooDeep"`，[`collab.md`](collab.md) 2.1、第 9 節）時，分頁停止重連，同步指示器停在「離線」，在譜面上方顯示 `strings.score.closed` 的說明（`data-closed`，取代離線橫幅：恢復連線也不會合併），說明之後的修改不會儲存，並給「重新載入」按鈕：以伺服器上的內容重新開啟樂譜，這個分頁沒儲存的修改全部丟掉。
 - **播放中修改的 (b) 模式**：顯示「播放的是修改前的內容」（[`playback.md`](playback.md)）。
   - **補充**（#33）：和離線橫幅一樣在譜面上方（`data-behind`），聲音換好就消失。
 - **補充**：同步狀態以畫面上的指示器呈現（例如「已同步」「同步中」「離線」），並帶 `data-sync` 屬性給 e2e 讀。

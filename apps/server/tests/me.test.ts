@@ -59,7 +59,7 @@ test("an account that must change its password is refused everything else with 4
   app.get("/api/later-things", async () => ({ things: [] }));
   const session = await sessionOf(app, member.username, member.password);
   const others = () =>
-    Promise.all([send("GET", "/api/scores", session), send("POST", "/api/scores", session, { title: "團譜" }), send("PATCH", "/api/me", session, { displayName: "新的名稱" }), send("GET", "/api/later-things", session)]);
+    Promise.all([send("GET", "/api/scores", session), send("POST", "/api/scores", session, { title: "樂譜" }), send("PATCH", "/api/me", session, { displayName: "新的名稱" }), send("GET", "/api/later-things", session)]);
 
   for (const response of await others()) expect([response.statusCode, response.json()]).toEqual([403, { code: "password_change_required" }]);
   // Whose session it is can still be read: the page learns from it where to send them.

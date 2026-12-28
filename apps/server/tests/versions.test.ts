@@ -281,7 +281,7 @@ test("a timed version held back until its document was unloaded, loaded again an
 test("the 201st automatic version deletes the oldest automatic one, and no named one", async () => {
   const started = await startApp();
   const id = await createScore(started.app, started.session, "保留測試");
-  const other = await createScore(started.app, started.session, "別的團譜");
+  const other = await createScore(started.app, started.session, "別的樂譜");
   const day = 24 * 60 * 60 * 1000;
   const old = (scoreId: string, daysAgo: number, name: string | null) => ({
     scoreId,
@@ -351,7 +351,7 @@ test("the same content is the same version however its keys are ordered, and a s
 
 test("a score written by a newer schema gets no version: this server cannot read it for sure", async () => {
   const started = await startApp();
-  const id = await createScore(started.app, started.session, "較新的團譜");
+  const id = await createScore(started.app, started.session, "較新的樂譜");
   const doc = new Y.Doc();
   Y.applyUpdate(doc, (await Score.findByPk(id))!.docState);
   metaOf(doc).set("schemaVersion", SCHEMA_VERSION + 1);

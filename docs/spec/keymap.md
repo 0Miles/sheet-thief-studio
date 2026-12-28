@@ -81,7 +81,7 @@
   - 提示句子裡怎麼把鍵名接在文字上，由 `strings.ts` 負責：動作的名稱在 `apps/web/src/actionLabels.ts`，鍵名接在全形括號裡，例如「復原（Ctrl+Z）」。
 - 測試（`packages/score-editor/tests/`）：
   - `tables.ts` 讀這份文件的鍵位表，macOS 欄也是。`keymap.test.ts` 把表上每個鍵和綁定雙向核對，兩個平台都做：表上寫的都綁到那個動作，綁定的都寫在表上；「待實測」與 `untried` 一致，寫了備援鍵的，備援鍵做同一件事而且不是待實測。[`musescore-editing.md`](musescore-editing.md) 第 3 節「做不到的鍵」都沒有綁定。
-  - `rows.test.ts` 逐列檢查對團譜做了什麼。
+  - `rows.test.ts` 逐列檢查對樂譜做了什麼。
   - `platform.test.ts` 檢查平台層：不在禁用清單裡；同一個平台、同一個情境裡沒有兩個綁定是同一個組合；多按一個修飾鍵就不觸發；鍵名沒有重複的 `+`。
 - 待實測的鍵，頁面這一半由 `untriedKeys.spec.ts` 在三個引擎裡按（第 1.2 節；`untried` 多一個鍵而沒有按，測試就失敗）；瀏覽器視窗那一半由人工在各瀏覽器試（[`testing.md`](testing.md) 第 6 節第 8 項）。擋不下時，從表上拿掉那個鍵（或換一個），功能留給按鈕或備援鍵；只有 Linux 擋不下時，`detectKeyPlatform` 才需要加上 `"linux"`。
 

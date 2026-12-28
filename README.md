@@ -1,12 +1,12 @@
 # Sheet Thief Studio
 
-樂團一起寫譜的線上平台：多聲部的團譜可以多人同時編輯，像樂譜版的 Google 文件。
+樂團一起寫譜的線上平台：多聲部的樂譜可以多人同時編輯，像樂譜版的 Google 文件。
 
 M0（技術驗證）已完成，接下來是 M1a；目前還不能使用。計畫與進度見 [`docs/ROADMAP.md`](docs/ROADMAP.md)，規格見 [`docs/spec/`](docs/spec/)。
 
 ## 目標
 
-- 團譜線上即時共編：同一份譜、同一個小節可以多人同時改，看得到彼此的游標。
+- 樂譜線上即時共編：同一份譜、同一個小節可以多人同時改，看得到彼此的游標。
 - 多聲部：弦樂 TAB（吉他、貝斯）、鼓、五線譜（鍵盤、人聲）。
 - 個人樂句庫：樂句可以從圖片讀取或自己打譜，共編時拖進指定小節。
 - 線上播放。
@@ -18,7 +18,7 @@ M0（技術驗證）已完成，接下來是 M1a；目前還不能使用。計�
 |---|---|
 | `apps/web` | Vue 3 網頁（Vite、pinia、vue-router、`@karyl-chan/ui`） |
 | `apps/server` | Fastify API 與 Hocuspocus 共編伺服器 |
-| `packages/score-model` | 團譜文件：Yjs schema、編輯指令、檢查；前後端共用 |
+| `packages/score-model` | 樂譜文件：Yjs schema、編輯指令、檢查；前後端共用 |
 | `packages/score-editor` | 打譜：游標、按鍵對應到指令、復原、唯讀，以及給哪一種視圖；不碰 DOM，任何 `Y.Doc` 都能用 |
 | `packages/score-render` | 譜面顯示與播放（alphaTab 只在這裡使用） |
 | `packages/contracts` | API 的資料形狀（zod） |
