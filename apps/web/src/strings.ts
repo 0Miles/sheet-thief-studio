@@ -4,6 +4,8 @@ import {
   type ClosedNotice,
   DELETED_SCORE_DAYS,
   type ErrorCode,
+  folderLimits,
+  MAX_FOLDERS,
   type PhraseSummary,
   type RecognitionError,
   recognitionLimits,
@@ -59,6 +61,7 @@ import type { ImportFailure, ImportLoss } from "@studio/score-render";
 
 import type { ReadOnlyReason } from "./access";
 import type { ExportFormat } from "./exportFile";
+import type { DayGroup, Order } from "./library";
 import type { WhilePlaying } from "./mixer";
 import type { SaveState } from "./phraseSaver";
 
@@ -93,6 +96,13 @@ const INSIDE_TUPLET = "這裡已經在連音裡面";
 const TUPLET_CROSSES_BAR = "放在這裡會有連音跨過小節線";
 const VERSIONS = "版本記錄";
 const BEFORE_RESTORE = "還原前";
+const APP = "Sheet Thief Studio";
+// The library's pages, named in more than one place.
+const HOME = "首頁";
+const SHARED = "與我共用的樂譜";
+const TRASH = "垃圾筒";
+/** What the other members of a score lose with it, and until when its Owner can take it back. */
+const SCORE_TRASHED = `所有成員會立刻打不開它，唯讀連結會失效。${DELETED_SCORE_DAYS} 天內可以還原。`;
 /** A name, or what a button does, and its key where it has one, such as 「附點（.）」. */
 const withKey = (said: string, key: string | null) => (key === null ? said : `${said}（${key}）`);
 const barLabel = (bar: number) => `第 ${bar} 小節`;
@@ -119,23 +129,121 @@ const importedBars = (bars: readonly number[]) => (bars.length <= 8 ? `第 ${bar
 
 export const strings = {
   app: {
-    name: "Sheet Thief Studio",
+    name: APP,
+    /** The name of the browser's tab on a page that has one. */
+    pageTitle: (page: string) => `${page} - ${APP}`,
   },
+  // The page one starts on (docs/spec/library.md, section 3).
   home: {
-    title: "我的樂譜",
+    title: HOME,
+    suggestedFolders: "建議的資料夾",
+    suggestedScores: "建議的檔案",
     newScore: "新增樂譜",
     importScore: "匯入",
     importFile: "選擇要匯入的檔案",
     empty: "還沒有樂譜。按「新增樂譜」建立第一份，或「匯入」一個檔案。",
     phrases: PHRASE_LIBRARY,
     roles: { owner: "擁有者", editor: "編輯者", viewer: "檢視者" },
-    // The scores I own and deleted, which I can still restore (docs/spec/accounts.md, section 8).
-    deleted: {
-      title: "已刪除",
-      help: `刪除後 ${DELETED_SCORE_DAYS} 天內可以還原，之後會永久刪除。還原後唯讀連結要重新產生。`,
-      until: (date: string) => `${date} 永久刪除`,
-      restore: "還原",
-      restoreOf: (title: string) => `還原「${title}」`,
+  },
+  // The library: its frame, its other pages, and what is done to a score or a folder (docs/spec/library.md).
+  library: {
+    pages: { recent: "近期存取", mine: "我的樂譜", shared: SHARED, trash: TRASH, search: "搜尋結果", folder: "資料夾" },
+    nav: "樂譜庫",
+    openNav: "開啟選單",
+    skip: "跳到主要內容",
+    notices: "通知",
+    dismiss: "關閉通知",
+    new: "新增",
+    importFile: "匯入檔案",
+    newFolder: "新增資料夾",
+    search: "搜尋樂譜和資料夾",
+    submitSearch: "搜尋",
+    found: (query: string, count: number) => `「${query}」：找到 ${count} 項`,
+    retry: RETRY,
+    path: "路徑",
+    folders: "資料夾",
+    scores: "樂譜",
+    me: "我",
+    view: "檢視方式",
+    views: { thumbnails: "縮圖", list: "列表" },
+    sort: "排序",
+    sorts: { newest: "最近修改", oldest: "最早修改", name: "名稱", nameDown: "名稱（反向）", shared: "最近共用", sharedOldest: "最早共用" } satisfies Record<Order, string>,
+    columns: { name: "名稱", owner: "擁有者", updated: "上次修改", reason: "建議的原因", opened: "上次開啟", shared: "共用日期", deleted: "刪除時間", until: "永久刪除", actions: "動作" },
+    // What an item says under its name: a time, or a day, and what happened then.
+    updated: (when: string) => `${when} 修改`,
+    opened: (when: string) => `${when} 開啟`,
+    reasons: {
+      opened: (when: string) => `${when} 你開啟過`,
+      changed: (when: string) => `${when} 有更新`,
+      shared: (when: string, owner: string) => `${when} ${owner} 與你共用`,
+      active: (when: string) => `${when} 裡面有動靜`,
+      made: (when: string) => `${when} 建立`,
+    },
+    groups: { today: "今天", yesterday: "昨天", week: "過去 7 天", month: "過去 30 天", older: "更早" } satisfies Record<DayGroup, string>,
+    empty: {
+      recent: "還沒有開過樂譜。開過的樂譜會列在這裡。",
+      mine: "這裡還沒有東西。你建立或匯入的樂譜，和你的資料夾，都在這裡。",
+      folder: "這個資料夾是空的。",
+      shared: "還沒有人與你共用樂譜。別人把你加為成員的樂譜會列在這裡。",
+      trash: "垃圾筒是空的。",
+      search: (query: string) => `沒有名稱、標題或演出者含有「${query}」的項目。`,
+      searchFor: "在上面的搜尋框輸入標題、演出者或資料夾名稱。",
+    },
+    folderNotFound: { title: "找不到這個資料夾", message: "它可能已經移到垃圾筒，或是別人的資料夾。" },
+    /** The button of an item's menu, and the heading of the menu on a phone. */
+    menuOf: (name: string) => `「${name}」的動作`,
+    actions: { open: "開啟", rename: "重新命名", move: "移動", settings: "成員與設定", trash: `移到${TRASH}`, leave: "離開樂譜", restore: "還原", deleteForGood: "永久刪除" },
+    // The dialogs.
+    cancel: "取消",
+    close: "關閉",
+    folderName: "資料夾名稱",
+    scoreTitle: "標題",
+    folderNameRule: `名稱長度 ${folderLimits.name.min}–${folderLimits.name.max} 個字元。`,
+    scoreTitleRule: `標題長度 1–${MAX_TITLE} 個字元。`,
+    create: "建立",
+    rename: { score: "重新命名樂譜", folder: "重新命名資料夾", save: "儲存" },
+    move: {
+      title: (name: string) => `移動「${name}」`,
+      noFolders: "這裡面沒有其他資料夾。",
+      to: (name: string) => `移到「${name}」`,
+      here: "已經在這裡",
+      onlyMine: "資料夾只有你看得到，移動不會影響其他成員。",
+    },
+    trash: {
+      score: (title: string) => `要把「${title}」移到${TRASH}嗎？${SCORE_TRASHED}`,
+      folder: (name: string, owned: number) =>
+        `要把「${name}」和裡面的資料夾移到${TRASH}嗎？${owned === 0 ? "" : `你擁有的 ${owned} 份樂譜會一起移過去，所有成員會立刻打不開它們，唯讀連結會失效。`}裡面別人的樂譜不受影響。${DELETED_SCORE_DAYS} 天內可以還原。`,
+      confirm: `移到${TRASH}`,
+    },
+    // The page of the trash (section 5).
+    trashHelp: `刪除後 ${DELETED_SCORE_DAYS} 天內可以還原，之後會永久刪除。還原後唯讀連結要重新產生。`,
+    until: (day: string) => `${day} 永久刪除`,
+    scoresInside: (count: number) => (count === 0 ? "裡面沒有樂譜" : `裡面有 ${count} 份樂譜`),
+    emptyTrash: `清空${TRASH}`,
+    deleteForGood: {
+      title: "永久刪除",
+      score: (title: string) => `要永久刪除「${title}」嗎？它的內容和所有版本會馬上刪除，所有成員都不能再打開它。不能復原。`,
+      folder: (name: string) => `要永久刪除「${name}」嗎？跟著它進${TRASH}的資料夾和樂譜會馬上一起刪除，那些樂譜的所有成員都不能再打開它們。不能復原。`,
+      all: `${TRASH}裡的所有資料夾和樂譜會馬上刪除，那些樂譜的所有成員都不能再打開它們。不能復原。`,
+      confirm: "永久刪除",
+    },
+    // What was just done, said once it is.
+    done: {
+      folderMade: (name: string) => `已新增資料夾「${name}」`,
+      renamed: (name: string) => `已改名為「${name}」`,
+      moved: (name: string, folder: string) => `「${name}」已移到「${folder}」`,
+      movedOut: (title: string) => `「${title}」已從資料夾移出，仍在「${SHARED}」`,
+      trashed: (name: string) => `「${name}」已移到${TRASH}`,
+      left: (title: string) => `已離開「${title}」`,
+      restored: (name: string) => `「${name}」已還原`,
+      deletedForGood: (name: string) => `「${name}」已永久刪除`,
+      trashEmptied: `${TRASH}已清空`,
+    },
+    // Refusals that mean more here than their code does elsewhere.
+    refused: {
+      gone: "這個項目或資料夾已經不在了，可能在別處被刪除或移走。",
+      readOnly: "伺服器暫時不能改這份樂譜，請稍後再試。",
+      tooManyFolders: `資料夾最多 ${MAX_FOLDERS} 個，${TRASH}裡的也算。`,
     },
   },
   // The dialog of a new score (docs/spec/commands.md, section 10).
@@ -813,7 +921,7 @@ export const strings = {
       title: "成員",
       disabled: "已停用",
       add: {
-        help: "輸入完整的帳號名稱。對方不會收到通知，下次打開「我的樂譜」就會看到這份樂譜。",
+        help: `輸入完整的帳號名稱。對方不會收到通知，下次打開${HOME}或「${SHARED}」就會看到這份樂譜。`,
         username: "帳號名稱",
         role: "角色",
         submit: "加入成員",
@@ -848,9 +956,9 @@ export const strings = {
     // Only the Owner deletes the score (docs/spec/accounts.md, section 8).
     delete: {
       title: "刪除樂譜",
-      help: `刪除之後所有成員都打不開這份樂譜，唯讀連結也會失效。${DELETED_SCORE_DAYS} 天內你可以在「我的樂譜」的「已刪除」還原，之後會永久刪除。`,
+      help: `刪除之後所有成員都打不開這份樂譜，唯讀連結也會失效。${DELETED_SCORE_DAYS} 天內你可以在「${TRASH}」還原，之後會永久刪除。`,
       action: "刪除樂譜",
-      message: (title: string) => `要刪除「${title}」嗎？所有成員會立刻打不開它，唯讀連結會失效。${DELETED_SCORE_DAYS} 天內可以還原。`,
+      message: (title: string) => `要刪除「${title}」嗎？${SCORE_TRASHED}`,
       confirm: "刪除",
       cancel: "取消",
     },
@@ -864,7 +972,6 @@ export const strings = {
   // /account, and /account/password where a temporary password must be changed first (docs/spec/accounts.md, section 1).
   account: {
     title: "帳號設定",
-    back: "回到我的樂譜",
     username: (username: string) => `帳號名稱：${username}`,
     displayName: {
       title: "個人資料",
@@ -1230,7 +1337,7 @@ export const strings = {
   notFound: {
     title: "找不到這個頁面",
     message: "網址可能打錯了，或這個頁面已經不存在。",
-    home: "回到我的樂譜",
+    home: `回到${HOME}`,
   },
   // Messages for the codes the API answers with (docs/spec/routes.md, section 4); a code without
   // one of its own shows `unknownError`.

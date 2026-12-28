@@ -8,6 +8,7 @@ import { connectDatabase } from "../src/db/database";
 import { migrate } from "../src/db/migrate";
 import * as manualVersions from "../src/db/migrations/0006-manual-versions";
 import * as recognitions from "../src/db/migrations/0007-recognitions";
+import * as folders from "../src/db/migrations/0008-folders";
 import { TEST_DATABASE_URL } from "./support";
 
 const url = new URL(TEST_DATABASE_URL);
@@ -47,12 +48,13 @@ async function columns(table: string): Promise<string[]> {
 
 test("migrating an empty database creates the tables, and migrating again changes nothing", async () => {
   // All of them, from the first and in order: none was recorded in this database.
-  expect(await migrate(sequelize)).toEqual(["0001-accounts", "0002-scores", "0003-link-tokens", "0004-phrases", "0005-versions", "0006-manual-versions", "0007-recognitions"]);
+  expect(await migrate(sequelize)).toEqual(["0001-accounts", "0002-scores", "0003-link-tokens", "0004-phrases", "0005-versions", "0006-manual-versions", "0007-recognitions", "0008-folders"]);
   const expected = {
     accounts: ["created_at", "disabled_at", "display_name", "id", "is_admin", "must_change_password", "updated_at", "username"],
     identities: ["account_id", "created_at", "id", "provider", "secret_hash", "subject"],
-    scores: ["artist", "created_at", "deleted_at", "doc_state", "id", "link_token", "schema_version", "title", "updated_at"],
-    score_members: ["account_id", "added_at", "role", "score_id"],
+    scores: ["artist", "created_at", "deleted_at", "deleted_with", "doc_state", "id", "link_token", "preview", "schema_version", "title", "updated_at"],
+    score_members: ["account_id", "added_at", "folder_id", "opened_at", "role", "score_id"],
+    folders: ["created_at", "deleted_at", "deleted_with", "id", "name", "owner_id", "parent_id", "updated_at"],
     phrases: ["bar_count", "content", "created_at", "id", "kind", "name", "owner_id", "revision", "staff_count", "string_count", "updated_at"],
     recognitions: ["account_id", "created_at", "error", "finished_at", "fragment", "id", "page_count", "report", "status"],
     recognition_images: ["data", "mime", "page", "recognition_id"],
@@ -108,4 +110,43 @@ test("0007 makes the recognitions and their images, one running per account; tak
   // An account deleted takes its recognitions with it.
   await sequelize.query("DELETE FROM accounts WHERE id = :account", { replacements: { account: account!.id } });
   expect(await sequelize.query("SELECT 1 FROM recognitions", { plain: false }).then(([rows]) => rows)).toEqual([]);
+});
+
+test("0008 makes the folders and the columns that name them, which stand empty once a folder is gone; taken back it leaves the scores, and made again it holds the same", async () => {
+  await migrate(sequelize);
+  const context = sequelize.getQueryInterface();
+  const tables = async () => ({ folders: await columns("folders"), scores: await columns("scores"), score_members: await columns("score_members") });
+  const made = await tables();
+  const insert = async (sql: string, replacements: Record<string, string | null>) => ((await sequelize.query(`${sql} RETURNING *`, { replacements })) as [{ id: string }[], unknown])[0][0]!.id;
+  const account = await insert("INSERT INTO accounts (username, display_name) VALUES ('fold', 'f')", {});
+  const folder = (parent: string | null) => insert("INSERT INTO folders (owner_id, parent_id, name) VALUES (:account, :parent, 'n')", { account, parent });
+  const top = await folder(null);
+  const inside = await folder(top);
+  const score = await insert("INSERT INTO scores (title, doc_state, schema_version) VALUES ('t', '\\x00', 1)", {});
+  await sequelize.query("INSERT INTO score_members (score_id, account_id, role, folder_id) VALUES (:score, :account, 'owner', :top)", { replacements: { score, account, top } });
+
+  // Nothing goes to the trash with a folder without being there, and no folder is in itself.
+  await expect(sequelize.query("UPDATE scores SET deleted_with = :top", { replacements: { top } })).rejects.toMatchObject({ parent: { constraint: "scores_deleted_with_check" } });
+  await expect(sequelize.query("UPDATE folders SET deleted_with = :top WHERE id = :inside", { replacements: { top, inside } })).rejects.toMatchObject({ parent: { constraint: "folders_deleted_with_check" } });
+  await expect(sequelize.query("UPDATE folders SET parent_id = id")).rejects.toMatchObject({ parent: { constraint: "folders_parent_id_check" } });
+
+  await sequelize.query("UPDATE scores SET deleted_at = now(), deleted_with = :top; UPDATE folders SET deleted_at = now(), deleted_with = :top WHERE id = :inside", { replacements: { top, inside } });
+  await sequelize.query("DELETE FROM folders WHERE id = :top", { replacements: { top } });
+  const [rows] = await sequelize.query("SELECT scores.deleted_with, folder_id, folders.parent_id, folders.deleted_with AS folder_deleted_with FROM scores JOIN score_members ON score_id = scores.id, folders WHERE scores.id = :score", { replacements: { score } });
+  expect(rows).toEqual([{ deleted_with: null, folder_id: null, parent_id: null, folder_deleted_with: null }]);
+
+  await folders.down({ context });
+  expect(await tables()).toEqual({
+    folders: [],
+    scores: made.scores.filter((column) => !["deleted_with", "preview"].includes(column)),
+    score_members: made.score_members.filter((column) => !["folder_id", "opened_at"].includes(column)),
+  });
+  expect((await sequelize.query("SELECT 1 FROM scores WHERE id = :score", { replacements: { score } }))[0]).toHaveLength(1);
+
+  await folders.up({ context });
+  expect(await tables()).toEqual(made);
+  // An account deleted takes its folders with it.
+  await folder(null);
+  await sequelize.query("DELETE FROM accounts WHERE id = :account", { replacements: { account } });
+  expect((await sequelize.query("SELECT 1 FROM folders"))[0]).toEqual([]);
 });

@@ -6,7 +6,7 @@ import type { ScoreJSON } from "@studio/score-model";
 
 import { strings } from "../src/strings";
 import { ADMIN, OUTSIDER } from "./environment";
-import { logIn, logInFromStart, pageErrors } from "./pages";
+import { logIn, logInFromStart, makeNew, pageErrors } from "./pages";
 
 /** Wait until the score is drawn, then read it. */
 async function drawnScore(page: Page): Promise<ScoreJSON> {
@@ -22,7 +22,7 @@ test("a score created on / opens by itself, as the server made it, the same afte
   const title = `測試樂譜 ${test.info().repeatEachIndex}-${Date.now()}`;
   await logInFromStart(page, ADMIN);
 
-  await page.getByRole("button", { name: strings.home.newScore }).click();
+  await makeNew(page, strings.home.newScore);
   await page.getByLabel(strings.newScore.scoreTitle).fill(title);
   await page.getByRole("button", { name: strings.newScore.create }).click();
   await expect(page).toHaveURL(/\/scores\/[0-9a-f-]{36}$/);
@@ -59,7 +59,7 @@ test("the parts, time signature and tempo chosen in the dialog are the score tha
   const errors = pageErrors(page);
   await logInFromStart(page, ADMIN);
 
-  await page.getByRole("button", { name: strings.home.newScore }).click();
+  await makeNew(page, strings.home.newScore);
   await page.getByLabel(strings.newScore.scoreTitle).fill(`選好的樂譜 ${test.info().repeatEachIndex}-${Date.now()}`);
   const rows = page.locator("[data-part-row]");
   // Two six-string guitars in Drop tuning (the first line starts as one six-string guitar).
@@ -99,7 +99,7 @@ test("the parts, time signature and tempo chosen in the dialog are the score tha
 test("the dialog refuses more parts than a score can have", async ({ page }) => {
   const errors = pageErrors(page);
   await logInFromStart(page, ADMIN);
-  await page.getByRole("button", { name: strings.home.newScore }).click();
+  await makeNew(page, strings.home.newScore);
   await page.getByLabel(strings.newScore.scoreTitle).fill("太多聲部");
   await page.getByLabel(strings.newScore.count).fill("16");
   await expect(page.getByRole("alert")).toHaveText(strings.newScore.tooManyParts);

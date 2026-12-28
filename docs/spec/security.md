@@ -117,7 +117,8 @@ object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
 |---|---|
 | 非成員存取 `/api/scores/:id` 底下的任何 API | 404，和樂譜不存在時相同 |
 | 非成員打開 `/scores/:id` | SPA 顯示 404 頁（API 回 404） |
-| 已刪除的樂譜 | 所有人 404；只有 Owner 的「已刪除」列表與還原 API 看得到 |
+| 別人的資料夾 | 所有人 404，不透露它存在 |
+| 已刪除的樂譜 | 所有人 404；只有 Owner 的垃圾筒、還原與永久刪除的 API 看得到 |
 | `/s/:token`、`/api/s/:token` 的 token 錯誤、已撤銷，或樂譜已刪除 | 404 |
 | 非 admin 存取 `/api/admin/*`（補充） | 404 |
 | 別人的樂句、別人的辨識、別人的辨識原圖（補充） | 404 |

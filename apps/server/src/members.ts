@@ -17,11 +17,12 @@ import { membership, ownedScore } from "./scores";
 type ScoreParams = { Params: { id: string } };
 type MemberParams = { Params: { id: string; accountId: string } };
 
-/** A change of members that is not made: the answer to send instead. */
+/** A change (of members, of folders) that is not made: the answer to send instead. */
 export class Refusal extends Error {
   constructor(
     readonly status: number,
     readonly code: ErrorCode,
+    readonly params?: Record<string, unknown>,
   ) {
     super(code);
   }
@@ -52,15 +53,17 @@ export type Changer = { accountId: string; by: "owner" | "member" } | { by: "adm
  * missing or deleted), and with 403 a member who is not the Owner when the change is the Owner's
  * to make. An admin is refused with 404 unless the Owner is disabled; the Owner's account row is
  * held until the change is committed, so that it is not enabled in between. Every change of
- * `score_members` goes through here, whoever makes it: the lock is what keeps two of them apart.
+ * who is a member, and as what, goes through here, whoever makes it: the lock is what keeps two of
+ * them apart. In a transaction of its own, unless given the one it is part of (`within`), which
+ * has locked no score yet: the account's folders come before (`lockFolders`).
  * So do the writes only the Owner may make to the row of a score not deleted (deleting it, its
  * link): made here, each is made by whoever is the Owner as it is written, not by the Owner of a
  * moment before a transfer. Restoring a deleted score, which this does not find, does the same
  * by itself in deletion.ts: its row locked first, its Owner checked then.
  */
-export async function changeMembers<T>(scoreId: string, changer: Changer, change: (members: Members) => Promise<T>): Promise<T> {
+export async function changeMembers<T>(scoreId: string, changer: Changer, change: (members: Members) => Promise<T>, within?: Transaction): Promise<T> {
   if (!isUuid(scoreId)) throw new Refusal(404, "not_found");
-  return Score.sequelize!.transaction(async (transaction) => {
+  const locked = async (transaction: Transaction): Promise<T> => {
     const score = await Score.findOne({ where: { id: scoreId, deletedAt: null }, attributes: ["id"], lock: transaction.LOCK.UPDATE, transaction });
     const all = score === null ? [] : await ScoreMember.findAll({ where: { scoreId }, transaction });
     const me = all.find((member) => (changer.by === "admin" ? member.role === "owner" : member.accountId === changer.accountId));
@@ -76,7 +79,8 @@ export async function changeMembers<T>(scoreId: string, changer: Changer, change
       return member;
     };
     return change({ me, other, transaction });
-  });
+  };
+  return within === undefined ? Score.sequelize!.transaction(locked) : locked(within);
 }
 
 /**
@@ -122,7 +126,7 @@ export async function unlessRefused<T>(reply: FastifyReply, change: () => Promis
   try {
     return await change();
   } catch (error) {
-    if (error instanceof Refusal) return reply.code(error.status).send({ code: error.code });
+    if (error instanceof Refusal) return reply.code(error.status).send({ code: error.code, params: error.params });
     throw error;
   }
 }

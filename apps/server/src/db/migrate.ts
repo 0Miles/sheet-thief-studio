@@ -10,6 +10,7 @@ import * as phrases from "./migrations/0004-phrases";
 import * as versions from "./migrations/0005-versions";
 import * as manualVersions from "./migrations/0006-manual-versions";
 import * as recognitions from "./migrations/0007-recognitions";
+import * as folders from "./migrations/0008-folders";
 
 /** The table that records the migrations run. */
 export const MIGRATIONS_TABLE = "migrations";
@@ -25,6 +26,7 @@ export async function migrate(sequelize: Sequelize): Promise<string[]> {
       { name: "0005-versions", ...versions },
       { name: "0006-manual-versions", ...manualVersions },
       { name: "0007-recognitions", ...recognitions },
+      { name: "0008-folders", ...folders },
     ],
     context: sequelize.getQueryInterface(),
     storage: new SequelizeStorage({ sequelize, tableName: MIGRATIONS_TABLE }),

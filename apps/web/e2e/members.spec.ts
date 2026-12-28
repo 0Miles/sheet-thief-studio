@@ -5,7 +5,7 @@
 import { expect, test } from "./test";
 
 import { strings } from "../src/strings";
-import { createScore, drawn, loggedIn, pageErrors, seedAccount } from "./pages";
+import { createScore, drawn, loggedIn, openMenuOf, pageErrors, seedAccount } from "./pages";
 
 const text = strings.settings.members;
 
@@ -41,11 +41,15 @@ test("an Owner adds an account as a Viewer on the settings page; that account se
   await expect(owner.getByRole("alert")).toHaveCount(0);
   await expect(owner.getByLabel(text.add.username)).toHaveValue("");
 
-  // The new member, in a browser of its own: the score is on /, and opens.
+  // The new member, in a browser of its own: the score is on /, shared by its Owner, with what a Viewer can do to it, and opens.
   const viewer = await loggedIn(browser, viewing);
   const viewerErrors = pageErrors(viewer);
   const listed = viewer.getByRole("link").filter({ has: viewer.getByText(title, { exact: true }) });
-  await expect(listed).toContainText(strings.home.roles.viewer);
+  await expect(listed).toHaveCount(1);
+  await expect(viewer.locator(`[data-score="${id}"]`)).toContainText(strings.library.reasons.shared("", owning.displayName).trim());
+  const { open, move, settings, leave } = strings.library.actions;
+  await expect(await openMenuOf(viewer, title)).toHaveText([open, move, settings, leave]);
+  await viewer.keyboard.press("Escape");
   await listed.click();
   await expect(viewer).toHaveURL(`/scores/${id}`);
   await drawn(viewer);

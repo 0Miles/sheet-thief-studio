@@ -52,7 +52,7 @@ import { RouterLink } from "vue-router";
 import * as Y from "yjs";
 
 import { afterRoleChange, type Closing, openedView, ownChangesOf, type ReadOnlyReason, readOnlyReasonOf, roleCanType, ticketRefusal, whyRefused } from "../access";
-import { ApiError, collabUrl, get, guestTicketFor, newCollabTicket, refusal } from "../api";
+import { ApiError, collabTickets, collabUrl, get, guestTicketFor, refusal } from "../api";
 import { barPanelOf } from "../barPanel";
 import { listenToClipboard } from "../clipboard";
 import AppHeader from "../components/AppHeader.vue";
@@ -136,10 +136,11 @@ interface Opening {
 async function asMember(id: string): Promise<Opening> {
   const details = await get(`/api/scores/${id}`, scoreDetails);
   let role = details.role;
+  const newTicket = collabTickets(id);
   const ticket = async () => {
     let given: CollabTicket;
     try {
-      given = await newCollabTicket(id);
+      given = await newTicket();
     } catch (error) {
       const refusal = ticketRefusal(error);
       if (refusal !== null) close({ kind: refusal });

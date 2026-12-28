@@ -74,7 +74,7 @@ test("on a phone /phrases lists and searches the phrases, and offers no making, 
   await createPhrase(page, chorus);
 
   await page.goto("/phrases");
-  await expect(page.locator('main[data-can-type="false"]')).toBeVisible();
+  await expect(page.locator('main [data-can-type="false"]')).toBeVisible();
   await expect(rowOf(page, verse)).toBeVisible();
   await expect(rowOf(page, chorus)).toBeVisible();
 

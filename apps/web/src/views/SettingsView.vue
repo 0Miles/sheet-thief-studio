@@ -172,7 +172,7 @@ async function away(action: () => Promise<void>): Promise<void> {
 
 const leave = () => away(() => post(`${scorePath}/leave`));
 
-/** Deleted softly: its Owner finds it among the deleted scores of `/`. */
+/** Deleted softly: its Owner finds it in the trash, /trash. */
 const deleteScore = () => away(() => del(scorePath));
 
 async function copy(): Promise<void> {

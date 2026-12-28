@@ -80,7 +80,7 @@ function colorOf(css: string): alphaTab.model.Color | null {
 }
 
 /** Give alphaTab's resources the colours asked for; one it cannot read leaves the one it had. */
-function paint(resources: alphaTab.Settings["display"]["resources"], colors: ScoreColors): void {
+export function paint(resources: alphaTab.Settings["display"]["resources"], colors: ScoreColors): void {
   resources.mainGlyphColor = colorOf(colors.notation) ?? resources.mainGlyphColor;
   resources.scoreInfoColor = colorOf(colors.notation) ?? resources.scoreInfoColor;
   resources.secondaryGlyphColor = colorOf(colors.secondary) ?? resources.secondaryGlyphColor;
@@ -93,7 +93,7 @@ function paint(resources: alphaTab.Settings["display"]["resources"], colors: Sco
  * Every text of the score in this family list, each at its own size, style and weight. The music's
  * own symbols (note heads, clefs, dynamics) are the music font's, and stay so.
  */
-function setTextFont(resources: alphaTab.Settings["display"]["resources"], family: string): void {
+export function setTextFont(resources: alphaTab.Settings["display"]["resources"], family: string): void {
   const inFamily = (font: alphaTab.model.Font) => new alphaTab.model.Font(family, font.size, font.style, font.weight);
   for (const [element, font] of resources.elementFonts) resources.elementFonts.set(element, inFamily(font));
   resources.fingeringFont = inFamily(resources.fingeringFont);

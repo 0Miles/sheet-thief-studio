@@ -3,7 +3,7 @@
 import { docToJson, type ScoreJSON } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
-import type { Sequelize } from "sequelize";
+import { QueryTypes, type Sequelize } from "sequelize";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 
@@ -61,10 +61,11 @@ test("anyone logged in creates a score and is its Owner; it is listed among thei
 
   const response = await get("/api/scores", anna);
   expect(response.statusCode).toBe(200);
+  const mine = { artist: null, role: "owner", owner: { accountId: annaId, displayName: "安娜" }, folderId: null, updatedAt: expect.any(String), openedAt: null, addedAt: expect.any(String) };
   expect(response.json()).toEqual({
     scores: [
-      { id: older, title: "舊的", artist: null, role: "owner", updatedAt: expect.any(String) },
-      { id: newer, title: "新的", artist: null, role: "owner", updatedAt: expect.any(String) },
+      { id: older, title: "舊的", ...mine },
+      { id: newer, title: "新的", ...mine },
     ],
   });
   expect((await get("/api/scores", ben)).json()).toEqual({ scores: [] });
@@ -87,6 +88,54 @@ test("a score is opened by its members only; anyone else, and everyone once it i
     expect([response.statusCode, response.json()]).toEqual([404, { code: "not_found" }]);
   }
   expect((await get("/api/scores", anna)).json()).toEqual({ scores: [] });
+});
+
+test("a score is listed to each member with its Owner, their own role, and when they last opened it themselves", async () => {
+  const id = await createScore(app, anna, "一起的");
+  await ScoreMember.create({ scoreId: id, accountId: benId, role: "viewer" });
+  const listed = async (session: string) => ((await get("/api/scores", session)).json() as { scores: { role: string; owner: unknown; openedAt: string | null }[] }).scores[0]!;
+  expect(await listed(ben)).toMatchObject({ role: "viewer", owner: { accountId: annaId, displayName: "安娜" }, openedAt: null });
+  const before = await Score.findByPk(id);
+
+  expect((await askTicket(app, id, ben, { opening: true })).statusCode).toBe(200);
+  const [row] = await sequelize.query<{ recent: boolean }>("SELECT opened_at BETWEEN now() - interval '1 minute' AND now() AS recent FROM score_members WHERE score_id = $1 AND account_id = $2", { bind: [id, benId], type: QueryTypes.SELECT });
+  expect(row?.recent).toBe(true);
+  expect((await listed(ben)).openedAt).toEqual(expect.any(String));
+  // Nobody else's, and no change of the score.
+  expect((await listed(anna)).openedAt).toBeNull();
+  expect((await Score.findByPk(id))?.updatedAt).toEqual(before?.updatedAt);
+});
+
+test("a ticket asked for without opening the score, as a page that reconnects does, leaves when it was last opened", async () => {
+  const id = await createScore(app, anna);
+  const openedAt = async () => (await ScoreMember.findOne({ where: { scoreId: id, accountId: annaId } }))!.openedAt;
+  const reconnect = async () => {
+    for (const payload of [undefined, {}, { opening: false }]) expect((await askTicket(app, id, anna, payload)).statusCode).toBe(200);
+  };
+  await reconnect();
+  expect(await openedAt()).toBeNull();
+  const before = new Date("2026-01-02T03:04:05Z");
+  await ScoreMember.update({ openedAt: before }, { where: { scoreId: id, accountId: annaId } });
+  await reconnect();
+  expect(await openedAt()).toEqual(before);
+
+  const refused = await askTicket(app, id, anna, { opening: "yes" });
+  expect([refused.statusCode, refused.json().code]).toEqual([400, "invalid_request"]);
+  expect(await openedAt()).toEqual(before);
+});
+
+test("neither the list of my scores nor a membership check reads a document or a preview", async () => {
+  const id = await createScore(app, anna);
+  const queries: string[] = [];
+  const query = sequelize.query.bind(sequelize);
+  vi.spyOn(sequelize, "query").mockImplementation(((sql: string | { query: string }, options: object) => {
+    queries.push(typeof sql === "string" ? sql : sql.query);
+    return query(sql as string, options);
+  }) as typeof sequelize.query);
+  for (const url of ["/api/scores", `/api/scores/${id}`]) expect((await get(url, anna)).statusCode).toBe(200);
+  expect((await askTicket(app, id, anna)).statusCode).toBe(200);
+  expect(queries.some((sql) => sql.includes('"scores"'))).toBe(true);
+  expect(queries.filter((sql) => /doc_state|preview/.test(sql))).toEqual([]);
 });
 
 test("a member gets a collab ticket with their role", async () => {

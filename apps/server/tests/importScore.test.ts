@@ -1,6 +1,8 @@
 // Importing a file as a new score (docs/spec/import-export.md, section 2; docs/spec/routes.md,
 // 3.3): the web app reads the file and sends the `ScoreJSON` it made; the server checks it with zod
 // and writes it into a new document as a participant, its sender the Owner.
+import { randomUUID } from "node:crypto";
+
 import { type BeatJSON, docToJson, jsonBytes, jsonToDoc, MAX_BARS, MAX_IMPORT_BYTES, MAX_VALUE_DEPTH, positionKey, SCHEMA_VERSION, type ScoreJSON, UNITS } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
@@ -9,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 
 import { createAccount } from "../src/accounts";
 import { buildApp } from "../src/app";
-import { Score, ScoreMember } from "../src/db/models";
+import { Folder, Score, ScoreMember } from "../src/db/models";
 import { IMPORT_BODY_LIMIT } from "../src/limits";
 import { COOKIE, freshDatabase, freshRedis, listen, type OpenScore, openScore, ORIGIN, sessionOf, testConfig, ticketFor } from "./support";
 
@@ -146,7 +148,21 @@ test("a score imported by anyone logged in is made with their account as its Own
   const members = await ScoreMember.findAll({ where: { scoreId: id } });
   expect(members.map(({ accountId, role }) => ({ accountId, role }))).toEqual([{ accountId: annaId, role: "owner" }]);
   const list = await app.inject({ method: "GET", url: "/api/scores", cookies: { [COOKIE]: anna } });
-  expect(list.json()).toEqual({ scores: [{ id, title: "匯入的歌", artist: "樂團", role: "owner", updatedAt: expect.any(String) }] });
+  expect(list.json()).toMatchObject({ scores: [{ id, title: "匯入的歌", artist: "樂團", role: "owner", folderId: null }] });
+});
+
+test("a score is imported into a folder of mine; into any other, nothing is made", async () => {
+  const folder = await Folder.create({ ownerId: annaId, name: "匯入的" });
+  const response = await send({ score: BAND, folderId: folder.id });
+  expect(response.statusCode).toBe(201);
+  expect((await ScoreMember.findOne({ where: { scoreId: (response.json() as { id: string }).id } }))?.folderId).toBe(folder.id);
+  await folder.update({ deletedAt: new Date() });
+  for (const folderId of [folder.id, randomUUID()]) {
+    const refused = await send({ score: BAND, folderId });
+    expect([refused.statusCode, refused.json()]).toEqual([404, { code: "not_found" }]);
+  }
+  expect((await send({ score: BAND, folderId: "not-an-id" })).statusCode).toBe(400);
+  expect(await Score.count()).toBe(1);
 });
 
 test("an imported score read through a real provider is the ScoreJSON sent, ids and all", async () => {

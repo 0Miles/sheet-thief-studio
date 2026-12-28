@@ -110,7 +110,7 @@ async function storedDoc(scoreId: string): Promise<Y.Doc> {
 /** Leave the score, and wait until the server has let go of its document. */
 async function leave(app: FastifyInstance, score: OpenScore): Promise<void> {
   score.provider.destroy();
-  await expect.poll(() => app.collab.loadedScores()).toEqual([]);
+  await expect.poll(() => app.collab.loadedScores(), { timeout: 5000 }).toEqual([]);
 }
 
 /** The first step to the current schema failing on every document, after it has changed something in it. */

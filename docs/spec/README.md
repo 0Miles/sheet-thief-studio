@@ -14,6 +14,7 @@ M1a–M5 的規格細節。詞彙見 [`CONTEXT.md`](../../CONTEXT.md)，設計�
 | [`flags.md`](flags.md) | Flag 的種類、條件、形狀、計算方式與顯示 |
 | [`views.md`](views.md) | 三種視圖與判定函式、滑鼠、版面與面板、各視圖能做什麼、顯示選項、Presence 的形狀與顏色、寬度界線與手機版面、`reservedRects` |
 | [`accounts.md`](accounts.md) | 帳號與帳號名稱規則、admin 的權限、角色與完整權限表、加入成員、轉移擁有權、離開、唯讀連結、軟刪除、主動斷線的時機 |
+| [`library.md`](library.md) | 樂譜庫：側邊欄與各頁、縮圖與列表檢視、首頁的建議、資料夾、垃圾筒 |
 | [`collab.md`](collab.md) | 樂譜與 Hocuspocus document 的對應、持久化、掛鉤、collab ticket、awareness、斷線與離線、版本的建立、保留、儲存與還原 |
 | [`security.md`](security.md) | Cookie、session、Origin、密碼、速率限制、大小上限、回應標頭、CSP、404 規則、log 與部署 |
 | [`routes.md`](routes.md) | SPA 路由表、伺服器路由（含 `/auth/karyl`）、依領域分組的 API 大綱、錯誤代碼 |
@@ -54,6 +55,10 @@ owner 在 2026-11-13 回答了先前等待裁定的項目。
 owner 在 2026-12-27 另外決定：
 
 4. **編輯介面照 MuseScore**：外觀、滑鼠、節奏輸入、鍵位都照它，拍點改以小節內的位置為鍵，`schemaVersion` 升到 2。規則在 [`commands.md`](commands.md)、[`keymap.md`](keymap.md)、[`views.md`](views.md) 與 [`schema.md`](schema.md)，和 MuseScore 不同的地方見 [`musescore-editing.md`](musescore-editing.md)，理由見 [ADR 0007](../adr/0007-overwrite-rhythm-with-beats-keyed-by-position.md)。取代第 3 項的鍵位總規則。
+
+owner 在 2026-12-28 另外決定：
+
+5. **整體佈局與功能參考 Google Drive**：側邊欄有首頁、近期存取、我的樂譜、與我共用的樂譜、垃圾筒；首頁是建議的資料夾與建議的檔案；可以列表檢視，也可以縮圖預覽，預設是縮圖。規則在 [`library.md`](library.md)；資料夾怎麼運作、永久刪除等其餘細節是補充。
 
 ## 還在等 owner 裁定
 

@@ -32,7 +32,7 @@ function boundMember() {
   return { ...member, discordId };
 }
 
-test("a member logs in from the link of /studio under the bot's base path; a score opens drawn, with its sound, and takes what is typed", async ({ page, request }) => {
+test("a member logs in from the link of /studio under the bot's base path; a score has its thumbnail, opens drawn, with its sound, and takes what is typed", async ({ page, request }) => {
   const member = boundMember();
   const errors = pageErrors(page);
   const link = await studioLink(request, member.discordId);
@@ -50,6 +50,9 @@ test("a member logs in from the link of /studio under the bot's base path; a sco
   const created = await page.request.post(`${BASE}api/scores`, { data: { title: "從 Discord 開的譜" }, headers: { origin: new URL(page.url()).origin, authorization: `Bearer ${session}` } });
   expect(created.status()).toBe(201);
   const { id } = (await created.json()) as { id: string };
+  // Its thumbnail in the library: what is asked for to draw it is found under the base path too.
+  await page.goto(BASE);
+  await expect(page.locator(`[data-score="${id}"] [data-preview="drawn"]`)).toBeVisible({ timeout: 30_000 });
   await page.goto(`${BASE}scores/${id}`);
   // Through the bot's proxy: the page's scripts and alphaTab's workers, font and soundfont, and /collab.
   await drawn(page);

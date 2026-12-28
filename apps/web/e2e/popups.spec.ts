@@ -75,5 +75,8 @@ test("on a phone a long name leaves the header within the screen, its sheet clos
   await page.getByRole("button", { name: strings.close, exact: true }).click();
   await expect(page.getByRole("menuitem", { name: strings.header.logout })).toBeHidden();
   await page.goto("/phrases");
-  expect(await page.getByRole("searchbox").evaluate((field) => parseFloat(getComputedStyle(field).fontSize))).toBeGreaterThanOrEqual(16);
+  // The search of the bar and the page's own.
+  const fields = page.getByRole("searchbox");
+  await expect(fields).toHaveCount(2);
+  for (const field of await fields.all()) expect(await field.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
 });

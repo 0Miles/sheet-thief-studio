@@ -29,6 +29,11 @@ test("with nothing open it is done at once; with a dialog open, once it has clos
   expect(then).toHaveBeenCalledTimes(1);
   close(under!);
   expect(then).toHaveBeenCalledTimes(2);
+
+  // A toast says something and holds nothing back.
+  document.body.innerHTML = "<dialog class='toast' open></dialog>";
+  afterPopup(then);
+  expect(then).toHaveBeenCalledTimes(3);
 });
 
 test("while the focus is in the list of a select it waits for the list to close, and a key pressed there is the list's", () => {

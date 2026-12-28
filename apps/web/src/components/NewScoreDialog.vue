@@ -22,13 +22,15 @@ import {
   tuningFor,
 } from "@studio/score-model";
 import { computed, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
-import { ApiError, postFor } from "../api";
+import { postFor } from "../api";
 import { choices } from "../choices";
-import { errorText, strings } from "../strings";
+import { libraryRefusal } from "../libraryFrame";
+import { strings } from "../strings";
 
-const props = defineProps<{ visible: boolean }>();
+/** `folderId`: the folder of mine the score is made in (docs/spec/library.md, section 4); null at the top. */
+const props = defineProps<{ visible: boolean; folderId: string | null }>();
 const emit = defineEmits<{ close: [] }>();
 
 const text = strings.newScore;
@@ -52,6 +54,7 @@ interface PartRow {
   custom: number[];
 }
 
+const route = useRoute();
 const router = useRouter();
 let rowKeys = 0;
 
@@ -82,6 +85,14 @@ watch(
   { immediate: true },
 );
 
+// It goes with the page it was opened on, unless a request is under way, which it is to say the refusal of.
+watch(
+  () => route.fullPath,
+  () => {
+    if (!sending.value) emit("close");
+  },
+);
+
 function isFretted(row: PartRow): boolean {
   return PART_PRESETS[row.preset].kind === "fretted";
 }
@@ -107,10 +118,10 @@ async function create(): Promise<void> {
   sending.value = true;
   try {
     const timeSig = { numerator: numerator.value, denominator: denominator.value };
-    const { id } = await postFor("/api/scores", { title: title.value, parts: parts.value, timeSig, tempo: tempo.value }, createdScore);
+    const { id } = await postFor("/api/scores", { title: title.value, parts: parts.value, timeSig, tempo: tempo.value, folderId: props.folderId ?? undefined }, createdScore);
     await router.push({ name: "score", params: { id } });
   } catch (failure) {
-    error.value = failure instanceof ApiError ? errorText(failure.code) : strings.unknownError;
+    error.value = libraryRefusal(failure);
   } finally {
     sending.value = false;
   }

@@ -9,16 +9,18 @@ import { type CloseEvent, Forbidden, ResetConnection, Unauthorized } from "@hocu
 import { type Connection, type ConnectionConfiguration, Hocuspocus, IncomingMessage, MessageType } from "@hocuspocus/server";
 import crossws from "crossws/adapters/node";
 import type { CollabNotice, ReadOnlyNotice } from "@studio/contracts";
-import { docToJson, dropTakenOut, dropTooDeep, fillMissingContent, isNewerSchema, metaOf, migrateDoc, type Migration, MIGRATIONS, MissingMigration, putBackWritten, readScore, SCHEMA_VERSION, updateWithinDepth } from "@studio/score-model";
+import { docToJson, dropTakenOut, fillMissingContent, isNewerSchema, metaOf, migrateDoc, type Migration, MIGRATIONS, MissingMigration, putBackWritten, readScore, SCHEMA_VERSION, type ScoreJSON, updateWithinDepth } from "@studio/score-model";
 import type { FastifyInstance } from "fastify";
 import { literal } from "sequelize";
 import * as Y from "yjs";
 
 import type { CollabTickets, Guest, Member } from "./collabTickets";
 import { Account, Score, type VersionReason } from "./db/models";
+import { withinDepth } from "./docState";
 import { WEBSOCKET_MESSAGE_LIMIT } from "./limits";
 import { scoreOfLink } from "./links";
 import { screenAwareness } from "./presence";
+import { previewOf } from "./previews";
 import { liveScore, membership } from "./scores";
 import type { Sessions } from "./sessions";
 import { createVersion, type MadeVersion, VERSION_INTERVAL_MS, type VersionToMake } from "./versions";
@@ -59,26 +61,6 @@ const TAKEN_PATHS_LOGGED = 5;
 const SYNC_STEP_1 = 0;
 
 /**
- * A score's stored state as the members are sent it (#102): as stored, unless it holds values
- * nested deeper than a value may be (`MAX_VALUE_DEPTH`), written before there was a limit. Those
- * are taken out first (`dropTooDeep`), on a copy, so that no member is sent a value its browser
- * may not decode. Throws when the server cannot decode the state either.
- */
-function withinDepth(docState: Uint8Array): { state: Uint8Array; taken: string[] } {
-  if (updateWithinDepth(docState)) return { state: docState, taken: [] };
-  const copy = new Y.Doc();
-  try {
-    Y.applyUpdate(copy, docState);
-    const taken = dropTooDeep(copy);
-    const state = Y.encodeStateAsUpdate(copy);
-    if (!updateWithinDepth(state)) throw new Error("values nested too deep are left once taken out");
-    return { state, taken };
-  } finally {
-    copy.destroy();
-  }
-}
-
-/**
  * Say again that a document is of the current schema, when a change says it is of an older one: a
  * tab of a build of before writes its own version with a restore, or with undoing one, and what it
  * wrote while the server was being updated can win over what the migration wrote. Left so, that
@@ -108,6 +90,14 @@ export type CollabContext = (Member & { displayName: string }) | Guest;
  */
 export type SavedVersion = { createdBy: string; admit: NonNullable<VersionToMake["admit"]> } & ({ reason: "manual"; name: string } | { reason: "before_restore" });
 
+/** `Collab.change` changed nothing: the document is frozen, read-only for the server too. */
+export class ScoreReadOnly extends Error {
+  constructor(scoreId: string, reason: FrozenReason) {
+    super(`score ${scoreId} is read-only (${reason}): not changed`);
+    this.name = "ScoreReadOnly";
+  }
+}
+
 /** The connections to close: those that match every field given. */
 export interface ConnectionsToClose {
   scoreId?: string;
@@ -120,9 +110,15 @@ export interface Collab {
   /**
    * Change a score's document as the server, a participant like any other (docs/adr/0001): the
    * change reaches the members who have it open and is stored before this resolves. Rejects,
-   * changing nothing, when the document is frozen (docs/spec/schema.md, sections 9 and 10).
+   * changing nothing, with `ScoreReadOnly` when the document is frozen (docs/spec/schema.md,
+   * sections 9 and 10), and with another error when the score is gone, or deleted before it could
+   * be loaded. Rejects too when the change is made but could not be stored: whoever has the score
+   * open sees it, and it is stored with their next change; when nobody has, it is lost. `admit`,
+   * for a change a member asks for, is handed the change once the document is loaded, to make it
+   * while what must hold for it does (the score's row locked, the member's role read); it throws
+   * to make none.
    */
-  change(scoreId: string, transaction: (doc: Y.Doc) => void): Promise<void>;
+  change(scoreId: string, transaction: (doc: Y.Doc) => void, admit?: (write: () => Promise<void>) => Promise<void>): Promise<void>;
   /**
    * Make a version, asked for by a member (named, or before a restore), of what the score is now on this server: the document
    * the members have open, or the stored one brought up to date as any load does
@@ -242,6 +238,8 @@ export function attachCollab(app: FastifyInstance, { tickets, sessions, migratio
   const versionTimers = new Map<string, NodeJS.Timeout>();
   // The versions being made now: the app waits for them before it closes.
   const versioning = new Set<Promise<void>>();
+  // The documents whose last store failed, with the error: Hocuspocus logs it and goes on.
+  const notStored = new WeakMap<Y.Doc, unknown>();
   // Set as the app closes: from then on the versions are the ones `preClose` makes.
   let closing = false;
 
@@ -294,15 +292,26 @@ export function attachCollab(app: FastifyInstance, { tickets, sessions, migratio
    * storing never makes a score. `updated_at` is set here, to the clock of the database, unless
    * the score is deleted: what its members typed just before the deletion is stored as their
    * connections are closed, and a deletion is no change of the score (docs/spec/accounts.md, section 8).
+   * With them the start of the score for its thumbnail (docs/spec/library.md, 2.1); should that
+   * fail, the score is stored without one.
    */
   async function store(scoreId: string, document: Y.Doc): Promise<void> {
-    const { title, artist, schemaVersion } = readScore(document).score;
+    const { score } = readScore(document);
+    const { title, artist, schemaVersion } = score;
+    let preview: ScoreJSON | null = null;
+    try {
+      preview = previewOf(score);
+    } catch (error) {
+      app.log.error({ scoreId, error }, "making the preview of a score failed");
+    }
     const [count] = await Score.update(
-      { docState: Buffer.from(Y.encodeStateAsUpdate(document)), title, artist: artist ?? null, schemaVersion, updatedAt: STORED_AT },
+      { docState: Buffer.from(Y.encodeStateAsUpdate(document)), title, artist: artist ?? null, schemaVersion, preview, updatedAt: STORED_AT },
       // `silent`: `updated_at` is the one written above, not the one Sequelize would write.
       { where: { id: scoreId }, silent: true },
     );
-    if (count === 0) throw new Error(`no score ${scoreId} to store`);
+    // Deleted for good since its members left it (docs/spec/library.md, section 5). Not an error:
+    // Hocuspocus keeps in memory a document it could not store, and there is nothing to keep.
+    if (count === 0) app.log.warn({ scoreId }, "a score deleted for good: its last changes are not stored");
   }
 
   /**
@@ -561,19 +570,29 @@ export function attachCollab(app: FastifyInstance, { tickets, sessions, migratio
     async onStoreDocument({ documentName, document }) {
       // Nothing of a frozen document is ours to write, its row's `updated_at` included.
       if (frozen.has(documentName)) return;
-      await store(documentName, document);
+      try {
+        await store(documentName, document);
+        notStored.delete(document);
+      } catch (error) {
+        notStored.set(document, error);
+        throw error;
+      }
     },
   });
 
   const collab: Collab = {
-    async change(scoreId, transaction) {
+    async change(scoreId, transaction, admit = (write) => write()) {
       const direct = await hocuspocus.openDirectConnection(scoreId);
+      const document = direct.document!;
       try {
-        if (frozen.has(scoreId)) throw new Error(`score ${scoreId} is read-only (${frozen.get(scoreId)}): not changed`);
-        await direct.transact(transaction);
+        const reason = frozen.get(scoreId);
+        if (reason !== undefined) throw new ScoreReadOnly(scoreId, reason);
+        // Stored as the connection ends, once `admit` has let the score's row go.
+        await admit(() => direct.transact(transaction));
       } finally {
         await direct.disconnect();
       }
+      if (notStored.has(document)) throw new Error(`score ${scoreId} was changed but could not be stored`, { cause: notStored.get(document) });
     },
     async saveVersion(scoreId, made) {
       // Loaded as a member's connection loads it, or the one in memory: migrated, frozen or not.

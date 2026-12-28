@@ -2,7 +2,7 @@
 // The session cookie goes along by itself: the page and the API share one origin. Behind the
 // karyl-chan bot, whose proxy drops cookies, the session goes as a Bearer token instead
 // (docs/spec/karyl-login.md, section 5).
-import { apiError, type CollabTicket, collabTicket, type ErrorCode, type GuestTicket, guestTicket } from "@studio/contracts";
+import { apiError, type CollabTicket, collabTicket, type CollabTicketRequest, type ErrorCode, type GuestTicket, guestTicket } from "@studio/contracts";
 
 import { appPath, appUrl, bearerToken, forgetBearer } from "./served";
 import { errorText, strings } from "./strings";
@@ -74,6 +74,16 @@ export async function post(path: string, body?: unknown): Promise<void> {
   await call("POST", path, body);
 }
 
+/** PUT without an answer to read (204). */
+export async function put(path: string, body: unknown): Promise<void> {
+  await call("PUT", path, body);
+}
+
+/** PATCH without an answer to read (204). */
+export async function patch(path: string, body: unknown): Promise<void> {
+  await call("PATCH", path, body);
+}
+
 /** DELETE, without an answer to read (204). */
 export async function del(path: string): Promise<void> {
   await call("DELETE", path);
@@ -102,11 +112,17 @@ export function collabUrl(): string {
 }
 
 /**
- * A new collab ticket for the score, with the member's role as it is now. A provider's `token`
- * calls it for every connection, reconnections included (ADR 0005).
+ * What gives the score's page its collab tickets, each with the member's role as it is now. A
+ * provider's `token` calls it for every connection, reconnections included (ADR 0005). Until the
+ * first ticket is had it says that the score is being opened: a reconnection is no opening of it.
  */
-export function newCollabTicket(scoreId: string): Promise<CollabTicket> {
-  return postFor(`/api/scores/${scoreId}/collab-ticket`, undefined, collabTicket);
+export function collabTickets(scoreId: string): () => Promise<CollabTicket> {
+  let opening = true;
+  return async () => {
+    const given = await postFor(`/api/scores/${scoreId}/collab-ticket`, { opening } satisfies CollabTicketRequest, collabTicket);
+    opening = false;
+    return given;
+  };
 }
 
 /** What a read-only link opens, with a new collab ticket: no session needed (docs/spec/collab.md, section 3). */

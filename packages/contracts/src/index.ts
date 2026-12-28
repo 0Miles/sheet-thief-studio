@@ -14,6 +14,7 @@ import {
   type PartPresetId,
   partSchemas,
   SCHEMA_VERSION,
+  scoreSchema,
   timeSigSchema,
   withinPartLimits,
 } from "@studio/score-model";
@@ -172,6 +173,9 @@ export function choicesWithinPartLimits(choices: readonly PartChoice[]): boolean
   return withinPartLimits(eachPart(choices).map(({ preset }) => PART_PRESETS[preset].kind));
 }
 
+/** One of my folders to put a new score in; at the top when null or left out (docs/spec/library.md, section 4). */
+const placeInFolder = z.uuid().nullable().default(null);
+
 /**
  * A new score (`POST /api/scores`), as the dialog chooses it (docs/spec/commands.md, section 10):
  * its title, its parts in order, the time signature of its bars, the tempo of the first, and how
@@ -188,6 +192,7 @@ export const createScoreRequest = z.object({
   timeSig: timeSigSchema.default(() => ({ ...NEW_SCORE.timeSig })),
   tempo: barSchema.shape.tempo.unwrap().default(NEW_SCORE.tempo),
   bars: z.int().min(1).max(MAX_BARS).default(NEW_SCORE.bars),
+  folderId: placeInFolder,
 });
 export type CreateScoreRequest = z.input<typeof createScoreRequest>;
 export type NewScore = z.output<typeof createScoreRequest>;
@@ -199,29 +204,55 @@ export type NewScore = z.output<typeof createScoreRequest>;
  */
 export const importScoreRequest = z.object({
   score: importedScoreSchema.refine((score) => score.schemaVersion === SCHEMA_VERSION, `schema version ${SCHEMA_VERSION}`),
+  folderId: placeInFolder,
 });
 export type ImportScoreRequest = z.input<typeof importScoreRequest>;
 
 export const createdScore = z.object({ id: z.string() });
 export type CreatedScore = z.infer<typeof createdScore>;
 
-/** One of my scores, as `/` lists them (`GET /api/scores`), most recently updated first. */
+/** A score I am a member of, as the library lists them (`GET /api/scores`), most recently updated first. */
 export const scoreSummary = z.object({
   id: z.string(),
   title: z.string(),
   artist: z.string().nullable(),
   role,
+  owner: z.object({ accountId: z.string(), displayName: z.string() }),
+  /** Which of my folders I keep it in; null at the top. Each member has their own. */
+  folderId: z.string().nullable(),
   updatedAt: z.string(),
+  /** When I last opened it; null when I never have. */
+  openedAt: z.string().nullable(),
+  /** When I became a member: when it was made, for the one who made it. */
+  addedAt: z.string(),
 });
 export type ScoreSummary = z.infer<typeof scoreSummary>;
 
 export const scoreList = z.object({ scores: z.array(scoreSummary) });
 export type ScoreList = z.infer<typeof scoreList>;
 
-/** How many days a deleted score can still be restored, before it is deleted for good (docs/spec/accounts.md, section 8). */
+/** A new title (`PATCH /api/scores/:id`), by its Owner or an Editor. */
+export const renameScoreRequest = z.object({ title: z.string().trim().min(1).max(MAX_TITLE) });
+export type RenameScoreRequest = z.infer<typeof renameScoreRequest>;
+
+/** Where I keep a score (`PUT /api/scores/:id/folder`): in one of my folders, or at the top. Nobody else's place for it changes. */
+export const placeScoreRequest = z.object({ folderId: z.uuid().nullable() });
+export type PlaceScoreRequest = z.infer<typeof placeScoreRequest>;
+
+/** How much of a score its thumbnail draws, from its start (docs/spec/library.md, 2.1). */
+export const PREVIEW_BARS = 8;
+export const PREVIEW_PARTS = 3;
+/** The size its start may have, as JSON: fewer bars of a dense score are kept, down to none. */
+export const PREVIEW_BYTES = 128 * 1024;
+
+/** The start of a score, for its thumbnail (`GET /api/scores/:id/preview`): null when this server cannot read it. */
+export const scorePreview = z.object({ score: scoreSchema.nullable() });
+export type ScorePreview = z.infer<typeof scorePreview>;
+
+/** How many days what is in the trash can still be restored, before it is deleted for good (docs/spec/accounts.md, section 8). */
 export const DELETED_SCORE_DAYS = 30;
 
-/** A score I own and deleted, as the "deleted" block of `/` lists them (`GET /api/scores/deleted`), most recently deleted first. */
+/** A score I own and deleted by itself, not with a folder (`GET /api/scores/deleted`), most recently deleted first. */
 export const deletedScore = z.object({
   id: z.string(),
   title: z.string(),
@@ -233,6 +264,39 @@ export type DeletedScore = z.infer<typeof deletedScore>;
 export const deletedScoreList = z.object({ scores: z.array(deletedScore) });
 export type DeletedScoreList = z.infer<typeof deletedScoreList>;
 
+// Folders (docs/spec/library.md, sections 4 and 5): each account's own, seen by nobody else.
+/** The lengths a folder's name may have, in characters. */
+export const folderLimits = { name: { min: 1, max: 100 } } as const;
+/** How many folders an account may have, those in the trash counted. */
+export const MAX_FOLDERS = 1000;
+/** Trimmed. */
+export const folderName = z.string().trim().min(folderLimits.name.min).max(folderLimits.name.max);
+
+/** One of my folders (`GET /api/folders`); `parentId` is null at the top. */
+export const folder = z.object({ id: z.string(), name: z.string(), parentId: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
+export type Folder = z.infer<typeof folder>;
+
+/** Every folder of mine not in the trash, by name. */
+export const folderList = z.object({ folders: z.array(folder) });
+export type FolderList = z.infer<typeof folderList>;
+
+/** A new folder (`POST /api/folders`), at the top unless told otherwise. */
+export const createFolderRequest = z.object({ name: folderName, parentId: z.uuid().nullable().default(null) });
+export type CreateFolderRequest = z.input<typeof createFolderRequest>;
+
+/** Another name, another place, or both (`PATCH /api/folders/:id`); what is left out stays. */
+export const changeFolderRequest = z
+  .object({ name: folderName.optional(), parentId: z.uuid().nullable().optional() })
+  .refine(({ name, parentId }) => name !== undefined || parentId !== undefined, "a name or a place");
+export type ChangeFolderRequest = z.input<typeof changeFolderRequest>;
+
+/** A folder I put in the trash (`GET /api/folders/deleted`), with how many scores went with it; most recently deleted first. */
+export const deletedFolder = z.object({ id: z.string(), name: z.string(), deletedAt: z.string(), scoreCount: z.int() });
+export type DeletedFolder = z.infer<typeof deletedFolder>;
+
+export const deletedFolderList = z.object({ folders: z.array(deletedFolder) });
+export type DeletedFolderList = z.infer<typeof deletedFolderList>;
+
 /** A score I am a member of (`GET /api/scores/:id`). */
 export const scoreDetails = z.object({
   id: z.string(),
@@ -242,6 +306,10 @@ export const scoreDetails = z.object({
   owner: z.object({ accountId: z.string(), displayName: z.string() }),
 });
 export type ScoreDetails = z.infer<typeof scoreDetails>;
+
+/** Why I ask for a ticket (`POST /api/scores/:id/collab-ticket`): `opening` when I open the score, not when the page reconnects. The body may be left out. */
+export const collabTicketRequest = z.object({ opening: z.boolean().optional() }).optional();
+export type CollabTicketRequest = z.infer<typeof collabTicketRequest>;
 
 /** A one-time ticket to open the score on /collab, valid 60 seconds (`POST /api/scores/:id/collab-ticket`). */
 export const collabTicket = z.object({ ticket: z.string(), role });
