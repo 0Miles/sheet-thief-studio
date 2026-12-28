@@ -12,7 +12,7 @@ Flag 是團譜裡不合規則、但系統不會自動修改的地方：只提醒
 | `invalidContent` | 讀不懂的節點，見 [`schema.md`](schema.md) 第 11 節 | 全部 |
 
 - 沒有「時值不足」：沒寫東西的時間就是休止（[`schema.md`](schema.md) 第 6 節），所以小節永遠是滿的。
-- `overfull` 只有兩人同時輸入、改短拍號、放置拍號不同的樂句、或 schema 1 的舊譜才會出現；自己的輸入會覆蓋與切開，不會產生。
+- `overfull` 只有兩人同時輸入（或一人輸入、另一人同時改拍號）、放置拍號不同的樂句、或匯入超出小節的檔案才會出現；自己的輸入會覆蓋與切開，改拍號會重新分小節（[`commands.md`](commands.md) 6.1），不會產生。
 - **補充**（#36）：`flags.ts` 的 `flagsOf(score, invalid)` 算出 `overfull`（`timedVoice.ts` 的 `overlapping`，用位置的整數單位比較，沒有誤差）、`danglingTie` 與 `danglingLink`，再把 `readScore` 的 `invalidContent` 併進來，依第 3 節的順序排好。
 - **補充**（#36）：fretted 的 `danglingTie` 要求兩個音都有格號而且相同；前一個音是沒有格號的 dead note 時，tie 也是懸空的。
 - **補充**（#49）：pitched 的音符鍵就是音高（`n<MIDI 音高>`），所以「同一個音高」是前一個拍點有同一個鍵的音：拼寫不算（C♯ 之後 tie 的 D♭ 接得上），同一條線上的另一個音高不算。前一個拍點和 fretted 一樣，是同一個譜表、同一條聲線的前一個拍點，第一個拍點時是上一小節同一條聲線的最後一個；別的聲線、別的譜表的音不算（`flags.ts` 的 `tieContinues`）。
@@ -69,4 +69,4 @@ type Flag =
 
 - 加上 tie 只連到緊接在後的同一個音，不改格號（[`commands.md`](commands.md) 5.4），所以指令不會做出懸空的連結線；別的成員同時修改或匯入仍然可能。
 - 放置樂句時拍號不合，只標 Flag，不改寫。
-- 改短拍號、同時輸入造成的重疊或超出，只標 Flag；之後不搬動、不截斷。
+- 同時輸入造成的重疊或超出，只標 Flag；系統不搬動、不截斷。之後有人改那一段的拍號時才一起理順。

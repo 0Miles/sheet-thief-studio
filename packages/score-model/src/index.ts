@@ -1,6 +1,6 @@
 // The score document: its schema, reading and writing it, the editing commands and the checks on
 // it. No DOM here: the server and the web app share this package.
-// beatToY and voiceToY stay the model's own: the commands build beats with them.
+// The rest of build.ts is the model's own: how the commands put beats in a voice.
 export { jsonToDoc } from "./build";
 export * from "./changes";
 export * from "./clipboard";
@@ -11,7 +11,7 @@ export { dropTooDeep, MAX_VALUE_DEPTH, ownFields, updateWithinDepth, writableCop
 export { type Dropped, dropFragment, type DropHint, type DropRefusal, type DropTarget } from "./drop";
 export * from "./drums";
 export * from "./flags";
-export { grouped, type Loose } from "./grouping";
+export { grouped, type Loose, tupletLengths } from "./grouping";
 export * from "./marks";
 export * from "./migrations";
 export * from "./navigation";
@@ -23,6 +23,7 @@ export * from "./ranges";
 export * from "./read";
 export * from "./schema";
 export * from "./selection";
+export * from "./takenOut";
 // The rest of ties.ts is the model's own: the notes tied to one another, as the commands keep them so.
 export { dropLooseTies } from "./ties";
 // The rest of timedVoice.ts is the model's own: the stored beats of a voice as the commands go through them.

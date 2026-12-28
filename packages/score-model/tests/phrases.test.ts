@@ -139,12 +139,13 @@ test("each kind carries what it needs and nothing of another kind", () => {
 
 test("the voices of a range end where plain beats can start, no later than the range; a shorter one is silent to its end", () => {
   const eighth = { value: 8, dots: 0, notes: {} };
-  const third = { ...eighth, tuplet: { actual: 3, normal: 2 } };
+  const third = { ...eighth, tuplet: { actual: 3, normal: 2, start: "0", end: "1/4" } };
   for (const voices of [[[]], [[eighth]], [[third, third, third]], [[third, eighth, third, third]], [[eighth, eighth, eighth, eighth], []]]) {
     expect(rangeFragmentSchema.safeParse(ofGuitar(...voices)).error?.issues ?? [], JSON.stringify(voices)).toEqual([]);
   }
   const broken: [string, unknown][] = [
     ["a voice longer than the range", ofGuitar([eighth, eighth, eighth, eighth, eighth])],
+    ["a tuplet that does not say its time", ofGuitar([1, 2, 3].map(() => ({ ...eighth, tuplet: { actual: 3, normal: 2 } })))],
     ["a tuplet without its last beat", ofGuitar([third, third])],
     ["a plain beat after a tuplet cut short, not made up for", ofGuitar([third, eighth])],
     ["no voice", ofGuitar()],

@@ -20,6 +20,7 @@ import {
   canAddPart,
   type Cursor,
   cursorAt,
+  dividedBy,
   docToJson,
   type DropRefusal,
   type Dropped,
@@ -84,6 +85,7 @@ import { barsOfPart, FLAG_STROKE, flagMarksOf, type FlagMark, STRUCTURE_STROKE }
 import { hasOwnKeys } from "../ownKeys";
 import { joinPresence, localStateOf, membersOf, type Peer, type PeerMark, peerMarksOf, type PresenceLink, selectionBoxes, TAG } from "../presence";
 import { barsToSave, type BarsToSave } from "../savePhrase";
+import { useReadMark } from "../readMark";
 import { useNotice } from "../sayAnew";
 import { strings } from "../strings";
 import { type SoundUpdates, soundUpdates } from "../sound";
@@ -308,6 +310,9 @@ const { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePr
   reserved: () => reserved.value,
   focusScore,
 });
+/** The mark tapped in the Read view, which has no cursor: a box round it, and its name under the score. */
+const readMark = useReadMark({ renderer: () => engine?.renderer, score, division: (barId) => dividedBy(doc, barId), shown, host, reserved: () => reserved.value });
+const { name: readMarkName } = readMark;
 const {
   playerState,
   stopped,
@@ -688,6 +693,7 @@ function updateOverlay(): void {
   reserved.value = engine.renderer.reservedRects();
   flagMarks.value = flagMarksOf(engine.renderer, flags.value, parts.value.filter(({ id }) => shown.value.includes(id)), reserved.value);
   placeCursor();
+  readMark.place();
   updatePreview();
   placePeers();
   showPlayback(engine.player.position.tick);
@@ -885,9 +891,31 @@ const onPageKey = pageKeys(keyPlatform(), () => cursorKind.value, {
   phraseSidebar: () => toggleEditSide("phrases"),
 });
 
+/** A tap on the Read view, or a click: the engine sends playback there (`seekOnClick`). */
+function onTap(event: MouseEvent): void {
+  if (!reading.value || hasOwnKeys(event)) return;
+  focusScore();
+  readMark.tap(event);
+}
+
+// Its name takes its room from under the score, where the mark tapped may be.
+watch(
+  () => readMarkName.value !== null,
+  () => {
+    const [element, last] = [scroller.value, readMark.boxes.value.at(-1)];
+    if (element && last && last.y < element.scrollTop + element.clientHeight && last.y + last.height > element.scrollTop + element.clientHeight) reveal(last);
+  },
+  { flush: "post" },
+);
+
 function onKey(event: KeyboardEvent): void {
   // A button on the page (+bar, the retry) has its own keys.
   if (hasOwnKeys(event) || onPageKey(event, true)) return;
+  if (readMark.mark.value !== null && textEntryEffectOf(event, keyPlatform()) === "cancelEntry") {
+    readMark.end();
+    event.preventDefault();
+    return;
+  }
   stopFollowing();
   const measured = measurement.key(event);
   const handled = press(event);
@@ -1339,6 +1367,7 @@ onBeforeUnmount(() => {
         :aria-label="text.label"
         @keydown="onKey"
         @pointerdown="onPointerdown"
+        @click="onTap"
         @dblclick="onDblclick"
         @pointermove="onPointermove"
         @pointerleave="hidePreview"
@@ -1433,7 +1462,7 @@ onBeforeUnmount(() => {
               :width="box.width"
               :height="box.height"
             />
-            <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :marks="markRects" :kind="mark?.kind" :read-only="view === 'readOnlyEdit'" :preview="preview" />
+            <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :marks="reading ? readMark.boxes.value : markRects" :kind="(reading ? readMark.mark.value : mark)?.kind" :read-only="view === 'readOnlyEdit'" :preview="preview" />
           </svg>
           <!-- The names are what members typed: text only, never markup. -->
           <template v-for="mark in peerMarks" :key="`tag-${mark.clientId}`">
@@ -1533,6 +1562,10 @@ onBeforeUnmount(() => {
         </header>
         <MixerControls :parts="mixerParts" :mix="mix" :playback="playback" :loop="loopText" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
       </aside>
+      </div>
+      <!-- What the mark tapped is called: under the score, never over it, and in a live region that is always there, as the notice's. -->
+      <div v-if="reading" role="status">
+        <p v-if="readMarkName" class="score__mark-name" data-mark-name>{{ readMarkName }}</p>
       </div>
       <DrumPads v-if="drumPadsOpen" editable :key-of="keyOf" @run="runTool" @click="onToolClick" @close="closeDrumPads" />
       <AppConfirmDialog
@@ -1712,6 +1745,15 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 0.875rem;
 }
+.score__mark-name {
+  margin: 0;
+  padding: var(--space-1) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-strong);
+  font-size: 0.875rem;
+  text-align: center;
+}
 .score__error {
   margin: var(--space-4) var(--space-5);
   color: var(--danger);
@@ -1827,7 +1869,7 @@ onBeforeUnmount(() => {
 /* Dashed over every part: what is done there changes all of them. Its stroke is inside the rectangle (`structureBoxesOf`). */
 .score__structure {
   fill: none;
-  stroke: rgba(37, 99, 235, 0.8);
+  stroke: var(--selected);
   stroke-dasharray: 6 4;
 }
 /* Where a phrase dragged would go: filled only, as the selection is. */

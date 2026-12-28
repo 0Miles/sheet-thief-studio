@@ -178,10 +178,11 @@ test.each([
   expect(only).toEqual({ value, dots, notes: { s1: { fret: 0 } } });
 });
 
-test("a triplet is 3 in the time of 2, and a beat with no notes a rest", () => {
-  const [[triplet, rest]] = beatsOf(result([bar([beat([note()], { units: 4, tuplet: true }), beat([])])]));
-  expect(triplet).toEqual({ value: 8, dots: 0, tuplet: { actual: 3, normal: 2 }, notes: { s1: { fret: 0 } } });
-  expect(rest).toEqual({ value: 4, dots: 0, notes: {} });
+test("a triplet is 3 in the time of 2, each three together, and a beat with no notes a rest", () => {
+  const third = () => beat([note()], { units: 4, tuplet: true });
+  const [[...beats]] = beatsOf(result([bar([...Array.from({ length: 6 }, third), beat([])])]));
+  const ofTriplet = (start: string, end: string) => ({ value: 8, dots: 0, tuplet: { actual: 3, normal: 2, start, end }, notes: { s1: { fret: 0 } } });
+  expect(beats).toEqual([...Array<object>(3).fill(ofTriplet("0", "1/4")), ...Array<object>(3).fill(ofTriplet("1/4", "1/2")), { value: 4, dots: 0, notes: {} }]);
 });
 
 test("a note keeps its marks under the score's names, and only those that are set", () => {

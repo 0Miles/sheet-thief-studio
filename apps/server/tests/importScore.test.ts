@@ -217,14 +217,14 @@ test("a score zod refuses is refused with 400 and nothing is made: not legal, un
     { score: { ...BAND, parts: [{ ...GUITAR, content: { b9: { "0:0": [] } } }] } },
     // A note on a string the guitar has not.
     { score: { ...BAND, parts: [{ ...GUITAR, content: { b1: { "0:0": [{ at: "0", value: 4, dots: 0, notes: { s7: { fret: 1 } } }] } } }] } },
-    // A place written otherwise than places are, two beats at one place, a beat as schema 1 had it.
+    // A place written otherwise than places are, two beats at one place, a beat at none.
     ...[
       [{ at: "2/8", value: 4, dots: 0, notes: {} }],
       [
         { at: "1/4", value: 4, dots: 0, notes: {} },
         { at: "1/4", value: 8, dots: 0, notes: {} },
       ],
-      [{ id: "x", value: 4, dots: 0, notes: {} }],
+      [{ value: 4, dots: 0, notes: {} }],
     ].map((beats) => ({ score: { ...BAND, parts: [{ ...GUITAR, content: { b1: { "0:0": beats } } }] } })),
     // Two bars with the same id.
     { score: { ...BAND, bars: [...BAND.bars, BAND.bars[0]] } },

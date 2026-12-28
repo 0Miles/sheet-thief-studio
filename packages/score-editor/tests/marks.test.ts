@@ -224,6 +224,25 @@ test("another member taking the mark away ends it; one who changes something els
   expect([mine.session.mark, told]).toEqual([null, 1]);
 });
 
+test("another member dividing the music into other bars, or undoing that, ends it: a mark like it is in its place now, which Delete does not take", () => {
+  const mine = member({ parts: ["pitched"], bars: 2, given: ({ write }) => (write("C5/4 D5/4 E5/4 F5/4"), write("G5/4 A5/4 B5/4 C5/4", { bar: 1 })) });
+  mine.type("Shift+Ctrl+End Shift+V Esc Home");
+  const { select, selectedMark } = selecting(mine);
+  const theirs = another(mine);
+  for (const divide of [() => theirs.session.setTimeSig({ numerator: 3, denominator: 4 }), () => theirs.type("Ctrl+Z")]) {
+    select("accent", "1/4", { bar: 1 });
+    divide();
+    theirs.send();
+    expect([mine.session.mark, mine.json()]).toEqual([null, theirs.json()]);
+    expect(selecting(mine).markAt("accent", "1/4", { bar: 1 }).kind).toBe("accent");
+  }
+  select("accent", "1/4", { bar: 1 });
+  theirs.session.moveTo(theirs.at("0"));
+  theirs.type("Shift+V");
+  theirs.send();
+  expect(selectedMark()).toBe("accent 1:1/4");
+});
+
 test("a slur another member makes start sooner is still selected, the cursor on its beat now", () => {
   const mine = member({ parts: ["pitched"], given: "C5/4 D5/4 E5/4 F5/4" });
   const { select, selectedMark } = selecting(mine);

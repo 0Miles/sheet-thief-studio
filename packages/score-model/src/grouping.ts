@@ -1,6 +1,6 @@
 // Which beats of a tuplet are together, told from their lengths alone: only for beats that come from
-// where that is not said (a score of schema 1, an imported file, a fragment of the recognizer or of
-// an earlier version), once, as they come in. From then on every beat holds its tuplet (docs/adr/0007).
+// where that is not said (an imported file, what the recognizer read), once, as they come in. From
+// then on every beat holds its tuplet (docs/adr/0007).
 import { isPlain, lengthOf, positionKey, positionOf, UNITS } from "./positions";
 import { type BeatDuration, NOTE_VALUES, type Tuplet, type TupletRatio } from "./schema";
 import { hasTime } from "./timedVoice";
@@ -24,8 +24,11 @@ interface Told {
   ratio: TupletRatio | undefined;
 }
 
+/** Whether two beats are of tuplets of one ratio. */
+const isOfRatio = ({ ratio: a }: Told, { ratio: b }: Told): boolean => a !== undefined && a.actual === b?.actual && a.normal === b.normal;
+
 /** The lengths a tuplet can have, each as long as `normal` beats of a plain value, the shortest first. */
-function tupletLengths({ normal }: TupletRatio): number[] {
+export function tupletLengths({ normal }: TupletRatio): number[] {
   return NOTE_VALUES.map((value) => (UNITS / value) * normal).reverse();
 }
 
@@ -58,7 +61,7 @@ function sameLength({ duration: a }: Told, { duration: b }: Told): boolean {
 /** Whether the beat after one is of the same ratio, and may be of its tuplet. */
 function goesOn(beats: readonly Told[], index: number): boolean {
   const [beat, next] = [beats[index]!, beats[index + 1]];
-  return beat.ratio !== undefined && beat.ratio.actual === next?.ratio?.actual && beat.ratio.normal === next.ratio.normal && beat.end === next.at;
+  return next !== undefined && isOfRatio(beat, next) && beat.end === next.at;
 }
 
 /**
@@ -88,9 +91,10 @@ function wholeEnds(beats: readonly Told[]): number[][] {
  * once they are all of one (`completes`): 3 eighths of 3:2, 6 sixteenths of 6:4, though the fourth
  * of those stands where a plain beat could, a quarter and an eighth of 6:4. Where that would leave
  * beats after it that are no whole tuplet, and more of them make one with it (an eighth and a
- * sixteenth, of an eighth, two sixteenths and two quarters), it goes on. One cut short, as schema 1
- * let a member leave it, takes the time it would have, up to the end of a bar of `room` at most; and
- * so does one whose first beats a file had no place for, back to the beat before it.
+ * sixteenth, of an eighth, two sixteenths and two quarters), it goes on. One cut short, as a file
+ * may leave it, takes the time it would have, up to the end of a bar of `room` at most; and
+ * so does one whose first beats a file had no place for, back to the beat before it, and one it had
+ * only the middle of a place for (the rest is on another staff), as such tuplets stand in a bar.
  */
 function tupletFrom(beats: readonly Told[], first: number, ends: readonly number[], room: number): { from: number; last: number; end: number } {
   const { at: from, ratio } = beats[first]!;
@@ -102,7 +106,10 @@ function tupletFrom(beats: readonly Told[], first: number, ends: readonly number
   const shortest = Math.min(...beats.slice(first, last + 1).map(({ duration }) => UNITS / duration.value));
   if (!starts) {
     const start = end - (lengthOfTuplet(ratio!, shortest, end - from, end - (beats[first - 1]?.end ?? 0)) ?? NaN);
-    return { from: isPlain(start) ? start : from, last, end };
+    if (isPlain(start)) return { from: start, last, end };
+    const length = tupletLengths(ratio!).find((each) => each >= ratio!.normal * shortest && from - (from % each) >= (beats[first - 1]?.end ?? 0) && from - (from % each) + each >= end) ?? NaN;
+    const around = from - (from % length);
+    return around + length <= (beats[last + 1]?.at ?? room) ? { from: around, last, end: around + length } : { from, last, end };
   }
   if (tupletLengths(ratio!).includes(end - from)) return { from, last, end };
   // Of no usual length, as one made longer by a dot, with something right after it.
@@ -145,7 +152,10 @@ export function grouped<Beat extends Loose>(beats: readonly Beat[], room = Infin
     const { at, ratio } = told[first]!;
     if (ratio === undefined) continue;
     const said = lastSaid(told, first, lasts);
-    const { from, last, end } = said === undefined ? tupletFrom(told, first, ends[first]!, room) : { from: at, last: said, end: told[said]!.end };
+    const { from, last: next, end } = said === undefined ? tupletFrom(told, first, ends[first]!, room) : { from: at, last: said, end: told[said]!.end };
+    let last = next;
+    // Those after time with nothing in it, which is a rest of the tuplet.
+    while (last + 1 < told.length && isOfRatio(told[last + 1]!, told[first]!) && told[last + 1]!.end <= end) last++;
     const tuplet: Tuplet = { actual: ratio.actual, normal: ratio.normal, start: positionKey(from), end: positionKey(end) };
     for (let index = first; index <= last; index++) made[index] = { ...made[index]!, tuplet };
     first = last;

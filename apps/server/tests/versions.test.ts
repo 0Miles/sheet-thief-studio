@@ -15,7 +15,9 @@ import { createAccount } from "../src/accounts";
 import { buildApp } from "../src/app";
 import { Score, Version } from "../src/db/models";
 import { AUTO_VERSIONS_KEPT, createVersion, MAX_VERSION_BYTES, VERSION_INTERVAL_MS, VersionTooLarge } from "../src/versions";
-import { createScore, freshDatabase, freshRedis, listen, nextSyncStatus, type OpenScore, openScore, sessionOf, storedScore, testConfig, ticketFor, warmPool } from "./support";
+import { createScore, freshDatabase, freshRedis, listen, nextSyncStatus, type OpenScore, openScore, sessionOf, storedScore, STORES_TIMEOUT, testConfig, ticketFor, warmPool } from "./support";
+
+vi.setConfig({ testTimeout: STORES_TIMEOUT });
 
 const PASSWORD = "a password long enough";
 

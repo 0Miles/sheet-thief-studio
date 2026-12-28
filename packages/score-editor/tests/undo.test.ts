@@ -4,7 +4,7 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
-import { deleteBarsAt, LOCAL, partsOf, setFret, setTitle, writeBeat } from "@studio/score-model";
+import { deleteBarsAt, LOCAL, setFret, setTitle, voiceIn, writeBeat } from "@studio/score-model";
 import { describe, expect, test, vi } from "vitest";
 
 import type { EditorAction, EditorSession, HistoryState } from "../src/index";
@@ -308,23 +308,22 @@ test("two digits typed over a fret the first of them already is, are one step, a
   undoEach(session, shown, ["s1=1/4 _/4 _/2 | ", "s1=7/4 _/4 _/2 | ", "s1=1/4 _/4 _/2 | ", " | "]);
 });
 
-test("undone and done again, over and over, a step keeps nothing of the times between: the parts brought back and taken away again are let go", async () => {
+test("undone and done again, over and over, a step keeps nothing of the times between: the beats brought back and taken away again are let go", async () => {
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;
-  const { doc, session, partIds, type } = member({ parts: ["fretted", "fretted"], given: "s1=5/4" });
-  // A step before, which goes on meaning the beat in it.
-  type("7");
-  session.deletePart(partIds[0]!);
+  const { doc, at, type } = member();
+  type("N 5");
+  // A step after, which goes on meaning the beat.
+  type("7 Ctrl+Z");
   const between: WeakRef<object>[] = [];
   for (let round = 0; round < 10; round++) {
-    type("Ctrl+Z");
-    between.push(new WeakRef(partsOf(doc).get(partIds[0]!)!));
-    type("Ctrl+Y");
+    type("Ctrl+Z Ctrl+Y");
+    between.push(new WeakRef(voiceIn(doc, at("0"))!.get("0")!));
   }
   type("Ctrl+Z");
   await vi.waitFor(() => {
     collect();
-    // The last one may still be held by the step that would delete it again.
-    expect(between.slice(0, -1).filter((part) => part.deref() !== undefined)).toHaveLength(0);
+    // The last one may still be held by the step that would take it away again.
+    expect(between.slice(0, -1).filter((beat) => beat.deref() !== undefined)).toHaveLength(0);
   });
 });

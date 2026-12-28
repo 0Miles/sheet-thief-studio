@@ -48,6 +48,9 @@ export function drawnScore(page: DrawnPage): DrawnScore {
         // Once the page has what it shows of a score drawn (the button under it): all its height.
         void nextTick(() => page.scrollTo(top));
       });
+      renderer.onMarksTold(() => {
+        if (watched === renderer) page.place();
+      });
       renderer.onStartOver(() => {
         if (watched !== renderer) return;
         // The engine may start over by itself (back online), a button the page shows only of a

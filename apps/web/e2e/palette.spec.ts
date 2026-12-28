@@ -113,13 +113,13 @@ test("time and key signature, repeat, volta and clef from the palette go on the 
   for (const section of ["timeSigs", "keySigs", "repeats", "clefs"]) await unfold(page, section);
   const bars = async () => (await scoreOf(page)).bars;
 
-  // From the third bar on, 3/4, and D major.
+  // From the third bar on, 3/4, and D major: the four bars there were are five of 3/4 and one that is not full.
   await scroller(page).focus();
   await press(page, "Control+ArrowRight", "Control+ArrowRight");
   await tile(page, "time-3-4").click();
-  expect((await bars()).map(({ timeSig }) => `${timeSig.numerator}/${timeSig.denominator}`)).toEqual(["4/4", "4/4", "3/4", "3/4", "3/4", "3/4"]);
+  expect((await bars()).map(({ timeSig }) => `${timeSig.numerator}/${timeSig.denominator}`)).toEqual(["4/4", "4/4", "3/4", "3/4", "3/4", "3/4", "3/4", "3/4"]);
   await tile(page, "key-2").click();
-  expect((await bars()).map(({ keySig }) => keySig)).toEqual([undefined, undefined, { fifths: 2, mode: "major" }, undefined, undefined, undefined]);
+  expect((await bars()).map(({ keySig }) => keySig)).toEqual([undefined, undefined, { fifths: 2, mode: "major" }, undefined, undefined, undefined, undefined, undefined]);
   await expect(scroller(page)).toBeFocused();
   // In that key F is F♯, and three quarters fill the bar.
   await press(page, "5", "f", "c", "e", "d");
@@ -130,12 +130,12 @@ test("time and key signature, repeat, volta and clef from the palette go on the 
   // Bars three and four repeated, the fourth on the first pass and the fifth on the second.
   await press(page, "Escape", "Control+Home", "Control+ArrowRight", "Control+ArrowRight", "Control+Shift+ArrowRight");
   await tile(page, "repeat-2").click();
-  expect((await bars()).map(({ repeatStart, repeatEnd }) => [repeatStart, repeatEnd])).toEqual([[undefined, undefined], [undefined, undefined], [true, undefined], [undefined, 2], [undefined, undefined], [undefined, undefined]]);
+  expect((await bars()).map(({ repeatStart, repeatEnd }) => [repeatStart, repeatEnd])).toEqual([[undefined, undefined], [undefined, undefined], [true, undefined], [undefined, 2], [undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
   await press(page, "Escape");
   await tile(page, "volta-1").click();
   await press(page, "Control+ArrowRight");
   await tile(page, "volta-2").click();
-  expect((await bars()).map(({ voltas }) => voltas)).toEqual([undefined, undefined, undefined, [1], [2], undefined]);
+  expect((await bars()).map(({ voltas }) => voltas)).toEqual([undefined, undefined, undefined, [1], [2], undefined, undefined, undefined]);
 
   // The clef of the staff: its notes keep their pitches.
   const before = written(await scoreOf(page), 1, 0);

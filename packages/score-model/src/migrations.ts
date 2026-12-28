@@ -4,7 +4,6 @@
 import type * as Y from "yjs";
 
 import { metaOf, metaSchema, parsePlain, SCHEMA_VERSION, type ScoreJSON, scoreSchema } from "./schema";
-import { listsToPositions } from "./toPositions";
 
 /** One step of the schema: what it changes in a document, and the same change in a version. */
 export interface Migration {
@@ -14,8 +13,8 @@ export interface Migration {
   json(json: unknown): unknown;
 }
 
-/** Every step from the first published schema, schema 1, oldest first. */
-export const MIGRATIONS: readonly Migration[] = [listsToPositions];
+/** Every step from the first schema scores were kept in, oldest first: none yet, as that is the current one. */
+export const MIGRATIONS: readonly Migration[] = [];
 
 /** No step leads on from this schema version: thrown before anything is changed. */
 export class MissingMigration extends Error {

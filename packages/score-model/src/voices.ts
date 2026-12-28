@@ -63,8 +63,7 @@ export interface PartReader {
 }
 
 /** How a part is read; none for one that is not drawn. */
-export function readerOf(doc: Y.Doc, partId: string): PartReader | undefined {
-  const part = partsOf(doc).get(partId);
+function readerOf(part: YPart | undefined): PartReader | undefined {
   const kind = partKindOf(part);
   if (!isDrawnPart(part) || kind === undefined) return undefined;
   const strings = stringCountOf(part);
@@ -132,11 +131,11 @@ function once<T>(make: (key: string) => T): (key: string) => T {
   };
 }
 
-/** Read the voices of a document (`Drawn`); `barIds`, when its bars are known already. */
-export function readDrawn(doc: Y.Doc, barIds: readonly string[] = ordered(barsOf(doc))): Drawn {
+/** Read the voices of a document (`Drawn`); `barIds`, when its bars are known already; `parts`, to read those taken out of the score too. */
+export function readDrawn(doc: Y.Doc, barIds: readonly string[] = ordered(barsOf(doc)), parts: Pick<Y.Map<YPart>, "get"> = partsOf(doc)): Drawn {
   const indexes = new Map(barIds.map((barId, index) => [barId, index]));
-  const reader = once((partId) => readerOf(doc, partId));
-  const staves = once((partId) => staffCountOf(partsOf(doc).get(partId) as YPart));
+  const reader = once((partId) => readerOf(parts.get(partId)));
+  const staves = once((partId) => staffCountOf(parts.get(partId) as YPart));
   const read = new Map<string, { bar: TimedBar; slots: readonly Slot[] | undefined }>();
   let keySigs: Map<string, KeySignature> | undefined;
 
@@ -152,7 +151,7 @@ export function readDrawn(doc: Y.Doc, barIds: readonly string[] = ordered(barsOf
     if (known !== undefined) return known;
     const partReader = reader(partId);
     if (partReader === undefined || !indexes.has(barId) || !isVoiceKey(voice, staves(partId))) return undefined;
-    const voices = contentMapOf(partsOf(doc).get(partId))?.get(barId);
+    const voices = contentMapOf(parts.get(partId))?.get(barId);
     const beats: unknown = voices instanceof Y.Map ? voices.get(voice) : undefined;
     if (!(beats instanceof Y.Map)) return undefined;
     const measured = measure(barId);

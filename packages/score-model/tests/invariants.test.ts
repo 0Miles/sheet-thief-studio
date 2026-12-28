@@ -30,7 +30,6 @@ import {
   hairpinToggle,
   lengthOf,
   makeTupletAt,
-  migrateDoc,
   moveNotesAt,
   moveNotesOnSelection,
   moveNotesToVoice,
@@ -59,8 +58,7 @@ import {
   writeBeat,
   writeTied,
 } from "../src/index";
-import { apart, copyOf, editing, type Editing, over, wholeBars, type Where } from "./editing";
-import { type BeatV1, docV1, guitarV1 } from "./fixtures/scoreV1";
+import { apart, copyOf, editing, type Editing, fret, importedGuitar, over, wholeBars, type Where } from "./editing";
 import { undoOf } from "./support";
 
 // Many random runs each: seconds on a free computer, more than vitest's five on a busy one.
@@ -158,7 +156,7 @@ const overfull = (score: ScoreJSON) => flagsOf(score).filter(({ kind }) => kind 
 
 /**
  * The score a document reads as, once checked: all of it readable, legal, and each voice with beats
- * as long as its bar unless it is flagged. Of what members did at once, or an old score has
+ * as long as its bar unless it is flagged. Of what members did at once, or a file has
  * (`broken`), a gap beside a part of a tuplet may be one no rests add up to: such a bar may be short
  * of a little, never longer.
  */
@@ -221,8 +219,8 @@ test("after any commands every bar is full with nothing over anything, all of it
   );
 });
 
-/** What a member of schema 1 could leave in a bar of 4/4: any beats one after the other that fit, tuplets of one kind with beats missing among them. */
-const barV1 = fc.constantFrom({ actual: 3, normal: 2 }, { actual: 5, normal: 4 }).chain((kind) => {
+/** What a file may leave in a bar of 4/4: any beats one after the other that fit, tuplets of one kind with beats missing among them. */
+const sloppyBar = fc.constantFrom({ actual: 3, normal: 2 }, { actual: 5, normal: 4 }).chain((kind) => {
   const beat = fc.record({
     value: fc.constantFrom(2, 4, 4, 8, 8, 16),
     dots: fc.constantFrom(0, 0, 0, 1),
@@ -231,20 +229,19 @@ const barV1 = fc.constantFrom({ actual: 3, normal: 2 }, { actual: 5, normal: 4 }
   });
   return fc.array(beat, { minLength: 1, maxLength: 12 }).map((beats) => {
     let time = 0;
-    return beats.flatMap(({ value, dots, tuplet, rest }, index): BeatV1[] => {
+    return beats.flatMap(({ value, dots, tuplet, rest }, index) => {
       const length = (1 / value) * (1 + dots / 2) * (tuplet ? tuplet.normal / tuplet.actual : 1);
       if (time + length > 1 + 1e-9) return [];
       time += length;
-      return [{ id: `x${index}`, value, dots, ...(tuplet && { tuplet }), notes: rest ? {} : { s1: { fret: index } } }];
+      return [{ value, dots, ...(tuplet && { tuplet }), notes: rest ? {} : fret(index) }];
     });
   });
 });
 
-test("in a bar of an old score with tuplets some of whose beats are missing, commands go no further than the bar, and each is one undo step or none", () => {
+test("in a bar of a file with tuplets some of whose beats are missing, commands go no further than the bar, and each is one undo step or none", () => {
   fc.assert(
-    fc.property(barV1, fc.array(step, { minLength: 1, maxLength: 6 }), (beats, steps) => {
-      const doc = docV1(guitarV1(beats));
-      migrateDoc(doc);
+    fc.property(sloppyBar, fc.array(step, { minLength: 1, maxLength: 6 }), (beats, steps) => {
+      const doc = importedGuitar(beats);
       const barIds = ["b1", "b2"];
       const at = (position: string, { bar = 0, voice = "0:0", line = 1 }: Where = {}): Cursor => ({ partId: "p1", barId: barIds[bar]!, voice, at: position, line });
       expect(overfull(readWhole(doc, { broken: true }))).toEqual([]);

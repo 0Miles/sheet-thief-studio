@@ -4,10 +4,9 @@ import fc from "fast-check";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
-import { addPart, barsOf, createScore, docToJson, insertBars, LOCAL, metaOf, MIGRATIONS, ordered, partsOf, replaceScore, SCHEMA_VERSION, type ScoreJSON, setTitle } from "../src/index";
+import { allBars, allParts, addPart, barsOf, createScore, docToJson, insertBars, LOCAL, metaOf, ordered, partsOf, replaceScore, SCHEMA_VERSION, type ScoreJSON, setTitle } from "../src/index";
 import { score } from "./arbitraries";
-import { SCORE_V0, zeroToOne } from "./fixtures/scoreV0";
-import { guitarV1 } from "./fixtures/scoreV1";
+import { OLDER_SCORE, OLDER_SCORE_NOW, OLDER_STEPS } from "./fixtures/olderScore";
 
 /** A score someone has been typing in, and an undo manager of this member's changes, as the editor keeps one. */
 function typedScore() {
@@ -15,7 +14,7 @@ function typedScore() {
   createScore(doc, "Now");
   insertBars(doc, { after: null, count: 3 });
   addPart(doc, { name: "Guitar", kind: "fretted" });
-  const undo = new Y.UndoManager([barsOf(doc), partsOf(doc), metaOf(doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: Infinity });
+  const undo = new Y.UndoManager([allBars(doc), allParts(doc), metaOf(doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: Infinity });
   undo.stopCapturing();
   return { doc, undo };
 }
@@ -48,17 +47,12 @@ test("a restore is one transaction of this member's: the others get it as one up
 
 test("a version of an older schema is migrated first; one that cannot be read changes nothing", () => {
   const { doc } = typedScore();
-  replaceScore(doc, SCORE_V0, [...MIGRATIONS, zeroToOne]);
-  expect(docToJson(doc).title).toBe(SCORE_V0.title);
-  expect(docToJson(doc).schemaVersion).toBe(SCHEMA_VERSION);
-  // A version of schema 1, which was published, with the migrations there are.
-  const quarter = { value: 4, dots: 0, notes: { s1: { fret: 3 } } };
-  replaceScore(doc, guitarV1([{ id: "a", ...quarter }, { id: "b", ...quarter }]));
-  expect(docToJson(doc).parts[0]!.content.b1!["0:0"]).toEqual([{ at: "0", ...quarter }, { at: "1/4", ...quarter }]);
+  replaceScore(doc, OLDER_SCORE, OLDER_STEPS);
+  expect(docToJson(doc)).toEqual(OLDER_SCORE_NOW);
 
   setTitle(doc, "Kept");
   const kept = docToJson(doc);
-  expect(() => replaceScore(doc, SCORE_V0, [])).toThrow();
+  expect(() => replaceScore(doc, OLDER_SCORE)).toThrow();
   expect(() => replaceScore(doc, { ...kept, schemaVersion: SCHEMA_VERSION + 1 })).toThrow();
   expect(() => replaceScore(doc, { ...kept, bars: [{ id: "b", timeSig: { numerator: 0, denominator: 4 } }] })).toThrow();
   expect(docToJson(doc)).toEqual(kept);

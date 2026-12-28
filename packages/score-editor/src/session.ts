@@ -10,6 +10,7 @@ import {
   cursorAt,
   cursorOfMark,
   deletePart,
+  dividedBy,
   type DropRefusal,
   type Dropped,
   docToJson,
@@ -37,6 +38,7 @@ import {
   pasteRange,
   pasteStart,
   type PitchedClef,
+  placeNow,
   type RepeatChange,
   replaceScore,
   selectBars,
@@ -278,7 +280,7 @@ export interface EditorSession {
   appendBar(): boolean;
   /** Delete the bars of the selection, else the cursor's, as Ctrl+Delete does. */
   deleteBars(): boolean;
-  /** The time signature of the selection's bars, else of the cursor's bar up to the next change; the selection stays. */
+  /** Give the selection's bars, when there are several, else the cursor's up to the next change, a time signature: their music is divided into bars of it, the cursor and the selection staying on what they were on. */
   setTimeSig(timeSig: TimeSignature): boolean;
   /** The tempo from the cursor's bar on; null clears it. The selection stays. */
   setTempo(tempo: number | null): boolean;
@@ -382,6 +384,8 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
   let cursor = start;
   let selection: Selection | null = null;
   let mark: Mark | null = null;
+  /** The last division of the music in the bar of the mark: under another one, a like mark in its place is not that one. */
+  let markDivision: string | undefined;
   let input: InputState = { ...FIRST_INPUT, ...(start && durationAt(doc, start)) };
   let typed: Typed | null = null;
   let lastDigit: TypedDigit | null = null;
@@ -396,14 +400,13 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
   let running = false;
   /** The line the cursor had last in each part it was in (docs/spec/commands.md, section 2). */
   const lines = new Map<string, number>(start ? [[start.partId, start.line]] : []);
-  const history = createHistory<StepPlace>(doc);
-
   const refused = listeners<[]>();
   const hinted = listeners<[SessionHint]>();
   const textAsked = listeners<[TextRequest]>();
   const lyricAsked = listeners<[LyricRequest]>();
   const presenceChanged = listeners<[LocalPresence]>();
   const inputChanged = listeners<[InputState]>();
+  const history = createHistory<StepPlace>(doc, () => hinted.tell("othersWrote"));
 
   let toldRefusal = false;
   /** Tell the member, the first time only, that a change was refused because the session is read-only. */
@@ -464,6 +467,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     cursor = at;
     selection = selected;
     mark = there;
+    markDivision = mark === null ? undefined : dividedBy(doc, mark.barId);
     if (turned) input = held;
     const target = targetNow();
     const moved = !same(target, targeted);
@@ -488,7 +492,8 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     if (running) return;
     const at = restored(cursor);
     const kept = apart && at !== null && isApart(at);
-    putAt({ cursor: at && input.mode === "normal" && !kept ? onNote(doc, at) : at, selection: selection && settleSelection(doc, selection), mark });
+    const isMarkThere = mark !== null && dividedBy(doc, mark.barId) === markDivision;
+    putAt({ cursor: at && input.mode === "normal" && !kept ? onNote(doc, at) : at, selection: selection && settleSelection(doc, selection), mark: isMarkThere ? mark : null });
     apart = kept;
   };
   doc.on("afterTransaction", settle);
@@ -499,7 +504,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
   };
   doc.on("beforeTransaction", endWait);
 
-  /** A structural command that changes bars where they are (a time signature, a tempo, a key, a repeat…): the cursor and the selection stay. */
+  /** A structural command that changes bars where they are (a tempo, a key, a repeat…): the cursor and the selection stay. */
   const onBars =
     (change: (at: Cursor, selected: Selection | null) => boolean) =>
     ({ cursor: at, selection: selected, mark: on }: Here): Command => ({
@@ -553,7 +558,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
         if (before === null || cursor === null) return null;
         // A step that began input mode, or was typed in it, is one typing goes back to, on both sides of it.
         const typing = input.mode === "input";
-        return { before: { ...before, typing }, after: { cursor, typed, mark, typing } };
+        return { before: { ...before, typing }, after: { cursor, typed, mark, typing }, division: next.division };
       });
     }
     if (next.digit !== undefined && cursor !== null) lastDigit = { digit: next.digit, at: now(), cursor, selection };
@@ -795,7 +800,20 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
       return run({ effect: "deleteBars" });
     },
     setTimeSig(timeSig) {
-      return runHere(onBars((at, selected) => setTimeSig(doc, at, selected, timeSig)));
+      return runHere(({ cursor: at, selection: selected, mark: on }) => ({
+        changes: true,
+        run: () => {
+          const done = setTimeSig(doc, at, selected, timeSig);
+          if (done === null || typeof done === "string") {
+            if (done !== null) hinted.tell(done);
+            return { cursor: at, selection: selected, mark: on, done: false };
+          }
+          if (done.marksMoved) hinted.tell("barMarksMoved");
+          const { selection, division } = done;
+          if (division === undefined) return { cursor: at, selection, mark: on };
+          return { cursor: placeNow(division, at), selection, mark: on && placeNow(division, on), typed: null, division };
+        },
+      }));
     },
     setTempo(tempo) {
       return runHere(onBars((at) => setTempo(doc, at, tempo)));

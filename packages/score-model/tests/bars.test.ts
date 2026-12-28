@@ -1,9 +1,10 @@
 // Structural commands (docs/spec/commands.md, section 6): bars inserted and deleted for every
-// part at once, time signatures and tempo changes. Each is one transaction, one undo step.
+// part at once, tempo changes and what else is written on bars (time signatures: timeSig.test.ts). Each is one transaction, one undo step.
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
 import {
+  allBars,
   addPart,
   appendBar,
   barsOf,
@@ -30,7 +31,6 @@ import {
   setRepeat,
   setSection,
   setTempo,
-  setTimeSig,
   setVoltas,
   startOfScore,
   structuralRange,
@@ -147,14 +147,14 @@ test(`no command makes a score of more than ${MAX_BARS} bars`, () => {
 test("a bar is not inserted beside a bar that is gone", () => {
   const { doc, barIds, at, bars } = band(2);
   const cursor = at(1);
-  barsOf(doc).delete(barIds[1]!);
+  allBars(doc).delete(barIds[1]!);
   expect(insertBars(doc, { after: barIds[1]!, count: 1 })).toEqual([]);
   expect(insertBarAt(doc, cursor, "after")).toEqual(cursor);
   expect(bars()).toHaveLength(1);
 });
 
 test("Ctrl+Delete deletes the cursor's bar from every part, and the cursor moves to the first place of the bar after it", () => {
-  const { doc, barIds, guitar, keys, at, bars } = band(3);
+  const { doc, barIds, at, bars } = band(3);
   setFret(doc, appendBeat(doc, at(2), { value: 4 }), 5);
   const transactions = transactionsOf(doc);
   // From the middle of the bar too.
@@ -162,7 +162,7 @@ test("Ctrl+Delete deletes the cursor's bar from every part, and the cursor moves
   const cursor = deleteBarsAt(doc, { ...at(1), at: "1/2" }, null);
   expect(transactions.count).toBe(2);
   expect(bars().map((bar) => bar.id)).toEqual([barIds[0], barIds[2]]);
-  for (const partId of [guitar, keys]) expect(contentOf(partsOf(doc).get(partId)!).has(barIds[1]!)).toBe(false);
+  for (const { content } of docToJson(doc).parts) expect(Object.keys(content)).toEqual([barIds[0], barIds[2]]);
   expect(cursor).toEqual(at(2));
   // The last bar: the cursor goes to the bar before.
   expect(deleteBarsAt(doc, at(2), null)).toEqual(at(0));
@@ -203,7 +203,7 @@ test("undo brings deleted bars back with what they held then", () => {
   expect(docToJson(doc)).toEqual(before);
 });
 
-test("deleting bars while another member types in them: what they typed meanwhile is gone", () => {
+test("deleting bars while another member types in them: what they typed meanwhile is out of the score with them", () => {
   const { doc: a, barIds, guitar, at } = band(3);
   const b = new Y.Doc();
   const send = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
@@ -220,52 +220,10 @@ test("deleting bars while another member types in them: what they typed meanwhil
   setFret(b, appendBeat(b, cursorAt(b, guitar, barIds[1]!, 2), { value: 4 }), 2);
   deleteBarsAt(a, at(1), null);
   sync();
-  // The explicit exception to "nothing disappears silently" (docs/adr/0002, addendum).
+  // It is kept, and comes back with the bar (packages/score-editor/tests/takenOut.test.ts).
   expect(docToJson(a)).toEqual(docToJson(b));
   expect(docToJson(b).bars.map((bar) => bar.id)).toEqual([barIds[0], barIds[2]]);
   expect(fretsIn(b, barIds[1]!)).toBeUndefined();
-});
-
-test("a time signature set without a bar range changes the cursor's bar and the bars after it that had the same one, up to the next change", () => {
-  const { doc, barIds, at, signatures } = band(5);
-  barsOf(doc).get(barIds[3]!)!.set("timeSig", SIX_EIGHT);
-  const transactions = transactionsOf(doc);
-  expect(setTimeSig(doc, at(1), null, THREE_FOUR)).toBe(true);
-  expect(transactions.count).toBe(1);
-  expect(signatures()).toEqual(["4/4", "3/4", "3/4", "6/8", "4/4"]);
-  // The bar before a change: that bar only.
-  setTimeSig(doc, at(2), null, { numerator: 2, denominator: 2 });
-  expect(signatures()).toEqual(["4/4", "3/4", "2/2", "6/8", "4/4"]);
-  // From the first bar: up to the bar whose time signature differs, not past it to one that is the same again.
-  setTimeSig(doc, at(0), null, SIX_EIGHT);
-  expect(signatures()).toEqual(["6/8", "3/4", "2/2", "6/8", "4/4"]);
-});
-
-test("a time signature set with a bar range, or a beat range, changes those bars only", () => {
-  const { doc, barIds, keys, at, signatures } = band(5);
-  setTimeSig(doc, at(0), barRange(keys, barIds[3]!, barIds[1]!), THREE_FOUR);
-  expect(signatures()).toEqual(["4/4", "3/4", "3/4", "3/4", "4/4"]);
-  const typed = appendBeat(doc, at(4), { value: 4 });
-  setTimeSig(doc, at(0), over(typed, typed), SIX_EIGHT);
-  expect(signatures()).toEqual(["4/4", "3/4", "3/4", "3/4", "6/8"]);
-  setTimeSig(doc, at(0), over(typed, at(3)), THREE_FOUR);
-  expect(signatures()).toEqual(["4/4", "3/4", "3/4", "3/4", "3/4"]);
-});
-
-test("a time signature out of range is refused; one already there writes nothing", () => {
-  const { doc, at, signatures } = band(2);
-  const transactions = transactionsOf(doc);
-  for (const wrong of [
-    { numerator: 0, denominator: 4 },
-    { numerator: 33, denominator: 4 },
-    { numerator: 3, denominator: 3 },
-    { numerator: 2.5, denominator: 4 },
-  ]) {
-    expect(setTimeSig(doc, at(0), null, wrong as TimeSignature)).toBe(false);
-  }
-  expect(setTimeSig(doc, at(0), null, { numerator: 4, denominator: 4 })).toBe(true);
-  expect(transactions.count).toBe(0);
-  expect(signatures()).toEqual(["4/4", "4/4"]);
 });
 
 test("a tempo is written on the cursor's bar only, and clearing it takes that change away", () => {
@@ -292,9 +250,8 @@ test("a tempo out of 20 to 400 is refused", () => {
 test("structural commands on a bar that is gone change nothing", () => {
   const { doc, barIds, at } = band(2);
   const cursor = at(1);
-  barsOf(doc).delete(barIds[1]!);
+  allBars(doc).delete(barIds[1]!);
   const transactions = transactionsOf(doc);
-  expect(setTimeSig(doc, cursor, null, THREE_FOUR)).toBe(false);
   expect(setTempo(doc, cursor, 90)).toBe(false);
   expect(deleteBarsAt(doc, cursor, null)).toEqual(cursor);
   expect(transactions.count).toBe(0);
@@ -702,24 +659,10 @@ test("a first bar is filled with rests until it is a pickup, then only as long a
   expect(shown()).toEqual(["s2=5/4 _/4 _/2", "s2=5/4 _/4 _/2"]);
 });
 
-test("a shorter time signature moves no beat: those past the end of the bar stay, flagged, until it is long enough again", () => {
-  const { doc, barIds, guitar, at } = band(2);
-  const beat = appendBeat(doc, at(0), { value: 2 });
-  setFret(doc, beat, 5);
-  setFret(doc, appendBeat(doc, beat, { value: 2 }), 7);
-  const before = docToJson(doc).parts;
-  setTimeSig(doc, at(0), barRange(guitar, barIds[0]!, barIds[0]!), THREE_FOUR);
-  expect(docToJson(doc).parts).toEqual(before);
-  expect(flagsOf(docToJson(doc))).toEqual([{ kind: "overfull", partId: guitar, barId: barIds[0], voice: "0:0" }]);
-  setTimeSig(doc, at(0), barRange(guitar, barIds[0]!, barIds[0]!), { numerator: 5, denominator: 4 });
-  expect(flagsOf(docToJson(doc))).toEqual([]);
-  expect(drawn(doc, at(0))).toBe("s2=5/2 s2=7/2 _/4");
-});
-
 test("each of these commands on a bar that is gone changes nothing", () => {
   const { doc, barIds, at } = band(2);
   const cursor = at(0);
-  barsOf(doc).delete(barIds[0]!);
+  allBars(doc).delete(barIds[0]!);
   const transactions = transactionsOf(doc);
   expect(setKeySig(doc, cursor, G_MAJOR)).toBe(false);
   expect(setSection(doc, cursor, "A")).toBe(false);

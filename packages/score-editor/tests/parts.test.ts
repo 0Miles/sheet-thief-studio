@@ -2,7 +2,7 @@
 // (docs/spec/commands.md, section 7): each one undo step on both platforms, refused while
 // read-only, with or without a cursor; a cursor in a part another member deletes goes to the start
 // of the score.
-import { addPart, cursorAt, docToJson, MAX_NON_PERCUSSION_PARTS, partsOf, startOfScore, tuningFor } from "@studio/score-model";
+import { allParts, addPart, cursorAt, docToJson, MAX_NON_PERCUSSION_PARTS, startOfScore, tuningFor } from "@studio/score-model";
 import { describe, expect, test } from "vitest";
 
 import type { EditorSession } from "../src/index";
@@ -105,7 +105,7 @@ test("another member deleting the part the cursor is in: the cursor goes to the 
   session.moveTo(at("0", { ...GUITAR, bar: 1 }));
   type("N");
   const theirs = another(mine);
-  partsOf(theirs.doc).delete(partIds[0]!);
+  allParts(theirs.doc).delete(partIds[0]!);
   theirs.send();
   expect(session.cursor).toEqual(startOfScore(doc, new Map([[partIds[1]!, 6]])));
   expect(session.cursor).toMatchObject({ partId: partIds[1], line: 6 });

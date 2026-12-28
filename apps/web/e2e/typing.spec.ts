@@ -223,6 +223,9 @@ test("at the top of a score of more than 10 bars, the cursor never covers an are
   }
   const underMark = tops.lastIndexOf(tops[0]!);
   expect(underMark).toBeLessThan(barIds.length - 1);
+  // It is cut there, by a pixel or two, not drawn clear of the area anyway.
+  expect(tops[underMark + 1]).toBeGreaterThan(tops[0]! + 1);
+  expect(tops[underMark + 1]).toBeLessThan(tops[0]! + 5);
   for (let bar = barIds.length - 1; bar > underMark; bar--) await page.keyboard.press("ArrowLeft");
 
   // Four beats in that bar, the last of them under the mark: each beat, and the rest after each but the last (the
@@ -231,8 +234,8 @@ test("at the top of a score of more than 10 bars, the cursor never covers an are
     await clearAt(underMark, at);
     await page.keyboard.press("1");
     const typed = await clearAt(underMark, at);
-    // The last one reached into the area: it was cut there, not drawn clear of it anyway.
-    if (at === "3/4") expect(typed.y).toBeGreaterThan(tops[0]! + 1);
+    // Their stems lift the mark: the last one, under it, is whole.
+    if (at === "3/4") expect(typed.y).toBeCloseTo(tops[0]!, 0);
     await page.keyboard.press("ArrowRight");
   }
   expect(beatsIn(await scoreOf(page), 0, underMark)).toHaveLength(4);

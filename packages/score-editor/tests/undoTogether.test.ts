@@ -28,7 +28,6 @@ describe.each([true, false])("what two members change at the same moment, the fi
   test.each<[string, MemberOptions, (each: Member) => void, (each: Member) => void]>([
     ["the length of a beat", { given: "s1=5/4" }, run({ effect: "duration", value: 8 }), run({ effect: "duration", value: 2 })],
     ["the fret on a string", { given: "s1=5/4" }, (each) => each.type("7"), (each) => each.type("9")],
-    ["the time signature", {}, (each) => each.session.setTimeSig({ numerator: 3, denominator: 4 }), (each) => each.session.setTimeSig({ numerator: 6, denominator: 8 })],
     ["the title", {}, (each) => each.session.setTitle("甲"), (each) => each.session.setTitle("乙")],
     ["the tuning of a part", { given: "s1=5/4" }, (each) => each.session.setTuning(each.partIds[0]!, [62, 57, 53, 48, 43, 38]), (each) => each.session.setTuning(each.partIds[0]!, [64, 59, 55, 50, 45, 38])],
   ])("%s is as it was before them once the one who won undoes it, and as it won once they redo it", (_, options, one, other) => {
@@ -333,6 +332,34 @@ describe("what an undo brings back gives way to what others wrote since: the bar
     mine.type("Esc 4 Ctrl+Z");
     expect(mine.json()).toEqual(before);
   });
+});
+
+describe("a note another made shorter, over a longer one", () => {
+  test.each([["Home 3", "G5/1", "G5/1"], ["Home N 3 C Esc", "G5/16 C6/16 G5/8 ~G5/4 ~G5/2", "G5/8 G5/8 ~G5/4 ~G5/2"]])("by %s, and undone: the longer one sounds in all the time nobody wrote in, and once both are undone", (keys, undone, bothUndone) => {
+    const { mine, theirs, turn } = inTurns({ parts: ["pitched"], bars: 1, given: "G5/1" });
+    turn(mine, "N 4 C Esc");
+    expect(mine.shown()).toBe("C6/8 G5/8 ~G5/4 ~G5/2");
+    turn(theirs, keys);
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe(undone);
+    turn(theirs, "Ctrl+Z");
+    expect(mine.shown()).toBe(bothUndone);
+    whole(mine, theirs);
+  });
+});
+
+test.each(["N 6 C Esc", "N 5 C D E Esc"])("the same notes (%s) typed again by another over a version, and that all undone: they are those of who typed them first again, to undo", (keys) => {
+  const { mine, theirs, turn } = inTurns({ parts: ["pitched"], bars: 1, given: "G5/1" });
+  const version = mine.json();
+  turn(mine, keys);
+  const typed = mine.json();
+  turn(theirs, () => void theirs.session.replaceScore(version));
+  turn(theirs, `Home ${keys}`);
+  expect(mine.json()).toEqual(typed);
+  undoAll(theirs, turn);
+  expect(mine.json()).toEqual(typed);
+  undoAll(mine, turn);
+  expect(mine.json()).toEqual(version);
 });
 
 const danglingTies = ({ doc }: Member) => flagsOf(readScore(doc).score).filter(({ kind }) => kind === "danglingTie");
@@ -817,7 +844,7 @@ describe("a bar and a part that only a restored version has", () => {
 test.each<[string, (mine: Member) => void]>([
   ["a bar", (mine) => mine.session.deleteBars()],
   ["a part", (mine) => mine.session.deletePart(mine.partIds[0]!)],
-])("undoing the deletion of %s brings back what it held then, not what another member sent into it meanwhile", (_, remove) => {
+])("undoing the deletion of %s brings back what it held then, and what another member sent into it meanwhile", (_, remove) => {
   const mine = member({ parts: ["fretted", "pitched"], given: "s1=5/4" });
   const theirs = another(mine);
   mine.type("7");
@@ -831,6 +858,10 @@ test.each<[string, (mine: Member) => void]>([
   expect(deleted).not.toEqual(before);
   whole(mine, theirs);
   mine.type("Ctrl+Z");
+  theirs.sync();
+  expect(mine.shown()).toBe("s1=7/4 _/4 s1=9/2 | ");
+  expect(mine.hints).toEqual([]);
+  theirs.type("Ctrl+Z");
   theirs.sync();
   expect(mine.json()).toEqual(before);
   whole(mine, theirs);
@@ -918,10 +949,10 @@ describe("a tuplet another member made since keeps its time, and can be taken aw
     turn(theirs, "Ctrl+3");
     expect(mine.shown()).toBe("D5/4 E5/8t3 r/8t3 r/8t3 C5/2 | D5/4 E5/4 _/2");
     turn(mine, "Ctrl+Z");
-    expect(mine.shown()).toBe("C5/4 _/8t3 r/8t3 r/8t3 _/2 | D5/4 E5/4 _/2");
+    expect(mine.shown()).toBe("C5/4 _/8t3 r/8t3 r/8t3 C5/2 | D5/4 E5/4 _/2");
     theirs.session.moveTo(theirs.at("1/3"));
     turn(theirs, () => void theirs.session.run({ effect: "removeTuplet" }));
-    expect(mine.shown()).toBe("C5/4 r/4 _/2 | D5/4 E5/4 _/2");
+    expect(mine.shown()).toBe("C5/4 r/4 C5/2 | D5/4 E5/4 _/2");
   });
 
   test("made again over a note they made shorter since, it does not come back as rests alone", () => {
@@ -1002,9 +1033,10 @@ describe("a bar and a part taken away by two members come back with what the par
     whole(mine, theirs);
   });
 
-  test.each([[[]], [["Ctrl+Z", "Ctrl+Y"]]])("what comes back in the bar of a part a version brought keeps the part when that is undone (%j)", (between: string[]) => {
+  test.each([[[]], [["Ctrl+Z", "Ctrl+Y"]]])("a version restored under another's waits for that one to be undone, and then brings back what it took out (%j)", (between: string[]) => {
     const { mine, theirs, turn } = inTurns({ parts: ["pitched", "fretted"], given: "C5/4 D5/4 E5/2" });
-    const { bars, parts, ...rest } = mine.json();
+    const before = mine.json();
+    const { bars, parts, ...rest } = before;
     const version = (ids: readonly string[]) => ({
       ...rest,
       bars: bars.slice(1),
@@ -1014,11 +1046,15 @@ describe("a bar and a part taken away by two members come back with what the par
     turn(mine, () => mine.session.replaceScore(version([fretted])));
     turn(theirs, () => theirs.session.replaceScore(version([pitched, fretted])));
     for (const keys of between) turn(theirs, keys);
+    const restored = mine.json();
     turn(mine, "Ctrl+Z");
-    expect(mine.shown()).toBe("C5/4 D5/4 E5/2 | ");
+    expect(mine.json()).toEqual(restored);
+    expect(mine.session.canUndo).toBe(false);
     turn(theirs, "Ctrl+Z");
-    expect(theirs.hints).toEqual(["othersWrote"]);
-    expect(mine.shown()).toBe("C5/4 D5/4 E5/2 | ");
+    expect(mine.session.canUndo).toBe(true);
+    turn(mine, "Ctrl+Z");
+    expect(mine.json()).toEqual(before);
+    expect([...mine.hints, ...theirs.hints]).toEqual([]);
     whole(mine, theirs);
   });
 

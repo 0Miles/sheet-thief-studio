@@ -8,7 +8,7 @@ import { type BrowserContextOptions, expect, type Page, test } from "./test";
 import { overlaps } from "../src/overlay";
 import { strings } from "../src/strings";
 import { ADMIN, EDITOR } from "./environment";
-import { cursorOf, drawn, loggedIn, pageErrors, scoreOf, seedScore, soundReady } from "./pages";
+import { boxOnWords, cursorOf, drawn, loggedIn, markSelected, middleOf, pageErrors, press, readOnlyLink, scoreOf, seedMarks, seedScore, soundReady, wordsDrawn } from "./pages";
 
 const text = strings.score;
 
@@ -223,4 +223,127 @@ test("a part hidden and a zoom chosen in the edit view are kept after a reload, 
   await page.getByLabel(text.display.zoom).selectOption({ label: text.display.scale(1) });
   await expect.poll(async () => zoomed / (await systemHeight())).toBeCloseTo(1.5, 1);
   expect(errors).toEqual([]);
+});
+
+/** What the mark tapped is called, as the page shows it under the score. */
+const markName = (page: Page) => page.locator("[data-mark-name]");
+
+/** Scroll the score down from its top until these words are on the screen: a system is painted only then. */
+async function scrollToWords(page: Page, words: string): Promise<void> {
+  const [scroller, place] = [page.locator("[data-scroller]"), wordsDrawn(page, words)];
+  await expect(async () => {
+    await scroller.evaluate((element) => element.scrollTo(0, 0));
+    for (let more = true; more && (await place.count()) === 0; ) {
+      more = await scroller.evaluate(async (element) => {
+        element.scrollBy(0, element.clientHeight / 2);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return element.scrollTop + element.clientHeight < element.scrollHeight - 1;
+      });
+    }
+    await place.scrollIntoViewIfNeeded({ timeout: 1_000 });
+  }).toPass();
+}
+
+/** Tap words of the drawing: with a finger on a phone, else with the mouse. */
+async function tapWords(page: Page, words: string, finger = false): Promise<void> {
+  await scrollToWords(page, words);
+  const { x, y } = middleOf((await wordsDrawn(page, words).boundingBox())!);
+  await (finger ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+}
+
+test("on a phone a tap on a mark puts a box round it and says its name, through a rotation, until its part is shown no more", async ({ browser }) => {
+  const id = seedMarks("手機點記號");
+  const page = await loggedIn(browser, EDITOR, PHONE);
+  const errors = pageErrors(page);
+  await openToRead(page, `/scores/${id}`);
+  const before = await scoreOf(page);
+  await expect(markName(page)).toHaveCount(0);
+  await tapWords(page, "Am", true);
+  await expect(markName(page)).toHaveText("拍點文字");
+  await expect(page.getByRole("status").filter({ has: markName(page) })).toBeVisible();
+  await boxOnWords(page, "Am");
+  // The name is under the score, not over it.
+  const [score, name] = [(await page.locator("[data-scroller]").boundingBox())!, (await markName(page).boundingBox())!];
+  expect(name.y).toBeGreaterThanOrEqual(score.y + score.height);
+
+  // A system painted only once it is scrolled to; the tap sends playback to its bar as well.
+  await tapWords(page, "Verse", true);
+  await expect(markName(page)).toHaveText("段落「Verse」");
+  await boxOnWords(page, "Verse");
+  await expect(page.locator("[data-playing-bar]")).toHaveAttribute("data-bar", "5");
+
+  // Held the other way round, the score is laid out anew.
+  await page.setViewportSize({ width: 740, height: 375 });
+  await drawn(page);
+  await scrollToWords(page, "Verse");
+  await expect(async () => boxOnWords(page, "Verse")).toPass();
+  await expect(markName(page)).toHaveText("段落「Verse」");
+
+  // A tap beside every mark ends it; so does another part, for a mark of this one.
+  await tapWords(page, "Am", true);
+  await expect(markName(page)).toHaveText("拍點文字");
+  const { x, y } = (await page.locator("[data-ready]").boundingBox())!;
+  await page.touchscreen.tap(x + 3, y + 3);
+  await expect(markName(page)).toHaveCount(0);
+  expect(await markSelected(page)).toBeNull();
+  await tapWords(page, "Am", true);
+  await expect(markName(page)).toHaveText("拍點文字");
+  await page.locator("[data-part-switcher]").selectOption({ label: "Voice" });
+  await expect(markName(page)).toHaveCount(0);
+  expect(await markSelected(page)).toBeNull();
+  expect(await scoreOf(page)).toEqual(before);
+  expect(errors).toEqual([]);
+});
+
+test("900 px wide the box stays on the mark at every zoom; Esc ends it, and no key changes the score", async ({ browser }) => {
+  const id = seedMarks("平板點記號");
+  const page = await loggedIn(browser, EDITOR, TABLET);
+  const errors = pageErrors(page);
+  await openToRead(page, `/scores/${id}`);
+  const before = await scoreOf(page);
+  await tapWords(page, "Am");
+  for (const scale of [0.5, 2, 1]) {
+    await page.getByLabel(text.display.zoom).selectOption({ label: text.display.scale(scale) });
+    await drawn(page);
+    await scrollToWords(page, "Am");
+    await expect(async () => boxOnWords(page, "Am")).toPass();
+    await expect(markName(page)).toHaveText("拍點文字");
+  }
+  await tapWords(page, "Am");
+  await page.keyboard.press("Delete");
+  await boxOnWords(page, "Am");
+  await page.keyboard.press("Escape");
+  await expect(markName(page)).toHaveCount(0);
+  expect(await markSelected(page)).toBeNull();
+  expect(await scoreOf(page)).toEqual(before);
+  expect(errors).toEqual([]);
+});
+
+test("a guest taps a mark too; it ends once a member takes the mark away, or divides its music into other bars", async ({ browser }) => {
+  const id = seedMarks("訪客點記號");
+  const owner = await loggedIn(browser, ADMIN);
+  const guest = await (await browser.newContext()).newPage();
+  const errors = [pageErrors(owner), pageErrors(guest)];
+  await openToRead(guest, `/s/${await readOnlyLink(owner, id)}`);
+  await tapWords(guest, "Am");
+  await expect(markName(guest)).toHaveText("拍點文字");
+  await boxOnWords(guest, "Am");
+
+  await owner.goto(`/scores/${id}`);
+  await drawn(owner);
+  await tapWords(owner, "Am");
+  expect((await markSelected(owner))?.kind).toBe("text");
+  await owner.keyboard.press("Delete");
+  await expect(markName(guest)).toHaveCount(0);
+  expect(await markSelected(guest)).toBeNull();
+
+  await press(owner, "Control+z");
+  await tapWords(guest, "Am");
+  await expect(markName(guest)).toHaveText("拍點文字");
+  const numerator = owner.locator('[data-bar-panel] input[name="numerator"]');
+  await numerator.fill("2");
+  await numerator.press("Enter");
+  await expect(markName(guest)).toHaveCount(0);
+  expect((await scoreOf(guest)).bars.some(({ timeSig }) => timeSig.numerator === 2)).toBe(true);
+  expect(errors.flat()).toEqual([]);
 });

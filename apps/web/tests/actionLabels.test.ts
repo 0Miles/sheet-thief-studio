@@ -1,9 +1,10 @@
 // What the editor's actions are called (src/actionLabels.ts).
 import type { EditorAction } from "@studio/score-editor";
-import { ARTICULATIONS, BEND_TYPES, DRUM_PIECES, type DrumPieceName, DYNAMICS, GRACE_TYPES, HAIRPINS, HARMONICS, NOTE_VALUES, SLIDE_INS, SLIDE_OUTS } from "@studio/score-model";
+import { ARTICULATIONS, BEND_TYPES, DRUM_PIECES, type DrumPieceName, DYNAMICS, GRACE_TYPES, HAIRPINS, HARMONICS, NOTE_VALUES, type Mark, readMarks, SLIDE_INS, SLIDE_OUTS, voiceKeys } from "@studio/score-model";
 import { expect, test } from "vitest";
 
-import { actionName, actionTitle } from "../src/actionLabels";
+import { EVERY_MARK } from "../../../packages/score-render/tests/fixtures/everyMark";
+import { actionName, actionTitle, markName } from "../src/actionLabels";
 
 const PIECES = Object.keys(DRUM_PIECES) as DrumPieceName[];
 
@@ -69,4 +70,140 @@ test("no two values of one mark are called the same", () => {
 test("the tooltip has the key after the name, and the name alone where there is no key", () => {
   expect(actionTitle({ effect: "dots", dots: 1 }, ".")).toBe("附點（.）");
   expect(actionTitle({ effect: "dots", dots: 2 }, null)).toBe("雙附點");
+});
+
+test("a mark of a score is called by what puts it there, with its value", () => {
+  const marks = readMarks(EVERY_MARK);
+  const all = EVERY_MARK.parts.flatMap(({ id: partId, staves, content }) =>
+    EVERY_MARK.bars.flatMap(({ id: barId }) => voiceKeys(staves.length).flatMap((voice) => (content[barId]?.[voice] ?? [{ at: "0" }]).flatMap(({ at }) => marks.at({ partId, barId, voice, at })))),
+  );
+  const namesOf = (kind: Mark["kind"]) => [...new Set(all.filter((mark) => mark.kind === kind).map((mark) => markName(EVERY_MARK, mark)))];
+  expect(Object.fromEntries([...new Set(all.map(({ kind }) => kind))].sort().map((kind) => [kind, namesOf(kind)]))).toMatchInlineSnapshot(`
+    {
+      "accent": [
+        "重音",
+      ],
+      "bend": [
+        "推弦",
+        "推弦後放回",
+        "預先推弦",
+      ],
+      "clef": [
+        "譜號",
+        "高音譜號（低八度）",
+        "高音譜號",
+        "低音譜號",
+      ],
+      "dynamic": [
+        "力度 f",
+        "力度 pp",
+        "力度 p",
+        "力度 mp",
+        "力度 ff",
+      ],
+      "fermata": [
+        "延長記號",
+      ],
+      "grace": [
+        "短倚音",
+        "長倚音",
+      ],
+      "hairpin": [
+        "漸弱",
+        "漸強",
+      ],
+      "harmonic": [
+        "自然泛音",
+        "Pinch 泛音",
+        "人工泛音",
+      ],
+      "keySig": [
+        "D 大調（2 個升記號）",
+        "C 大調（沒有升降記號）",
+        "C 小調（3 個降記號）",
+      ],
+      "legato": [
+        "搥弦、勾弦",
+      ],
+      "letRing": [
+        "Let ring",
+      ],
+      "lyric": [
+        "歌詞",
+      ],
+      "marcato": [
+        "加強重音",
+      ],
+      "palmMute": [
+        "手掌悶音",
+      ],
+      "pop": [
+        "Pop",
+      ],
+      "repeatEnd": [
+        "反覆，總共演奏 3 次",
+        "反覆，總共演奏 2 次",
+      ],
+      "repeatStart": [
+        "反覆開始",
+      ],
+      "section": [
+        "段落「Intro」",
+        "段落「Verse」",
+      ],
+      "slap": [
+        "Slap",
+      ],
+      "slideIn": [
+        "從下方滑入",
+        "從上方滑入",
+      ],
+      "slideOut": [
+        "滑到下一個音，不再撥弦",
+        "滑到下一個音，再撥弦",
+        "向上滑出",
+        "向下滑出",
+      ],
+      "slur": [
+        "圓滑線",
+      ],
+      "staccato": [
+        "斷奏",
+      ],
+      "stroke": [
+        "向下刷弦",
+        "向上刷弦",
+      ],
+      "tap": [
+        "點弦",
+      ],
+      "tempo": [
+        "速度 120",
+        "速度 90",
+      ],
+      "tenuto": [
+        "保持音",
+      ],
+      "text": [
+        "拍點文字",
+      ],
+      "tie": [
+        "連結線",
+      ],
+      "timeSig": [
+        "拍號 4/4",
+        "拍號 3/4",
+      ],
+      "tuplet": [
+        "三連音",
+      ],
+      "vibrato": [
+        "揉弦",
+      ],
+      "voltas": [
+        "跳房子，第 1、2 遍",
+        "跳房子，第 3 遍",
+      ],
+    }
+  `);
 });

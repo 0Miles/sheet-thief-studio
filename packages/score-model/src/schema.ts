@@ -9,6 +9,7 @@ import { z } from "zod";
 import { ownCopy, ownEntries, TOO_DEEP } from "./depth";
 // positions.ts takes the note values from here: neither module calls the other while it loads.
 import { positionOf } from "./positions";
+import { InScore } from "./takenOut";
 
 /** Version of the document schema; a document written by a newer version opens read-only. */
 export const SCHEMA_VERSION = 2;
@@ -647,12 +648,34 @@ export function metaOf(doc: Y.Doc): Y.Map<unknown> {
   return doc.getMap("meta");
 }
 
-export function barsOf(doc: Y.Doc): Y.Map<YBar> {
+/** When each version nobody undid was restored, by an id of its own: what one member undoes says nothing of what another restored. */
+export function restoresOf(doc: Y.Doc): Y.Map<unknown> {
+  return doc.getMap("restores");
+}
+
+/** The times music was divided into other bars, that nobody undid, by an id of each (`lastDivision`): one member's undo says nothing of what another divided. */
+export function divisionsOf(doc: Y.Doc): Y.Map<unknown> {
+  return doc.getMap("divisions");
+}
+
+/** Every bar of the document, those taken out of the score too: for what keeps the document whole (docs/spec/schema.md, section 1). Reading goes through `barsOf`. */
+export function allBars(doc: Y.Doc): Y.Map<YBar> {
   return doc.getMap("bars");
 }
 
-export function partsOf(doc: Y.Doc): Y.Map<YPart> {
+/** Every part of the document, as `allBars` gives the bars. */
+export function allParts(doc: Y.Doc): Y.Map<YPart> {
   return doc.getMap("parts");
+}
+
+/** The bars of the score. */
+export function barsOf(doc: Y.Doc): InScore<YBar> {
+  return new InScore(allBars(doc));
+}
+
+/** The parts of the score. */
+export function partsOf(doc: Y.Doc): InScore<YPart> {
+  return new InScore(allParts(doc));
 }
 
 export function contentOf(part: YPart): Y.Map<YBarContent> {
@@ -682,18 +705,12 @@ export function contentMapOf(part: unknown): Y.Map<unknown> | undefined {
  * Ids in score order: by ordering key, then by id, so that equal keys sort the same everywhere.
  * Entries that are not maps or have no ordering key are left out, as reading leaves them out.
  */
-export function ordered<T>(map: Y.Map<T>): string[] {
-  const keyed: [string, string][] = [];
-  map.forEach((value, id) => {
-    const order = value instanceof Y.Map ? value.get("order") : undefined;
-    if (typeof order === "string") keyed.push([order, id]);
+export function ordered(items: Iterable<[id: string, item: unknown]>): string[] {
+  const keyed = [...items].flatMap(([id, item]): [string, string][] => {
+    const order: unknown = item instanceof Y.Map ? item.get("order") : undefined;
+    return typeof order === "string" ? [[order, id]] : [];
   });
-  return sortedByOrder(keyed);
-}
-
-/** Ids by their ordering keys, as `ordered` puts them. */
-export function sortedByOrder(keyed: readonly [order: string, id: string][]): string[] {
-  return [...keyed].sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)).map(([, id]) => id);
+  return keyed.sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)).map(([, id]) => id);
 }
 
 /** The duration of a beat: its note value, its dots (none unless said) and its tuplet. */

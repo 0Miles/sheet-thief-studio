@@ -7,6 +7,6 @@
 const OWN_KEYS = "button, a[href], input, select, textarea";
 
 /** The key was pressed on, or inside, something that has its own keys: not a key of the score. */
-export function hasOwnKeys(event: KeyboardEvent): boolean {
+export function hasOwnKeys(event: Event): boolean {
   return event.target instanceof Element && event.target.closest(OWN_KEYS) !== null;
 }

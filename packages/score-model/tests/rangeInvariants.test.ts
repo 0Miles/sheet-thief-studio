@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 import * as Y from "yjs";
 
 import {
+  allParts,
   barLength,
   type BeatJSON,
   changeBeatAt,
@@ -43,7 +44,6 @@ import {
   repeatAt,
   type ScoreJSON,
   scoreSchema,
-  setTimeSig,
   SHORTEST,
   slurToggle,
   tieNotes,
@@ -58,7 +58,7 @@ import {
   scaleLengths,
 } from "../src/index";
 import { apart, copyOf, type Editing, editing, fret, HALF, over, wholeBars } from "./editing";
-import { accepted, beatsOf, beatText, transactionsOf } from "./support";
+import { accepted, beatsOf, beatText, measureAs, transactionsOf } from "./support";
 
 // Many random runs each: seconds on a free computer, more than vitest's five on a busy one.
 vi.setConfig({ testTimeout: 60_000 });
@@ -178,7 +178,7 @@ function check(doc: Y.Doc, { apart: editedApart = false } = {}): ScoreJSON {
   expect(scoreSchema.safeParse(score).error?.issues ?? []).toEqual([]);
   expect(docToJson(jsonToDoc(score))).toEqual(score);
   // Every key a voice holds is a position, in its one form.
-  for (const part of partsOf(doc).values()) {
+  for (const part of allParts(doc).values()) {
     for (const voices of contentOf(part).values()) {
       for (const voice of voices.values()) for (const at of voice.keys()) expect(positionKey(positionOf(at) ?? -1)).toBe(at);
     }
@@ -258,15 +258,15 @@ test("two members pasting anything at once end with the same score, a legal one,
   );
 });
 
-test("bars made shorter keep all their beats, flagged when they go past the end; what is there can still be edited, copied and pasted", { timeout: 60_000 }, () => {
+test("beats past the end of a bar, or over one another, are flagged; what is there can still be edited, copied and pasted", { timeout: 60_000 }, () => {
   const steps = fc.array(step, { maxLength: 8 });
   fc.assert(
     fc.property(steps, fc.constantFrom(...TIME_SIGNATURES), steps, (before, timeSig, after) => {
       const score = editing({ ...PARTS, bars: 3 });
-      const { doc, at } = score;
+      const { doc } = score;
       for (const each of before) act(score, doc, each);
       const was = check(doc);
-      setTimeSig(doc, at("0"), null, timeSig);
+      for (const barId of score.barIds) measureAs(doc, barId, timeSig.numerator, timeSig.denominator);
       const now = check(doc);
       expect(now.parts).toEqual(was.parts);
       const past = voicesIn(now).filter(({ beats }) => beats.some((beat) => positionOf(beat.at)! + lengthOf(beat) > barLength(timeSig)));

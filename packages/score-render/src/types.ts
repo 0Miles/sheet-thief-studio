@@ -119,15 +119,18 @@ export interface ScoreRenderer {
   hitTest(x: number, y: number, options?: HitOptions): Hit | null;
   /**
    * The mark (a dynamic, a slur, a clef...) whose ink is at a point of the page, or a few pixels from
-   * it; null when none is, or two as near. A note head under the point goes before it: ask `hitTest`
-   * first. Null, as `boundsOfMark` answers nothing, where the score is laid out in a worker (the Read view).
+   * it, or `reach` of them, as a finger needs; null when none is, or two as near. A note head under
+   * the point goes before it: ask `hitTest` first. Of a score laid out in a worker (the Read view),
+   * the marks are known system by system, as those are painted (`onMarksTold`).
    */
-  markAt(x: number, y: number): Mark | null;
-  /** Where a mark is drawn: a box for each system and staff it is on. None when it is not drawn. */
+  markAt(x: number, y: number, reach?: number): Mark | null;
+  /** Where a mark is drawn: a box for each system and staff it is on. None when it is not drawn, or known (`onMarksTold`). */
   boundsOfMark(mark: Mark): Rect[];
   /**
-   * Areas of the page that no overlay may cover (cursors, name tags, selections, notices...):
-   * an overlay that would reach into one moves away from it. Empty before a drawing is laid out.
+   * Areas of the page that no overlay may cover (cursors, name tags, selections, notices...): that
+   * of alphaTab's own mark, a pixel around it. An overlay that would reach into one moves away from
+   * it. Where it was drawn last while a worker has yet to tell of a new drawing (`onMarksTold`), and
+   * none before the first.
    */
   reservedRects(): Rect[];
   /**
@@ -140,6 +143,12 @@ export interface ScoreRenderer {
    * only the pieces on screen are painted, each a moment after `onRendered`.
    */
   onPainted(listener: (barIds: string[]) => void): Unsubscribe;
+  /**
+   * Called when a worker told where the marks of a system are, and alphaTab's own among them, just
+   * before the system is painted: `markAt`, `boundsOfMark` and `reservedRects` answer for it from now
+   * on. Never where the score is laid out on the page's own thread: there they do from `onRendered` on.
+   */
+  onMarksTold(listener: () => void): Unsubscribe;
   /**
    * What the engine needs to draw could not be had: the music font, or the worker that lays out
    * the score (#151). Nothing is drawn until `retry()` has them; the engine retries by itself once
@@ -157,8 +166,8 @@ export interface ScoreRenderer {
    * not be had, the player's worker alone included; never for the soundfont alone), before
    * anything else is told of it. What was drawn is still on the page, about to be taken off it,
    * and nothing of the score is placed any more: `boundsOf` and `boundsAtTick` answer null, the
-   * others nothing, `reservedRects` included, until the next `onRendered`, which does not come
-   * while the new API cannot draw either (`failed`).
+   * others nothing, until the next `onRendered`, which does not come while the new API cannot draw
+   * either (`failed`).
    */
   onStartOver(listener: () => void): Unsubscribe;
   /**

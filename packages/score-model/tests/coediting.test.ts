@@ -21,12 +21,9 @@ import {
   settleCursor,
   writeBeat,
   makeTupletAt,
-  migrateDoc,
-  readScore,
 } from "../src/index";
-import { EIGHTH, fret, QUARTER, typeNotes, WHOLE, editing, eitherWay, copyOf } from "./editing";
-import { docV1, guitarV1 } from "./fixtures/scoreV1";
-import { beatsOf, drawn, transactionsOf, undoOf } from "./support";
+import { EIGHTH, fret, QUARTER, typeNotes, WHOLE, editing, eitherWay } from "./editing";
+import { beatsOf, drawn, undoOf } from "./support";
 
 /** A score and copies of it for each member, all in the same state. */
 function members(count: number, bars = 2) {
@@ -239,25 +236,4 @@ test("of two members changing how long one beat lasts at once, one wins all of i
     (theirs) => changeLengthAt(theirs, at("0"), { value: 16 }),
   ).map((each) => beatsOf(each, at("0"))[0]!);
   expect(divided.map(({ value, tuplet }) => `${value}${tuplet ? "t" : ""}`).sort()).toEqual(["16", "8t"]);
-});
-
-test("a bar added offline by a member still on schema 1 can be written in once the server has filled what is missing, with what was in it", () => {
-  const doc = docV1(guitarV1([]));
-  const old = copyOf(doc);
-  old.getMap<Y.Map<unknown>>("bars").set("b3", new Y.Map<unknown>([["order", "a5"], ["timeSig", { numerator: 4, denominator: 4 }]]));
-  const beat = new Y.Map<unknown>([["id", "x"], ["value", 4], ["dots", 0], ["notes", new Y.Map([["s1", { fret: 3 }]])]]);
-  const content = old.getMap<Y.Map<unknown>>("parts").get("p1")!.get("content") as Y.Map<unknown>;
-  content.set("b3", new Y.Map([["0:0", Y.Array.from([beat])], ["0:1", new Y.Array()]]));
-  migrateDoc(doc);
-  Y.applyUpdate(doc, Y.encodeStateAsUpdate(old));
-
-  fillMissingContent(doc);
-  expect(readScore(doc).invalid).toEqual([]);
-  const there: Cursor = { partId: "p1", barId: "b3", voice: "0:0", at: "0", line: 1 };
-  expect(drawn(doc, there)).toBe("s1=3/4 _/4 _/2");
-  expect(writeBeat(doc, { ...there, at: "1/4" }, QUARTER, fret(4))).not.toBeNull();
-  expect(drawn(doc, there)).toBe("s1=3/4 s1=4/4 _/2");
-  const transactions = transactionsOf(doc);
-  fillMissingContent(doc);
-  expect(transactions.count).toBe(0);
 });

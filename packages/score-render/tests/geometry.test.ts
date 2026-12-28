@@ -5,21 +5,10 @@ import { addPart, type BeatJSON, createScore, type Cursor, cursorAt, docToJson, 
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
-import { barRangeRects, cursorRect, hitAt, noteHeads, type PartShape, playbackRect, reservedRects, selectionRects, type StaffMetrics } from "../src/geometry";
+import { barRangeRects, cursorRect, hitAt, noteHeads, type PartShape, playbackRect, selectionRects, type StaffMetrics } from "../src/geometry";
 import { projectScore } from "../src/projection";
 import type { HitOptions, Rect } from "../src/types";
 import { write } from "./writing";
-
-/** The part of alphaTab's layout that holds its attribution mark: not public, read here to check against. */
-interface MarkedLayout {
-  layout: {
-    systems: {
-      x: number;
-      y: number;
-      allStaves: { x: number; y: number; barRenderers: { x: number; y: number; attribution: { x: number; y: number; width: number; height: number } | null }[] }[];
-    }[];
-  };
-}
 
 /** Lay a score out as the edit view does (Page layout, 1200 px wide), showing the first `shown` parts. */
 function layOut(score: ScoreJSON, shown = score.parts.length) {
@@ -37,25 +26,10 @@ function layOut(score: ScoreJSON, shown = score.parts.length) {
   const metrics: StaffMetrics = { staffSpace: engraving.oneStaffSpace, tabLineSpacing: engraving.tabLineSpacing, lineThickness: engraving.staffLineThickness };
   const parts = new Map<string, PartShape>(score.parts.map((part) => [part.id, { kind: part.kind, strings: part.tuning.length }]));
   const lookup = renderer.boundsLookup!;
-  /** Where alphaTab put its mark, on the page; null when it drew none. */
-  function mark(): Rect | null {
-    for (const system of (renderer as unknown as MarkedLayout).layout.systems) {
-      for (const staff of system.allStaves) {
-        for (const bar of staff.barRenderers) {
-          const glyph = bar.attribution;
-          if (glyph === null) continue;
-          return { x: system.x + staff.x + bar.x + glyph.x, y: system.y + staff.y + bar.y + glyph.y, width: glyph.width, height: glyph.height };
-        }
-      }
-    }
-    return null;
-  }
   return {
-    mark,
     rect: (cursor: Cursor, placing?: boolean) => cursorRect(lookup, projection, parts, cursor, metrics, placing),
     selected: (selection: Selection) => selectionRects(lookup, projection, parts, selection, metrics),
     structural: (anchorBarId: string, focusBarId: string) => barRangeRects(lookup, projection, parts, anchorBarId, focusBarId, metrics),
-    reserved: () => reservedRects(lookup, { barCount: score.bars.length, trackCount: tracks.length }, settings.display.scale),
     played: (bar: number, offset: number) => playbackRect(lookup, bar, offset),
     heads: (cursor: Cursor) => noteHeads(lookup, projection, parts, cursor),
     hit: (x: number, y: number, options: HitOptions = {}) => hitAt(lookup, projection, parts, x, y, options, metrics),
@@ -77,31 +51,6 @@ const centreOf = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect
 function contains(outer: Rect, inner: Rect): boolean {
   return outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
 }
-
-test.each([
-  [12, 1, 1],
-  [11, 2, 2],
-  [10, 3, 3],
-  [12, 3, 1],
-])("with %i bars and %i parts, %i shown, the reserved area holds the mark the engine draws", (bars, parts, shown) => {
-  const { doc } = band(bars, parts);
-  const drawn = layOut(docToJson(doc), shown);
-  const mark = drawn.mark();
-  expect(mark).not.toBeNull();
-  const reserved = drawn.reserved();
-  expect(reserved).toHaveLength(1);
-  expect(contains(reserved[0]!, mark!)).toBe(true);
-});
-
-test.each([
-  [10, 1],
-  [10, 2],
-])("with %i bars and %i parts the engine draws no mark, and nothing is reserved", (bars, parts) => {
-  const { doc } = band(bars, parts);
-  const drawn = layOut(docToJson(doc));
-  expect(drawn.mark()).toBeNull();
-  expect(drawn.reserved()).toEqual([]);
-});
 
 /** A score of one guitar, its first bar with a quarter, nothing up to the last quarter of the bar, and a quarter there; its second empty. */
 function withGap() {

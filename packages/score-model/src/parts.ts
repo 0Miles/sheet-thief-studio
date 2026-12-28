@@ -6,7 +6,8 @@ import { writeScore } from "./build";
 import { type Migration, migrateJson, MIGRATIONS } from "./migrations";
 import { keysAfter, keysOfARun, newId } from "./order";
 import {
-  barsOf,
+  allBars,
+  allParts,
   emptyBarContent,
   KIND_DEFAULTS,
   LOCAL,
@@ -20,6 +21,7 @@ import {
   partSchemas,
   partsOf,
   type PitchedClef,
+  restoresOf,
   SCHEMA_VERSION,
   type ScoreJSON,
   type Staff,
@@ -27,7 +29,9 @@ import {
   withinPartLimits,
   type YPart,
 } from "./schema";
+import { isTime, OUT, writeOutMark } from "./takenOut";
 import { writable, writeField } from "./values";
+
 
 /** Standard guitar tuning, from the first string: E4 B3 G3 D3 A2 E2. */
 export const STANDARD_GUITAR = [64, 59, 55, 50, 45, 40];
@@ -61,8 +65,8 @@ export function addPart(doc: Y.Doc, { name, kind, tuning, capo = 0, program = KI
   const [writtenTuning, writtenStaves] = written;
   const id = newId();
   doc.transact(() => {
-    const parts = partsOf(doc);
-    const order = ordered(parts);
+    const parts = allParts(doc);
+    const order = ordered(partsOf(doc));
     const part: YPart = new Y.Map();
     part.set("order", keysAfter(parts, order, order.length - 1, 1)[0]);
     part.set("name", name);
@@ -71,8 +75,10 @@ export function addPart(doc: Y.Doc, { name, kind, tuning, capo = 0, program = KI
     part.set("capo", capo);
     part.set("program", program);
     part.set("staves", writtenStaves);
+    part.set(OUT, new Y.Map());
     const content = new Y.Map();
-    for (const barId of barsOf(doc).keys()) content.set(barId, emptyBarContent(staves.length));
+    // Those taken out of the score too: they may come back.
+    for (const barId of allBars(doc).keys()) content.set(barId, emptyBarContent(staves.length));
     part.set("content", content);
     parts.set(id, part);
   }, LOCAL);
@@ -101,18 +107,26 @@ export function setArtist(doc: Y.Doc, artist: string): boolean {
   return true;
 }
 
+/** When a version was last restored, of the restores nobody has undone (`restoresOf`); 0 for none. */
+export function lastRestore(doc: Y.Doc): number {
+  return Math.max(0, ...[...restoresOf(doc).values()].filter(isTime));
+}
+
 /**
  * Restore a version in place (docs/spec/collab.md, 8.5): one command, one transaction of this
- * member's, that writes the version over the score as this document knows it (title, artist,
- * every bar and part), its ids kept (`writeScore`). A version of an older schema is brought up to
- * date first (`migrateJson`). Throws, changing nothing, when it cannot be: newer than this code,
- * missing a step, or not a score. The bars and parts are put in a run of keys of their own
- * (`keysOfARun`): bars or parts others add meanwhile, which this document has not seen and so
- * cannot take away, stay beside the version's, never among them; so do those of another member
- * restoring at the same time.
+ * member's, that makes the score what the version is (title, artist, every bar and part, by its
+ * id), writing only what differs (`writeScore`): what the version has not is taken out of the
+ * score, not away, and comes back when that is undone. A version of an older schema is brought up
+ * to date first (`migrateJson`). Throws, changing nothing, when it cannot be: newer than this code,
+ * missing a step, or not a score. Bars or parts others add meanwhile, which this document has not
+ * seen, stay beside those of the version.
  */
 export function replaceScore(doc: Y.Doc, version: unknown, migrations: readonly Migration[] = MIGRATIONS): void {
-  writeScore(doc, migrateJson(version, migrations), keysOfARun);
+  const score = migrateJson(version, migrations);
+  doc.transact(() => {
+    writeScore(doc, score, keysOfARun);
+    restoresOf(doc).set(newId(), Math.max(Date.now(), lastRestore(doc) + 1));
+  }, LOCAL);
 }
 
 // Parts (docs/spec/commands.md, 7.1 and 7.2) ------------------------------------------------------
@@ -144,15 +158,16 @@ export function addPartWithin(doc: Y.Doc, part: NewPart): string | PartRefusal {
 }
 
 /**
- * Delete a part, with all it holds, one command: an undo brings it back as it was
- * (docs/spec/commands.md, 7.1). The member is asked first (`barsWithContent`), not here. False
+ * Delete a part, one command: it is marked as out (docs/spec/schema.md, section 1), and an undo
+ * brings it back with all it holds (docs/spec/commands.md, 7.1). The member is asked first (`barsWithContent`), not here. False
  * when the part is gone; `"lastPart"` for the only part of the score, which is kept.
  */
 export function deletePart(doc: Y.Doc, partId: string): boolean | PartRefusal {
   const parts = partsOf(doc);
-  if (!parts.has(partId)) return false;
+  const part = parts.get(partId);
+  if (part === undefined) return false;
   if (ordered(parts).every((id) => id === partId)) return "lastPart";
-  doc.transact(() => parts.delete(partId), LOCAL);
+  doc.transact(() => writeOutMark(part, newId(), { out: true }), LOCAL);
   return true;
 }
 
@@ -171,7 +186,7 @@ export function movePart(doc: Y.Doc, partId: string, after: string | null): bool
   const index = after === null ? -1 : rest.indexOf(after);
   if (after !== null && index < 0) return false;
   if (order[index + 1] === partId) return true;
-  doc.transact(() => part.set("order", keysAfter(parts, rest, index, 1)[0]), LOCAL);
+  doc.transact(() => part.set("order", keysAfter(allParts(doc), rest, index, 1)[0]), LOCAL);
   return true;
 }
 

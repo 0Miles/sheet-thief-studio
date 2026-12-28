@@ -45,13 +45,13 @@ test("a cursor or a selection not of its shape is none; a mode not known, or a r
   expect(presenceOf({ mode: "edit", selection: { ...bars, extra: 1 } }, ANNA, false).selection).toEqual(bars);
 });
 
-test("a tab of a build older than schema 2 is present, its cursor and its selection, which name beats, none", () => {
-  const old = {
+test("a member whose cursor and selection are of no shape known here is present, with none of either", () => {
+  const odd = {
     mode: "edit",
     cursor: { partId: "p1", barId: "b1", voice: "0:0", beatId: "x1", at: "on", line: 1 },
     selection: { kind: "beats", partId: "p1", barId: "b1", voice: "0:0", anchorBeatId: "x1", focusBeatId: "x2" },
   };
-  expect(presenceOf(old, ANNA, false)).toEqual({ ...ANNA, color: colorOf(ANNA.accountId), mode: "edit", cursor: null, selection: null });
+  expect(presenceOf(odd, ANNA, false)).toEqual({ ...ANNA, color: colorOf(ANNA.accountId), mode: "edit", cursor: null, selection: null });
 });
 
 test("a connection speaks for the first client it names and for no other, never for another connection's", () => {

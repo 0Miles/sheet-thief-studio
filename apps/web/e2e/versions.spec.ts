@@ -149,7 +149,7 @@ test("an Editor restores an older version in place: back on the score it is the 
   await items.nth(1).locator("[data-restore]").click();
   const question = editor.getByRole("dialog", { name: text.restore.title });
   await expect(question).toContainText(text.reasons.before_restore);
-  await expect(question).toContainText("還沒同步到這裡的小節與聲部則會保留");
+  await expect(question).toContainText("還沒同步到這裡的修改會保留下來");
   await question.getByRole("button", { name: text.restore.confirm }).click();
   await expect(editor).toHaveURL(`/scores/${id}`);
   await drawn(editor);

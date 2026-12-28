@@ -9,7 +9,6 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { createAccount } from "../src/accounts";
 import { buildApp } from "../src/app";
-import { Phrase } from "../src/db/models";
 import { COOKIE, fragmentOfAtLeast, freshDatabase, freshRedis, ORIGIN, sessionOf, testConfig } from "./support";
 
 const PASSWORD = "a password long enough";
@@ -107,8 +106,8 @@ test("a new phrase is read back as it was written, its revision 1, and is listed
   });
 });
 
-test("a phrase saved before bars were always full, as schema 1 let it, is read with its tuplets told, copied and saved as it was, and opens as a score", async () => {
-  const told: BarsFragment = {
+test("a phrase of bars that are not full, too short or too long, is saved, read and copied as it is, and opens as a score", async () => {
+  const fragment: BarsFragment = {
     kind: "fretted",
     tuning: [...PART_PRESETS.guitar6.tuning],
     bars: [
@@ -117,18 +116,17 @@ test("a phrase saved before bars were always full, as schema 1 let it, is read w
       { timeSig: { numerator: 2, denominator: 4 }, voices: { "0:0": [{ value: 2, dots: 0, notes: {} }, { value: 4, dots: 1, dynamic: "mf", notes: { s6: { fret: 0 } } }] } },
     ],
   };
-  // Its tuplet said its ratio only.
-  const fragment = JSON.parse(JSON.stringify(told), (key, value) => (key === "tuplet" ? { actual: 3, normal: 2 } : value)) as BarsFragment;
-  const { ownerId } = (await Phrase.findByPk(await createPhrase(anna, "別的")))!;
-  const { id } = await Phrase.create({ ownerId, name: "舊的", content: fragment, revision: 1, kind: "fretted", stringCount: 6, staffCount: null, barCount: 2 });
+  const id = await createPhrase(anna, "別的");
+  expect((await call("PUT", `/api/phrases/${id}`, anna, { fragment, baseRevision: 1 })).json()).toEqual({ revision: 2 });
 
   const read = await call("GET", `/api/phrases/${id}`, anna);
-  expect([read.statusCode, read.json().fragment]).toEqual([200, told]);
+  expect([read.statusCode, read.json().fragment]).toEqual([200, fragment]);
   const score = fragmentToScore(barsFragmentSchema.parse(read.json().fragment));
   expect(score.bars.map((bar) => score.parts[0]!.content[bar.id]!["0:0"]!.map(({ at }) => at))).toEqual([["0", "1/12"], ["0", "1/2"]]);
 
-  expect((await call("POST", `/api/phrases/${id}/duplicate`, anna)).statusCode).toBe(201);
-  expect((await call("PUT", `/api/phrases/${id}`, anna, { fragment, baseRevision: 1 })).json()).toEqual({ revision: 2 });
+  const copy = await call("POST", `/api/phrases/${id}/duplicate`, anna);
+  expect(copy.statusCode).toBe(201);
+  expect((await call("GET", `/api/phrases/${copy.json().id}`, anna)).json().fragment).toEqual(fragment);
 });
 
 test("saving writes the whole fragment over the phrase and counts one more revision; a save or rename made from another revision is refused with 409", async () => {

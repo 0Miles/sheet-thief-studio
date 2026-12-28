@@ -5,11 +5,12 @@
 // position change only with them, as alphaTab's do. Everything else is alphaTab's own: the
 // settings, the model, the projection, and the tick lookup made with the sound.
 import * as alphaTab from "@coderline/alphatab";
-import { addPart, createScore, type Cursor, docToJson, extendSelection, insertBars, type PartKind, type ScoreJSON, selectBars, UNITS } from "@studio/score-model";
+import { addPart, createScore, type Cursor, docToJson, extendSelection, insertBars, type Mark, type PartKind, type ScoreJSON, selectBars, UNITS } from "@studio/score-model";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 
-import { createAlphaTabEngine, type EngineOptions, type PlayerState, type ScoreColors, type ScoreEngine } from "../src/index";
+import type { InkMessage } from "../src/ink";
+import { createAlphaTabEngine, type EngineOptions, type PlayerState, type Rect, type ScoreColors, type ScoreEngine } from "../src/index";
 
 const { PlayerState: AtState } = alphaTab.synth;
 /** A bar of 4/4, in ticks. */
@@ -38,7 +39,13 @@ interface Position {
  */
 class StandIn {
   readonly settings: alphaTab.Settings;
-  readonly renderer = { partialRenderFinished: new Event<{ firstMasterBarIndex: number; lastMasterBarIndex: number }>() };
+  readonly renderer = {
+    /** The one that asks the worker to draw: it has no layout to look into. */
+    instance: {},
+    preRender: new Event<boolean>(),
+    partialLayoutFinished: new Event<{ id: string; y: number; height: number; firstMasterBarIndex: number }>(),
+    partialRenderFinished: new Event<{ firstMasterBarIndex: number; lastMasterBarIndex: number }>(),
+  };
   readonly postRenderFinished = new Event();
   readonly error = new Event<Error>();
   readonly playerReady = new Event();
@@ -1825,8 +1832,7 @@ test("the face of the engine still failed, told failed again while it is on the 
 // --- What the review of #151 left (#198) ---
 
 /**
- * Where alphaTab drew, as far as the engine reads it to place the cursor in an empty bar and to
- * tell the reserved areas: one system of one bar, of the first staff of the first part.
+ * Where alphaTab drew, as far as the engine reads it to place the cursor in an empty bar: one system of one bar, of the first staff of the first part.
  */
 function drawnLookup(): alphaTab.rendering.BoundsLookup {
   const box = { x: 0, y: 0, w: 800, h: 100 };
@@ -1848,7 +1854,6 @@ test("a point of the page is told as the place there, as the options ask for it,
 test("only the player's worker failed: retried, the page is told once that the score starts over, the old drawing still there but placed nowhere, before the new one is told drawn", () => {
   browserWith();
   ({ made: engine, stand: api } = makeEngine({ useWorkers: false }));
-  // More bars than alphaTab draws without its mark: an area is reserved for it.
   score = scoreOf(12);
   engine.renderer.setScore(score);
   api.boundsLookup = drawnLookup();
@@ -1858,13 +1863,12 @@ test("only the player's worker failed: retried, the page is told once that the s
   const cursor = place(score, score.bars[0]!.id);
   expect(engine.renderer.boundsOf(cursor)).not.toBeNull();
   expect(engine.renderer.boundsAtTick(0)).toEqual({ x: 0, y: 0, width: 800, height: 100 });
-  expect(engine.renderer.reservedRects()).toHaveLength(1);
 
   const old = api;
   const told: string[] = [];
   let playbackAt: unknown = "not asked";
   engine.renderer.onStartOver(() => {
-    told.push(`over, old API gone: ${old.destroyed}, cursor: ${JSON.stringify(engine.renderer.boundsOf(cursor))}, reserved: ${engine.renderer.reservedRects().length}`);
+    told.push(`over, old API gone: ${old.destroyed}, cursor: ${JSON.stringify(engine.renderer.boundsOf(cursor))}`);
     playbackAt = engine.renderer.boundsAtTick(0);
   });
   engine.renderer.onRendered(() => told.push("drawn"));
@@ -1872,13 +1876,60 @@ test("only the player's worker failed: retried, the page is told once that the s
   expect(engine.renderer.failed).toBe(false);
   expect(told).toEqual([]);
   engine.player.retry();
-  expect(told).toEqual(["over, old API gone: false, cursor: null, reserved: 0"]);
+  expect(told).toEqual(["over, old API gone: false, cursor: null"]);
   // Nor is playback placed on the old drawing, whose ticks and places the old API still held then.
   expect(playbackAt).toBeNull();
   expect(old.destroyed).toBe(true);
   newApi();
   api.postRenderFinished.emit();
-  expect(told).toEqual(["over, old API gone: false, cursor: null, reserved: 0", "drawn"]);
+  expect(told).toEqual(["over, old API gone: false, cursor: null", "drawn"]);
+});
+
+test("what a worker tells of the ink of the systems it paints is what the marks and alphaTab's own mark are found by, until it paints others", () => {
+  browserWith();
+  ({ made: engine, stand: api } = makeEngine({ useWorkers: true, scale: 2 }));
+  score = scoreOf(12);
+  const { renderer } = engine;
+  let told = 0;
+  renderer.onMarksTold(() => (told += 1));
+  const [barId, partId] = [score.bars[0]!.id, score.parts[0]!.id];
+  const tempo: Mark = { kind: "tempo", partId, barId, voice: "0:0", at: "0" };
+  const lay = (...ids: string[]) => {
+    api.renderer.preRender.emit(false);
+    // The title first, which is no system; the pieces are at the scale of the page.
+    api.renderer.partialLayoutFinished.emit({ id: "title", y: 0, height: 40, firstMasterBarIndex: -1 });
+    ids.forEach((id, index) => api.renderer.partialLayoutFinished.emit({ id, y: 40 + 300 * index, height: 300, firstMasterBarIndex: 6 * index }));
+    api.boundsLookup = drawnLookup();
+    api.postRenderFinished.emit();
+  };
+  const paint = (resultId: string, attribution: Rect | null, at?: number) => {
+    const points = [0, 1, 2, 3].map((corner) => ({ x: at! + (corner % 3 === 0 ? 0 : 10), y: corner < 2 ? 20 : 30 }));
+    const marks = at === undefined ? [] : [{ kind: "tempo" as const, staff: 0, drawnFor: { track: 0, staff: 0, bar: 0 }, ink: [{ outline: "box" as const, points }] }];
+    api.layoutWorker!.dispatchEvent(new MessageEvent("message", { data: { cmd: "studio.ink", resultId, ink: { attribution, marks } } satisfies InkMessage }));
+  };
+  renderer.setScore(score);
+  lay("a", "b");
+  expect([renderer.markAt(110, 90), renderer.boundsOfMark(tempo), renderer.reservedRects()]).toEqual([null, [], []]);
+
+  paint("a", { x: 300, y: 5, width: 60, height: 10 }, 50);
+  expect(told).toBe(1);
+  expect(renderer.markAt(110, 90)).toEqual(tempo);
+  expect([renderer.markAt(128, 90), renderer.markAt(128, 90, 8)]).toEqual([null, tempo]);
+  expect(renderer.boundsOfMark(tempo)).toEqual([{ x: 100, y: 80, width: 20, height: 20 }]);
+  // A pixel of the page around it.
+  const reserved = [{ x: 599, y: 49, width: 122, height: 22 }];
+  expect(renderer.reservedRects()).toEqual(reserved);
+
+  // The system kept, the one after it laid out anew.
+  lay("a", "c");
+  expect(renderer.boundsOfMark(tempo)).toHaveLength(1);
+  // All of it laid out anew: what was drawn is on the page until the worker has painted.
+  lay("d", "e");
+  expect([renderer.markAt(110, 90), renderer.boundsOfMark(tempo)]).toEqual([null, []]);
+  expect(renderer.reservedRects()).toEqual(reserved);
+  paint("d", null, 60);
+  expect(renderer.boundsOfMark(tempo)).toEqual([{ x: 120, y: 80, width: 20, height: 20 }]);
+  expect(renderer.reservedRects()).toEqual([]);
 });
 
 test("with nothing failed, or the sound font alone, a retry does not start the score over", () => {

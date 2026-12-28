@@ -3,7 +3,8 @@ import { expect } from "vitest";
 import * as Y from "yjs";
 
 import {
-  barsOf,
+  allBars,
+  allParts,
   type BeatJSON,
   type Cursor,
   docToJson,
@@ -12,9 +13,9 @@ import {
   lengthOf,
   LOCAL,
   type NoteJSON,
-  partsOf,
   positionKey,
   positionOf,
+  type TimeSignature,
   type TypedDuration,
   type VoiceAddress,
   writeBeat,
@@ -54,6 +55,11 @@ export function drawn(doc: Y.Doc, address: VoiceAddress): string {
   return filledBeats(beatsOf(doc, address), bar).map(beatText).join(" ");
 }
 
+/** Give a bar another time signature and leave its music as it is, as an import or members writing at once can: `setTimeSig` divides it. */
+export function measureAs(doc: Y.Doc, barId: string, numerator: number, denominator: TimeSignature["denominator"]): void {
+  allBars(doc).get(barId)!.set("timeSig", { numerator, denominator });
+}
+
 /** What a command that may refuse gave (a drop, a paste), failing on a refusal. */
 export function accepted<T>(result: T | string): T {
   if (typeof result === "string") throw new Error(`refused: ${result}`);
@@ -69,7 +75,7 @@ export function transactionsOf(doc: Y.Doc): { count: number } {
 
 /** An undo manager of this member's commands, each its own step. */
 export function undoOf(doc: Y.Doc): Y.UndoManager {
-  return new Y.UndoManager([barsOf(doc), partsOf(doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
+  return new Y.UndoManager([allBars(doc), allParts(doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
 }
 
 /**

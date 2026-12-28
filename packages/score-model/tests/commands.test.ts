@@ -19,12 +19,11 @@ import {
   SCHEMA_VERSION,
   setFret,
   addNotes,
-  setTimeSig,
   STANDARD_GUITAR,
   writeBeat,
 } from "../src/index";
 import { copyOf, EIGHTH, editing, fret, HALF, over, QUARTER, typeNotes, wholeBars, WHOLE } from "./editing";
-import { accepted, beatsOf, transactionsOf, undoOf } from "./support";
+import { accepted, beatsOf, measureAs, transactionsOf, undoOf } from "./support";
 
 function score(bars = 2) {
   const doc = new Y.Doc();
@@ -199,14 +198,14 @@ describe("R", () => {
   });
 });
 
-test("a voice is never short of its bar: what nothing is written in is a rest; beats past the end, once the bar is shorter, are flagged", () => {
+test("a voice is never short of its bar: what nothing is written in is a rest; beats past the end are flagged", () => {
   const { doc, at, partIds, barIds, shown } = editing({ bars: 1 });
   expect(flagsOf(docToJson(doc))).toEqual([]);
   typeNotes(doc, at("0"), [fret(1)], HALF);
   expect(flagsOf(docToJson(doc))).toEqual([]);
   typeNotes(doc, at("1/2"), [fret(2)], HALF);
   expect(flagsOf(docToJson(doc))).toEqual([]);
-  setTimeSig(doc, at("0"), null, { numerator: 3, denominator: 4 });
+  measureAs(doc, barIds[0]!, 3, 4);
   expect(shown()).toBe("s1=1/2 s1=2/2");
   expect(flagsOf(docToJson(doc))).toEqual([{ kind: "overfull", partId: partIds[0], barId: barIds[0], voice: "0:0" }]);
 });

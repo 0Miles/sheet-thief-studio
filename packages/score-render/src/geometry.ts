@@ -294,37 +294,6 @@ export function playbackRect(lookup: BoundsLookup, barIndex: number, offset: num
   return { x: box.x, y: system.y, width: box.w, height: system.h };
 }
 
-/** alphaTab draws its mark on scores of more than this many bars ... */
-const MARK_FREE_BARS = 10;
-/** ... or when it draws more than this many tracks (`ScoreLayout._resolveShowAttribution`). */
-const MARK_FREE_TRACKS = 2;
-/** How wide the mark is at scale 1 (`AttributionGlyph`: about 68.3 px), rounded up. */
-const MARK_WIDTH = 70;
-
-/** How much of the score a drawing shows: all its bars, and the tracks drawn. */
-export interface DrawnExtent {
-  barCount: number;
-  trackCount: number;
-}
-
-/**
- * The areas no overlay may cover (docs/adr/0003, docs/spec/views.md section 9): where alphaTab
- * draws its attribution mark, above the last bar of the first system, ending at its barline.
- * The mark has no element of its own, so the room above the right end of that bar's top staff is
- * reserved, from the top of the system down to the first staff line, as wide as the mark. None when alphaTab draws no mark: `barCount` bars in the score, `trackCount` tracks drawn.
- */
-export function reservedRects(lookup: BoundsLookup, { barCount, trackCount }: DrawnExtent, scale: number): Rect[] {
-  if (barCount <= MARK_FREE_BARS && trackCount <= MARK_FREE_TRACKS) return [];
-  const system = lookup.staffSystems[0];
-  const last = system?.bars.at(-1);
-  if (system === undefined || last === undefined) return [];
-  const right = last.realBounds.x + last.realBounds.w;
-  const left = right - MARK_WIDTH * scale;
-  const top = system.realBounds.y;
-  const firstLine = Math.min(...last.bars.map((bar) => bar.visualBounds.y));
-  return [{ x: left, y: top, width: right - left, height: Math.max(firstLine - top, 0) }];
-}
-
 function distanceToSpan(value: number, start: number, length: number): number {
   return value < start ? start - value : value > start + length ? value - (start + length) : 0;
 }

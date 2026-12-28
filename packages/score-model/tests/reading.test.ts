@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import * as Y from "yjs";
 
 import { beatToY } from "../src/build";
-import { barsOf, contentOf, docToJson, emptyBarContent, jsonToDoc, metaOf, partsOf, readScore, SCHEMA_VERSION, type ScoreJSON, scoreSchema, type YBarContent, type YBeat, type YVoice } from "../src/index";
+import { allBars, allParts, barsOf, contentOf, docToJson, emptyBarContent, jsonToDoc, metaOf, partsOf, readScore, SCHEMA_VERSION, type ScoreJSON, scoreSchema, type YBarContent, type YBeat, type YVoice } from "../src/index";
 import { score } from "./arbitraries";
 
 /** Two bars, a six-string guitar with three beats in the first bar, and drums. */
@@ -180,7 +180,7 @@ test("a pickup bar anywhere but first is ignored without a flag", () => {
 test("a bar that cannot be placed in the score is left out of every part, so that the parts stay aligned", () => {
   const { doc } = band();
   barsOf(doc).get("b1")!.set("order", 7);
-  barsOf(doc).set("junk", "not a bar" as unknown as Y.Map<unknown>);
+  allBars(doc).set("junk", "not a bar" as unknown as Y.Map<unknown>);
   const { score: json, invalid } = readScore(doc);
   expect(json.bars.map((bar) => bar.id)).toEqual(["b2"]);
   expect(json.parts.map((part) => Object.keys(part.content))).toEqual([["b2"], ["b2"]]);
@@ -193,7 +193,7 @@ test("a bar that cannot be placed in the score is left out of every part, so tha
 
 test("a part that cannot be placed in the score, a part whose content is not a map, and a bar content that is not a map are flagged", () => {
   const { doc, part } = band();
-  partsOf(doc).set("junk", "not a part" as unknown as Y.Map<unknown>);
+  allParts(doc).set("junk", "not a part" as unknown as Y.Map<unknown>);
   part("drm").set("order", null);
   const first = readScore(doc);
   expect(first.score.parts.map((item) => item.id)).toEqual(["gtr"]);
@@ -253,7 +253,7 @@ test("the other fields of a part that cannot be read take their defaults, each f
   ]);
 });
 
-test("a voice the part has no staff for, or that is not a map of beats (a list, as schema 1 had, among them), is left out and flagged", () => {
+test("a voice the part has no staff for, or that is not a map of beats, is left out and flagged", () => {
   const { doc, part } = band();
   const voices = contentOf(part("gtr")).get("b2")!;
   voices.set("1:0", new Y.Map<YBeat>());
@@ -304,7 +304,7 @@ function nodesOf(doc: Y.Doc): (Y.Map<unknown> | Y.Array<unknown>)[] {
     nodes.push(node);
     (node instanceof Y.Map ? [...node.values()] : node.toArray()).forEach(visit);
   };
-  [metaOf(doc), barsOf(doc), partsOf(doc)].forEach(visit);
+  [metaOf(doc), allBars(doc), allParts(doc)].forEach(visit);
   return nodes;
 }
 
@@ -345,7 +345,7 @@ test("a bar whose id is __proto__ is left out of every part and flagged; a beat 
   const bar = new Y.Map<unknown>();
   bar.set("order", "z");
   bar.set("timeSig", { numerator: 2, denominator: 4 });
-  barsOf(doc).set("__proto__", bar);
+  allBars(doc).set("__proto__", bar);
   contentOf(part("gtr")).set("__proto__", emptyBarContent(1));
   beat("0").set("__proto__", { pop: true });
   const { score: json, invalid } = readScore(doc);

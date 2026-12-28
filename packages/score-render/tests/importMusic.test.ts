@@ -8,7 +8,7 @@ import { describe, expect, test } from "vitest";
 import { type ImportReportItem, importScore } from "../src/index";
 import { type Projection, projectScore } from "../src/projection";
 import { everythingIn, soundOf } from "./comparing";
-import { ATTRIBUTES, musicXml, xmlOf } from "./musicXml";
+import { ATTRIBUTES, compressedXml, musicXml, xmlOf } from "./musicXml";
 import { again, imported, withoutIds } from "./roundTrip";
 
 const C4: TimeSignature = { numerator: 4, denominator: 4 };
@@ -56,20 +56,6 @@ function read(measures: string[]): { bars: Record<string, BeatJSON[]>[]; report:
 /** Where the notes of a voice stand. */
 const places = (beats: BeatJSON[] | undefined) => (beats ?? []).map(({ at, notes }) => [at, ...Object.keys(notes)]);
 
-/** A zip archive of files that are not compressed: what a compressed MusicXML file (`.mxl`) is. */
-function zipOf(files: Record<string, Uint8Array>): Uint8Array {
-  const parts = Object.entries(files).flatMap(([name, bytes]) => {
-    const encoded = new TextEncoder().encode(name);
-    const header = new DataView(new ArrayBuffer(30));
-    header.setUint32(0, 0x04034b50, true);
-    header.setUint32(18, bytes.length, true);
-    header.setUint32(22, bytes.length, true);
-    header.setUint16(26, encoded.length, true);
-    return [new Uint8Array(header.buffer), encoded, bytes];
-  });
-  return new Uint8Array([...parts.flatMap((part) => [...part]), 0x50, 0x4b, 0x05, 0x06]);
-}
-
 describe("where the beats of a file stand", () => {
   test("what comes after a voice or a staff with nothing in it starts where the file goes back to, though alphaTab stays where it is", () => {
     const back = (divisions: number) => `<backup><duration>${divisions}</duration></backup>`;
@@ -96,8 +82,7 @@ describe("where the beats of a file stand", () => {
     const partwise = xmlOf("Staves", [`<measure number="1">${measure}</measure>`]);
     const text = new TextDecoder().decode(partwise);
     const timewise = text.replaceAll("score-partwise", "score-timewise").replace('<part id="P1"><measure number="1">', '<measure number="1"><part id="P1">').replace("</measure></part>", "</part></measure>");
-    const container = `<?xml version="1.0"?><container><rootfiles><rootfile full-path="score.xml"/></rootfiles></container>`;
-    const compressed = zipOf({ "META-INF/container.xml": new TextEncoder().encode(container), "score.xml": partwise });
+    const compressed = compressedXml(partwise);
     for (const [name, bytes] of [["partwise.musicxml", partwise], ["timewise.musicxml", new TextEncoder().encode(timewise)], ["compressed.mxl", compressed]] as const) {
       const { score, report } = imported(importScore(bytes, name));
       expect(places(score.parts[0]!.content[score.bars[0]!.id]!["1:0"]), name).toEqual([["0", "n60"], ["1/2", "n62"]]);
@@ -181,8 +166,7 @@ describe("where the beats of a file stand", () => {
       const partwise = xmlOf("Cues", measures.map((bars) => bars.map((bar) => `<measure number="X1">${bar}</measure>`).join("")));
       const [head] = new TextDecoder().decode(partwise).replace("score-partwise", "score-timewise").split('<part id="P1">');
       const timewise = `${head}${[0, 1].map((bar) => `<measure number="X1">${measures.map((bars, part) => `<part id="P${part + 1}">${bars[bar]}</part>`).join("")}</measure>`).join("")}</score-timewise>`;
-      const container = `<?xml version="1.0"?><container><rootfiles><rootfile full-path="score.xml"/></rootfiles></container>`;
-      const compressed = zipOf({ "META-INF/container.xml": new TextEncoder().encode(container), "score.xml": partwise });
+      const compressed = compressedXml(partwise);
       for (const [name, bytes] of [["partwise.musicxml", partwise], ["timewise.musicxml", new TextEncoder().encode(timewise)], ["compressed.mxl", compressed]] as const) {
         const { score, report } = imported(importScore(bytes, name));
         expect(score.parts.map((part) => score.bars.map((bar) => places(part.content[bar.id]!["0:0"]))), name).toEqual([
@@ -380,6 +364,21 @@ describe("fermatas in a Guitar Pro file, which has them by the time in the bar",
     expect(withoutIds(again(onRest).score)).toEqual(withoutIds(onRest));
   });
 
+  test("one on a rest at the end of a pickup bar comes back on a rest nothing goes over: the ties, slurs, hammer-ons and slides over those that only fill the bar stay", () => {
+    const held = { "0:0": [beat("0", 4, C), beat("1/4", 2, {}, { fermata: true })] };
+    const joined: [PartJSON["kind"], BeatJSON[], BeatJSON[]][] = [
+      ["pitched", [beat("0", 4, C)], [beat("0", 4, { n60: { spell: "C", tie: true } })]],
+      ["pitched", [beat("0", 4, C, { slur: true })], [beat("0", 4, D)]],
+      ["fretted", [beat("0", 4, { s2: { fret: 3, legato: true } })], [beat("0", 4, { s2: { fret: 5 } })]],
+      ["fretted", [beat("0", 4, { s2: { fret: 3, slideOut: "shift" } })], [beat("0", 4, { s2: { fret: 5 } })]],
+    ];
+    for (const [kind, before, after] of joined) {
+      const json = scoreOf([{ kind, bars: [{ "0:0": before }, { "0:0": after }] }, { kind: "pitched", bars: [held, { "0:0": [beat("0", 1, C)] }] }]);
+      json.bars[0]!.anacrusis = true;
+      expect(withoutIds(again(json).score), JSON.stringify(before)).toEqual(withoutIds(json));
+    }
+  });
+
   test("one inside a tuplet, and one on a beat with a grace chord, come back in their places, and on no beat of another part that starts when the held one sounds", () => {
     const tuplets = [
       { tuplet: { actual: 3, normal: 2 }, value: 8 },
@@ -490,8 +489,7 @@ describe("a round trip through Guitar Pro 7", () => {
     const writable = (at: number) => [5, 6, 8].some((share) => (at * share) % (UNITS / 4) === 0);
     /**
      * Beats at random places of a bar, plain ones left out here and there; `state` is the dynamic of the voice, which
-     * is written where it changes only. No fermata is on a rest: read back, it may be on one that fills
-     * a pickup bar of another part, and a tie over that ends.
+     * is written where it changes only.
      */
     const beats = (kind: keyof typeof notesOf, state: { dynamic: string }): BeatJSON[] => {
       const written: BeatJSON[] = [];
@@ -504,7 +502,7 @@ describe("a round trip through Guitar Pro 7", () => {
           if (at > UNITS || (tuplet === undefined && random() < 0.3)) continue;
           const rest = random() < 0.2;
           const dynamic = pick(DYNAMICS.filter((each) => each !== state.dynamic && !(rest && each === "f")));
-          const marks = { ...maybe(0.15, { dynamic }), ...maybe(0.3, { slur: true }), ...maybe(0.3, { hairpin: pick(["crescendo", "decrescendo"] as const) }), ...(writable(start) && !rest && maybe(0.1, { fermata: true })) };
+          const marks = { ...maybe(0.15, { dynamic }), ...maybe(0.3, { slur: true }), ...maybe(0.3, { hairpin: pick(["crescendo", "decrescendo"] as const) }), ...(writable(start) && maybe(0.1, { fermata: true })) };
           if (marks.dynamic) state.dynamic = marks.dynamic;
           const grace = rest ? {} : maybe(0.2, { grace: { type: pick(["acciaccatura", "appoggiatura"] as const), notes: notes(kind) } });
           written.push({ at: positionKey(start), value, dots, ...(tuplet && { tuplet: inQuarter(tuplet, from) }), notes: rest ? {} : notes(kind), ...marks, ...grace });

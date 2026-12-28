@@ -66,11 +66,17 @@
 - **速度與調號**：第一小節一律寫 `tempo`（和新團譜一樣），之後只在改變的小節寫；`keySig` 只在和 C 大調或前一個生效的調號不同時寫。小節開頭有多個速度 automation 時取最後一個；速度夾在 20–400，超出時列入報告。
 - **聲線**：每個譜表的第一條聲線一律寫出，第二條只在有拍點時寫出（和 `docToJson` 相同）。alphaTab 的 `isEmpty` 拍點不寫，但它佔的時間照算。
 - **位置與休止**：每個拍點從前一個結束的地方開始。小節裡的休止如果和補上的休止（[`schema.md`](schema.md) 第 6 節）一模一樣而且沒有記號，就不寫；整條聲線都是這樣時，讀成空的聲線。時值不在 `ScoreJSON` 支援的範圍裡的拍點列入報告（`duration`、`dots`、`tuplet`），但仍佔原本的時間，後面的拍點不移動。全是休止而超出小節結尾的拍點丟掉。
-- **連音的組**：檔案只有比例，沒有記哪些拍點是一組，所以每條聲線讀進來時推出一次（`grouped`，[`schema.md`](schema.md) 第 6 節），寫進每個拍點。我們匯出的 GP7 在每組最後一個拍點帶著「符桿到這裡斷開」（3.1），整串都對得上時照它分組，所以自己匯出的檔案讀回來組不變；別的軟體寫的檔案在組中間斷開符桿時，也可能照它分成兩組。測試：`packages/score-render/tests/tuplets.test.ts`。
+- **連音的組**：拍點記著自己是哪一組（[`schema.md`](schema.md) 第 6 節）。檔案說得出哪些音是一組時照它說的，沒說的才從長度算一次（`grouped`）。各種格式記了什麼：
+  - **MusicXML** 在一組的第一個音寫 `<tuplet type="start">`、最後一個音寫 `<tuplet type="stop">`（`<notations>` 裡），每個音另有比例（`<time-modification>`）。alphaTab 不讀 `<tuplet>`，所以 `importScore.ts` 的 `preparedXml` 在交給它之前，把開始與結束改寫成那個音的符桿方向帶過去：團譜沒有符桿方向，匯入不用它（`load`）。壓縮的 `.mxl` 與 timewise 的檔案也一樣。
+  - **GP5** 的每個拍點有「連音括號從這裡開始」（`0x200`）與「到這裡結束」（`0x400`）兩個旗標，alphaTab 讀過不用；`load` 用同一個辦法帶過去。
+  - **GP3、GP4** 只有連音的數字，**GPX 與 GP7**（GPIF 的 `<Rhythm><PrimaryTuplet num den>`）只有比例，沒有任何地方記哪些拍點是一組；Guitar Pro 自己也是從長度算出括號。從長度算的規則（[`schema.md`](schema.md) 第 6 節）在 alphaTab 仿 Guitar Pro 的規則分得出完整的組時結果相同：長度都相同的滿 `actual` 個，長短不一的到第一個普通音值的長度。只在那樣會剩下不成一組的拍點時不同，這時繼續到整組完整。
+  - 檔案說的不成一組就不採用，照長度算：缺開始或結束、開始與結束在同一個音、中間換了比例、開頭或結尾不在普通音值到得了的位置（被截斷的，或巢狀的內層；團譜沒有巢狀連音）。中間有空的時間（那個音在另一個譜表、是 cue 音符，或檔案用 `<forward>` 跳過）時，整組的長度正好是這個比例的一組該有的（`normal` 個普通音值）才採用，空的補連音的休止；否則照長度算。另一個譜表上落單的音沒有標記，往前往後補到一整組。
+  - 我們匯出的 GP7 在每組最後一個拍點帶著「符桿到這裡斷開」（3.1），整串都對得上時照它分組，所以自己匯出的檔案讀回來組不變；別的軟體寫的檔案在組中間斷開符桿時，也可能照它分成兩組。
+  - 測試：`packages/score-render/tests/fileTuplets.test.ts`（檔案說的組，與 alphaTab 規則的對照）、`tuplets.test.ts`（自己匯出的檔案）。
 - **裝飾音**：拍點前的裝飾和弦讀成 `grace`（每個拍點一個）；前面有好幾個時留最後一個，其餘、以及沒有可用音符的列入報告（`grace`）。
 - **圓滑線**：從一個拍點的音連到同一條聲線後面拍點的音時，路上的每個拍點（最後一個除外）寫 `slur`。連到另一條聲線、從裝飾音連到自己的拍點、或和另一條首尾相接而會併成一條的，列入報告（`slur`）。
 - **漸強漸弱**：寫在它蓋到的每個拍點上；只有落在沒有拍點的時間時列入報告（`crescendo`）。
-- **fermata**：依小節內的時間讀，每個譜表在那個時間開始的一個拍點寫 `fermata`；那個時間沒有拍點開始時列入報告（`fermata`）。長、短等其他種類讀成一般的 fermata，並列入報告（`technique`）。
+- **fermata**：依小節內的時間讀，每個譜表在那個時間開始的一個音寫 `fermata`；沒有音時寫在一個休止上，優先選沒有連結線、圓滑線、hammer-on／pull-off 或滑音越過的，其次選最長的，因為寫下的休止會切斷越過它的線（弱起小節裡補上的休止不會），也決定弱起小節的長度；那個時間沒有拍點開始時列入報告（`fermata`）。長、短等其他種類讀成一般的 fermata，並列入報告（`technique`）。
 - **MusicXML 的時間**：alphaTab 1.9 不理會小節裡第一個音之前的 `<backup>`，也不替 cue 音符留時間。`importScore` 讓 alphaTab 讀改寫過的文字（`placedFromStart`），讓後面的音站在對的位置（`.mxl` 也是）；cue 音符本身不讀，列入報告（`cue`）。
 - **音符**：dead note 的格號是 0 時不寫 `fret`（和介面在空弦上做出的 dead note 相同，投影也一樣用 0）；`beat.tap` 寫在拍點每個音符上；重音的 `Normal`、`Heavy`、`Tenuto` 讀成 `accent`、`marcato`、`tenuto`；鼓沒有的（例如 tenuto）列入報告（`technique`）。
 - **鼓**：音符的 `percussionArticulation` 是 track 的 `percussionArticulations` 的索引（索引超出時才是 articulation id）；鍵是那個 articulation 的 `id`。連結線照讀。
@@ -82,7 +88,7 @@
 
 - **介面**：`/` 的「匯入」按鈕開檔案選擇（`.gp`、`.gp3`、`.gp4`、`.gp5`、`.gpx`、`.musicxml`、`.xml`、`.mxl`）。選好檔案後開「匯入檔案」對話框（`apps/web/src/components/ImportScoreDialog.vue`）：先檢查 20 MB（`MAX_IMPORT_FILE_BYTES`，在讀檔前），再以動態 import 載入 score-render 讀檔（`/` 不帶 alphaTab；為此 zod 的 jitless 設定改成 vite alias，見 [`security.md`](security.md) 第 7 節）。讀完顯示標題、artist、聲部數與小節數，以及匯入報告（每一項是代碼的文字、幾處、在哪些小節；超過 8 個小節時列前 8 個加總數）；報告是空的時說「所有內容都能轉換」。按「建立團譜」才送出，成功後打開新團譜。讀不了或超過上限時只顯示原因（`strings.importScore.failures`），沒有建立按鈕。
 - **`MAX_IMPORT_FILE_BYTES`** 定義在 score-model（score-render 照舊匯出），介面文字讀它時不必載入 alphaTab。
-- **伺服器**：`POST /api/scores/import` 的 body 上限是 `IMPORT_BODY_LIMIT`（5 MB 加 `BODY_MARGIN` 64 KB，`apps/server/src/limits.ts`；fragment 的上限也改用 `BODY_MARGIN`），超過時 Fastify 在讀完 body 之前回 413 `payload_too_large`。body 以 `parsePlain` 讀（只留自有欄位、`__proto__` 鍵與超過深度上限的值都不通過），驗證是 contracts 的 `importScoreRequest`：`importedScoreSchema`（聲部、小節、5 MB）加上 `schemaVersion` 必須是目前的版本（`jsonToDoc` 只寫這個版本；升級前開著的舊分頁送來的舊版本也是 400，重新整理後再匯入）。不通過時回 400 `invalid_request`，不建立任何東西。通過後以 `writableCopy` 的複本，和新增團譜同一條路（`makeScore`）：建立 `scores` 列（標題與 artist 寫入）與 Owner 成員，再以參與者身分（`collab.change`）用 `jsonToDoc` 寫入文件；寫入失敗時刪掉這一列。
+- **伺服器**：`POST /api/scores/import` 的 body 上限是 `IMPORT_BODY_LIMIT`（5 MB 加 `BODY_MARGIN` 64 KB，`apps/server/src/limits.ts`；fragment 的上限也改用 `BODY_MARGIN`），超過時 Fastify 在讀完 body 之前回 413 `payload_too_large`。body 以 `parsePlain` 讀（只留自有欄位、`__proto__` 鍵與超過深度上限的值都不通過），驗證是 contracts 的 `importScoreRequest`：`importedScoreSchema`（聲部、小節、5 MB）加上 `schemaVersion` 必須是目前的版本（`jsonToDoc` 只寫這個版本）。不通過時回 400 `invalid_request`，不建立任何東西。通過後以 `writableCopy` 的複本，和新增團譜同一條路（`makeScore`）：建立 `scores` 列（標題與 artist 寫入）與 Owner 成員，再以參與者身分（`collab.change`）用 `jsonToDoc` 寫入文件；寫入失敗時刪掉這一列。
 - **標題**（更正 2.1 的「空的時候用檔名」）：`importScore` 先去掉標題前後的空白，剩下空的時用檔名：去掉副檔名後再去掉前後空白；這樣是空的（例如 `.gp`）時用整個檔名去掉前後空白。最後截到 100 字元（截斷時列入報告）。檔名整個是空白時沒有標題可用（`invalid`），所以介面在檔名整個是空白時改傳 `strings.score.untitled`（「未命名」，和讀到空標題時顯示的相同）。伺服器與 `importScore` 用同一個 `importedScoreSchema`：標題 1–100 字元、不能只有空白（和建立團譜相同，[`schema.md`](schema.md) 第 2 節），不通過時回 400。
 - **上限的數字**：報告文字裡的速度範圍、反覆次數、弦數、譜表數、格數取自 score-model 的 `TEMPO_RANGE`、`MAX_REPEAT`、`STRING_COUNTS`、`MAX_STAVES`、`MAX_FRET`（schema 與 `importScore` 也用它們），不另外寫死。
 - **alphaTab 的 log**：讀不了的檔案是一個答案（`unreadable`），不是頁面的錯誤；`importScore` 讀檔時把 alphaTab 的全域 log level 設成 `None`，讀完放回。

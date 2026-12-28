@@ -38,6 +38,7 @@ function fakeEngine(): ScoreEngine {
       return () => {};
     },
     onStartOver: off,
+    onMarksTold: off,
     onFailed: off,
   };
   const player = { state: "paused", position: { tick: 0 }, load: () => Promise.resolve(), loopOf: () => null, setLoop: () => {}, tickOf: () => 0, onState: off, onPosition: off, onFinished: off };

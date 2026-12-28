@@ -6,9 +6,10 @@ import * as Y from "yjs";
 
 import * as model from "../src/index";
 import {
+  allBars,
+  allParts,
   addPart,
   addPresetPart,
-  barsOf,
   barsWithContent,
   canAddPart,
   contentOf,
@@ -52,7 +53,7 @@ function score(count = 3) {
 }
 
 /** An undo manager of this member's commands, the meta among them, each its own step. */
-const undoOf = (doc: Y.Doc) => new Y.UndoManager([barsOf(doc), partsOf(doc), metaOf(doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
+const undoOf = (doc: Y.Doc) => new Y.UndoManager([allBars(doc), allParts(doc), metaOf(doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
 
 /** The id a command that adds a part gave, failing on a refusal. */
 function added(result: string | null): string {
@@ -277,26 +278,20 @@ test("no command changes the kind of a part, its number of strings or staves, or
 
 // Two members at once -------------------------------------------------------------------------
 
-test("two members deleting the same part at once: it is gone for both, and either one's undo brings it back for both", () => {
+test("two members deleting the same part at once: it is gone for both", () => {
   const { doc: a, other: b, sync, guitar, barIds } = twoCopies();
   const bass = added(addPresetPart(a, "bass4"));
   setFret(a, appendBeat(a, cursorAt(a, bass, barIds[0]!, 2), { value: 4 }), 5);
   sync();
-  const before = docToJson(a);
-  const undoA = undoOf(a);
   expect(deletePart(a, bass)).toBe(true);
   expect(deletePart(b, bass)).toBe(true);
   sync();
   expect(docToJson(a).parts.map((part) => part.id)).toEqual([guitar]);
   expect(docToJson(b)).toEqual(docToJson(a));
   expect(readScore(a).invalid).toEqual([]);
-  undoA.undo();
-  sync();
-  expect(docToJson(a)).toEqual(before);
-  expect(docToJson(b)).toEqual(before);
 });
 
-test("a part deleted while another member types in it and changes it: it is gone with what they did; undo brings it back as it was when deleted", () => {
+test("a part deleted while another member types in it and changes it: it is gone with what they did, and undo brings it back with that", () => {
   const { doc: a, other: b, sync, guitar, barIds } = twoCopies();
   const bass = added(addPresetPart(a, "bass4"));
   sync();
@@ -312,8 +307,9 @@ test("a part deleted while another member types in it and changes it: it is gone
   expect(startOfScore(b)).toEqual(cursorAt(b, guitar, barIds[0]!));
   undoA.undo();
   sync();
-  expect(docToJson(a)).toEqual(before);
-  expect(docToJson(b)).toEqual(before);
+  const [part] = docToJson(a).parts.filter(({ id }) => id === bass);
+  expect(part).toEqual({ ...before.parts[1], capo: 2, content: { ...before.parts[1]!.content, [barIds[0]!]: { "0:0": [{ at: "0", value: 4, dots: 0, notes: { s1: { fret: 9 } } }] } } });
+  expect(docToJson(b)).toEqual(docToJson(a));
 });
 
 test("two members changing the same field of a part, or the title, at once end with one of the two values, the same for both", () => {

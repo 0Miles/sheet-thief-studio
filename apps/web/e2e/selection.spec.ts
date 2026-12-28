@@ -78,12 +78,16 @@ test("at the top of a score of more than 10 bars, a selection never covers an ar
   const systems = await selection.count();
   expect(systems).toBeGreaterThan(1);
   await clear("all the bars");
-  // Cut only under the mark (#21 review): the first system's box beside the area keeps its top,
-  // higher than the area's bottom edge, where the piece under the area starts.
+  // Cut only under the mark (#21 review), at the area's bottom edge: the first system's box beside
+  // the area keeps its top, higher than that.
   const areas = await Promise.all((await reserved.all()).map(async (area) => (await area.boundingBox())!));
   const boxes = await Promise.all((await selection.all()).map(async (box) => (await box.boundingBox())!));
   const beside = (box: { x: number; width: number }, area: { x: number; width: number }) => box.x + box.width <= area.x || area.x + area.width <= box.x;
-  expect(boxes.some((box) => areas.every((area) => beside(box, area)) && areas.some((area) => box.y < area.y + area.height))).toBe(true);
+  const [whole, cut] = boxes.sort((a, b) => a.y - b.y) as [Rect, Rect];
+  const area = areas.find((each) => !beside(cut, each))!;
+  expect(Math.abs(cut.y - (area.y + area.height))).toBeLessThan(0.5);
+  expect(beside(whole, area)).toBe(true);
+  expect(whole.y).toBeLessThan(cut.y);
 
   // Back to the first bar; the bars of the first system share the top of their cursor, but the
   // last, where the mark cuts it. The one before it, full, leaves that one no room: it is then the last.
@@ -99,18 +103,12 @@ test("at the top of a score of more than 10 bars, a selection never covers an ar
   expect(underMark).toBeLessThan(barIds.length - 1);
   for (let bar = 0; bar < underMark; bar++) await page.keyboard.press("ArrowRight");
 
-  // Beats in that bar, selected: a beat range under the mark.
+  // Beats in that bar, selected: a beat range under the mark, which their stems lift. It is whole.
   await typeQuarters(page, [1, 2, 3, 4]);
   for (let beat = 4; beat > 1; beat--) await page.keyboard.press("Shift+ArrowLeft");
-  await expect(selection).toHaveCount(2);
+  await expect(selection).toHaveCount(1);
   expect(beatsIn(await scoreOf(page), 0, underMark)).toHaveLength(4);
   await clear("a beat range under the mark");
-  // It reached into the area, by a pixel or so: there it was cut at the area's bottom edge, and
-  // beside the area, where the first beats are, it keeps its top.
-  const [whole, cut] = (await Promise.all((await selection.all()).map(async (box) => (await box.boundingBox())!))).sort((a, b) => a.y - b.y) as [Rect, Rect];
-  const area = areas.find((each) => !beside(cut, each))!;
-  expect(Math.abs(cut.y - (area.y + area.height))).toBeLessThan(0.5);
-  expect(beside(whole, area)).toBe(true);
-  expect(whole.y).toBeLessThan(cut.y);
+  expect((await selection.boundingBox())!.y).toBeCloseTo(whole.y, 0);
   expect(errors).toEqual([]);
 });

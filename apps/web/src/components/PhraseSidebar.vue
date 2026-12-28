@@ -149,6 +149,7 @@ async function preview(phrase: PhraseSummary, from: EventTarget | null): Promise
   if (engine === undefined) {
     engine = createAlphaTabEngine(previewHost.value, { fontDirectory: fontDirectory(), soundFont: null, useWorkers: true, scale: 0.75, textFont: scoreFontOf(previewHost.value) });
     stopTheme = followTheme(engine.renderer, previewHost.value);
+    engine.renderer.onMarksTold(placePreview);
     engine.renderer.onRendered(() => {
       previewReady.value = true;
       placePreview();

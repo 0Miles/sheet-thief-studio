@@ -2,14 +2,14 @@
 // the toolbar's button taking the cursor to the next one, a box on a bar and a mark on a note in
 // every view, clear of the reserved areas. Every key goes through the real keyboard; the page is
 // read through `window.__studioTest` and the DOM only.
-import { addPart, createScore, cursorAt, insertBars, setTimeSig, writeBeat } from "@studio/score-model";
+import { addPart, barsOf, createScore, cursorAt, insertBars, writeBeat } from "@studio/score-model";
 import * as Y from "yjs";
 
 import { type BrowserContextOptions, expect, type Page, test } from "./test";
 
 import { overlaps } from "../src/overlay";
 import { strings } from "../src/strings";
-import { ADMIN } from "./environment";
+import { ADMIN, EDITOR } from "./environment";
 import { cursorOf, drawn, loggedIn, openScore, pageErrors, scoreOf, seedScore, synced } from "./pages";
 
 const text = strings.score.flags;
@@ -29,16 +29,21 @@ async function typeQuarters(page: Page, frets: number[]): Promise<void> {
   }
 }
 
-/** Make the cursor's bar 3/4 in the properties panel, open beside the score from the start: four quarters in it are one too many. */
-async function shorten(page: Page): Promise<void> {
+/** Make every bar one of 3/4, whatever is in it: what a member who filled them leaves with another who set the time signature at that moment. */
+function shortenAll(doc: Y.Doc): void {
+  for (const [, bar] of barsOf(doc)) bar.set("timeSig", { numerator: 3, denominator: 4 });
+}
+
+/** Give the music from the cursor's bar on 3/4 in the properties panel, open beside the score from the start. */
+async function setThreeFour(page: Page): Promise<void> {
   const beats = page.locator('[data-bar-panel] input[name="numerator"]');
   await beats.fill("3");
   await beats.press("Enter");
   await page.locator("[data-scroller]").focus();
 }
 
-test("a bar made overfull is counted in the toolbar, and Shift+F8 and the toolbar's button take the cursor there", async ({ browser }) => {
-  const id = seedScore({ title: "標記測試", owner: ADMIN.username });
+test("a bar two members made overfull is counted in the toolbar, and Shift+F8 and the toolbar's button take the cursor there", async ({ browser }) => {
+  const id = seedScore({ title: "標記測試", owner: ADMIN.username, members: [{ username: EDITOR.username, role: "editor" }] });
   const page = await loggedIn(browser, ADMIN);
   const errors = pageErrors(page);
   await openScore(page, id);
@@ -46,11 +51,20 @@ test("a bar made overfull is counted in the toolbar, and Shift+F8 and the toolba
   await expect(count).toHaveAttribute("data-count", "0");
   const { bars, parts } = await scoreOf(page);
 
-  // The second bar, full in 4/4, is made 3/4: what is written stays, and is flagged.
+  // The second bar is filled in 4/4 while another member gives it 3/4: what is written stays, and is flagged.
+  const other = await loggedIn(browser, EDITOR);
+  const otherErrors = pageErrors(other);
+  await openScore(other, id);
+  await page.context().setOffline(true);
+  await expect(page.locator('[data-sync="offline"]')).toBeVisible();
   await page.keyboard.press("Control+ArrowRight");
   await typeQuarters(page, [5, 7, 8, 9]);
   await expect(count).toHaveAttribute("data-count", "0");
-  await shorten(page);
+  await other.keyboard.press("Control+ArrowRight");
+  await setThreeFour(other);
+  await synced(other);
+  await page.context().setOffline(false);
+  await synced(page);
   await expect(count).toHaveAttribute("data-count", "1");
   await expect(count).toHaveText(text.count(1));
   expect(await flagsOf(page)).toEqual([{ kind: "overfull", partId: parts[0]!.id, barId: bars[1]!.id, voice: "0:0" }]);
@@ -74,6 +88,7 @@ test("a bar made overfull is counted in the toolbar, and Shift+F8 and the toolba
   expect((await scoreOf(page)).parts[0]!.content[bars[1]!.id]!["0:0"]!.map((beat) => beat.notes.s1?.fret)).toEqual([6, 7, 8, 9]);
   await synced(page);
   expect(errors).toEqual([]);
+  expect(otherErrors).toEqual([]);
 });
 
 test("the Read view draws the flags too", async ({ browser }) => {
@@ -83,7 +98,7 @@ test("the Read view draws the flags too", async ({ browser }) => {
   const [barId] = insertBars(doc, { after: null, count: 1 });
   const partId = addPart(doc, { name: "吉他 1", kind: "fretted" });
   for (const at of ["0", "1/4", "1/2", "3/4"]) writeBeat(doc, { ...cursorAt(doc, partId, barId!), at }, { value: 4 }, { s1: { fret: 5, ...(at === "0" ? { tie: true } : {}) } });
-  setTimeSig(doc, cursorAt(doc, partId, barId!), null, { numerator: 3, denominator: 4 });
+  shortenAll(doc);
   const id = seedScore({ title: "看譜標記", owner: ADMIN.username, state: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64") });
 
   const page = await loggedIn(browser, ADMIN, TABLET);
@@ -161,7 +176,7 @@ test("scrolled to the top, no flag box and no flag mark covers a reserved area, 
       writeBeat(doc, cursor, { value: 4 }, at === "0" ? { s1: { fret: 5, tie: true } } : { s2: { fret: 7 } });
     }
   }
-  setTimeSig(doc, cursorAt(doc, partId, barIds[0]!), null, { numerator: 3, denominator: 4 });
+  shortenAll(doc);
   const id = seedScore({ title: "標記與保留區域", owner: ADMIN.username, state: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64") });
   const page = await loggedIn(browser, ADMIN);
   const errors = pageErrors(page);

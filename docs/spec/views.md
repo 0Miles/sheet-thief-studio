@@ -67,13 +67,16 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 
 ### 2.2 記號畫在哪裡
 
-- `ScoreRenderer.markAt(x, y)` 回傳點到的記號（[`commands.md`](commands.md) 5.10 的 `Mark`），`boundsOfMark(mark)` 回傳它畫在哪裡：每個 system 的每行譜表一個框。兩者都只用團譜的 id，不給出 alphaTab 的物件。看譜檢視在 worker 裡排版，沒有這些資料，回傳 null 與空陣列。
-- 比的是到**墨水**的距離，不是到外框的，所以長圓滑線底下的音與空白照樣點得到。4 px 以內最近的一個才算；線條（圓滑線、連結線、漸強漸弱、滑音）很細，多給 1.5 px。最近的兩個距離差不到 1 px 時分不出點的是哪一個，兩個都不選，照沒有記號處理。同一種的兩個記號畫在完全相同的地方時（TAB 兩條聲線的連音），看起來只有一個，選第一聲線的。
-- 找的方式（`packages/score-render/src/marks.ts`）見 [ADR 0003](../adr/0003-renderer-behind-an-interface.md)。每個 system 第一次被問到時才算，重新排版後重來。
-- **選取的樣子**：每個框用選取的顏色填滿並加實線邊框（`data-mark`），比墨水多出 2 px，畫在保留區域之外（第 9 節）；強制色彩模式用 `Highlight`。同時游標自己的框變淡，看得出選的是記號，不是音。
+- `ScoreRenderer.markAt(x, y)` 回傳點到的記號（[`commands.md`](commands.md) 5.10 的 `Mark`），`boundsOfMark(mark)` 回傳它畫在哪裡：每個 system 的每行譜表一個框。兩者都只用團譜的 id，不給出 alphaTab 的物件。三種視圖都用這兩個，同步回答。Read view 在 worker 裡排版：worker 每畫一個 system 之前，先把它的墨水告訴引擎，引擎記下來並通知 `onMarksTold`，殼就把疊層重新放一次。還沒畫到的 system 沒有記號，畫到了才有。
+- 比的是到**墨水**的距離，不是到外框的，所以長圓滑線底下的音與空白照樣點得到。4 px 以內最近的一個才算（`markAt` 的 `reach`；Read view 用手指點時是 8 px）；線條（圓滑線、連結線、漸強漸弱、滑音）很細，多給 1.5 px。最近的兩個距離差不到 1 px 時分不出點的是哪一個，兩個都不選，照沒有記號處理；縮到 100% 以下時，這兩個數字跟著縮小，所以 100% 分得出的，縮小後照樣分得出。同一種的兩個記號畫在完全相同的地方時（TAB 兩條聲線的連音），看起來只有一個，選第一聲線的。
+- 找的方式（`packages/score-render/src/ink.ts` 記下墨水，`marks.ts` 認出是團譜的哪個記號）見 [ADR 0003](../adr/0003-renderer-behind-an-interface.md)。不用 worker 時，每個 system 第一次被問到才算，重新排版後重來。
+- 一條弧線蓋住好幾個音時（TAB 上連續的 hammer-on／pull-off），依音切成一段一段，點到哪一段就是哪一個；連續的泛音那條線切在兩個拍點的中間。裝飾音的墨水包含它的符桿、符尾與斜線。
+- **選取的樣子**：每個框用選取的顏色填滿並加實線邊框（`data-mark`），比墨水多出 2 px，整個墨水都在框裡；強制色彩模式用 `Highlight`。同時游標自己的框變淡，看得出選的是記號，不是音。
+  - 框碰到保留區域（第 9 節）時不切掉墨水，也不移開：上緣或右緣往內縮；記號的墨水佔到那兩側時，右上角缺一塊，邊框繞著保留區域走（`overlay.ts` 的 `markBoxesOf`、`outlineOf`）。
+  - 顏色是 `app.css` 的 `--selected`，淺色與深色主題各一個，和譜紙的對比都至少 3:1（WCAG 1.4.11）。
 - 選取記號時捲到看得見它；它有任何一段在畫面上就不捲。
 - 屬性面板開著時，展開記號所在的那一節（音符、拍點或小節）並捲到看得見；譜號沒有節，在聲部面板與記號面板。面板關著時不會因此打開。
-- 測試：`packages/score-render/tests/marks.test.ts`（真的 alphaTab，每種記號）、`apps/web/tests/` 的 `scorePointer`、`editorOverlay`、`scoreCursor`、`panels`，以及 e2e 的 `marks.spec.ts`。
+- 測試：`packages/score-render/tests/marks.test.ts`（真的 alphaTab，每種記號）、`apps/web/tests/` 的 `scorePointer`、`editorOverlay`、`scoreCursor`、`panels`、`readMark`，以及 e2e 的 `marks.spec.ts`、`read.spec.ts`。
 
 ## 3. 可編輯視圖
 
@@ -126,6 +129,10 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 - 播放時一直自動跟隨。**補充**（#32）：手動捲動不會停止跟隨；正在播的 system 沒有整個在畫面上時，照 [`playback.md`](playback.md) 4.1 的規則捲回去。
 - **補充**（#32）：播放的起點是目前的播放位置；工具列一直顯示播放位置所在的小節（一開始是第 1 小節），疊層畫出播放位置。停止回到開頭，仍然顯示第 1 小節。`Space` 一樣是播放／暫停。
 - **補充**（#32）：其他成員的修改照 [`playback.md`](playback.md) 第 3 節的 (a) 重新產生聲音，和編輯視圖相同。
+- **點一個記號**（`apps/web/src/readMark.ts`）：點到畫出來的記號時，它的周圍出現和編輯視圖一樣的框，譜面下方一行小字寫出它的名稱與值，例如「力度 f」、「拍號 3/4」（`data-mark-name`；`actionLabels.ts` 的 `markName`，用的是記號面板與屬性面板的名稱）。播放位置照樣跳到點的地方。
+  - 只能看：不能改、不能複製，也不送出 presence。沒有 Cursor，所以沒有 `[`、`]`。
+  - 名稱在譜面捲動區外面，從不疊在譜面上；窄螢幕時在播放列上方。它在一個一直都在的 `role="status"` 裡，螢幕閱讀器會唸，同一個記號再點一次也會再唸。
+  - 點別的地方、`Esc`、記號被別的成員拿掉、別人把它那一段重新分了小節（[`commands.md`](commands.md) 6.1），或它的聲部不再顯示時結束。重新排版、縮放、轉向之後，框跟到記號的新位置；那個 system 還沒畫出來時暫時沒有框，名稱留著。
 - 用 worker 排版。
 - 成員在 Read view 裡：Presence 的 `mode` 是 `"read"`、`cursor` 是 `null`，出現在成員列表上。
 - 訪客在 Read view 裡：不出現在 Presence，也看不到 Presence；沒有匯出按鈕。這只是介面上的限制，**不是安全邊界**：訪客的瀏覽器裡已經有完整的內容。
@@ -184,7 +191,7 @@ interface PresenceState {
 ```
 
 - `Cursor` 與 `Selection` 的形狀見 [`commands.md`](commands.md) 第 2、4 節：拍點以位置（`at`）指，選取的兩端各自帶聲部、聲線、小節，所以可以跨聲部。模式與所選的時值不放進 Presence。
-- 形狀由 `packages/contracts` 的 `presenceCursor`、`presenceSelection` 檢查。舊版分頁送來的形狀（`beatId`、附加位置）不符，當成 null，不猜。
+- 形狀由 `packages/contracts` 的 `presenceCursor`、`presenceSelection` 檢查。形狀不符的當成 null，不猜。
 - `EditorSession` 只輸出本機的 `{ cursor, selection }`；寫入 `provider.awareness` 由 Vue 殼負責。成員隱藏了哪些聲部（`Selection.hidden`，第 6 節）是自己的事，不送出（`localStateOf`）；所以選取跨過他隱藏的聲部時，別人看到的選取框也蓋住那個聲部。
 - 伺服器在 `beforeHandleAwareness` 用連線的 context 覆寫 `accountId`、`displayName`、`color`，並移除訪客的狀態（ADR 0005、[`collab.md`](collab.md)）。
 - **顏色**：把 `accountId` 雜湊到一組 8 色的調色盤，同一個人在每份團譜都是同一個顏色。撞色時靠名牌區分。
@@ -209,10 +216,11 @@ interface PresenceState {
 
 ## 9. 疊層與 alphaTab 的標記
 
-- `ScoreRenderer.reservedRects(): Rect[]`：疊層不得覆蓋的區域。實作是從 `boundsLookup` 取第一行譜最後一個小節上方的區域，也就是 alphaTab 標記所在的位置；名稱不提 alphaTab（`types.ts:1-2`）。
+- `ScoreRenderer.reservedRects(): Rect[]`：疊層不得覆蓋的區域，也就是 alphaTab 標記的墨水，每邊多 1 px；名稱不提 alphaTab（`types.ts` 開頭）。位置由 `ink.ts` 在標記畫出來時記下，不是估計的；用 worker 排版時和記號一起由 worker 告訴引擎（2.2）。重新排版而新的位置還不知道時，回答上一次的；一次都還沒畫過時沒有區域。
 - 所有疊層都不得畫進這些區域：游標、預覽音符、名牌、選取框、記號的框、Flag 框、樂句預覽、固定的播放列、提示訊息（補充）、拍點文字的內嵌輸入框（補充，#30：開在游標下方，以 `overlay.ts` 的 `entryRect` 移到保留區域下方）、歌詞模式的輸入框（補充，#50：同樣以 `entryRect` 開在拍點下方，每次重畫後重新放）。
 - 遇到衝突時，疊層移開（例如名牌改貼在游標下方），不是遮住標記。
-  - **補充**（#19）：標記沒有自己的範圍可查，所以保留區域取保守的範圍：在第一行譜最後一個小節的右端，和標記一樣寬（`geometry.ts` 的 `MARK_WIDTH`），從第一行譜的上緣到最上面那個譜表的第一條線。伸進這個區域的疊層，伸進去的部分切掉；整個在裡面的移到它下方（`apps/web/src/overlay.ts` 的 `clearOf`）；記號的框相同（`markBoxesOf`）。例如游標停在那個小節第一條弦的最後一個位置時，上緣會伸進去一點，那一截被切掉。
+  - **補充**（#19）：伸進這個區域的疊層，伸進去的部分切掉；整個在裡面的移到它下方（`apps/web/src/overlay.ts` 的 `clearOf`）。記號的框不切掉墨水，繞著它走（2.2）。
+  - alphaTab 把標記放在那一行譜所有的墨水上面，所以記號的墨水從不和它重疊，只有斜線與弧線的外框會；不需要為它調整排版。
   - **補充**（#19）：疊層層裡每個保留區域放一個看不見、不接收滑鼠的 `<rect data-reserved>`，e2e 從 DOM 讀它，不必擴充 `__studioTest`。
 - e2e 在捲動位置 0 時，斷言所有疊層與 `reservedRects()` 不相交；包含編輯視圖、Read view、窄螢幕、樂句預覽（[`testing.md`](testing.md)）。
 - 標記沒有自己的 DOM 元素，它和譜線畫在同一條 path 裡（`spike-report.md:54`），所以只能這樣斷言；目視確認仍是人工項目。

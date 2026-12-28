@@ -109,24 +109,26 @@ test("the panel sets the time signature of the bars selected, which stay so, and
   const read = () => json().bars.map(({ timeSig, tempo }) => `${timeSig.numerator}/${timeSig.denominator} ${tempo ?? "-"}`);
   type("Ctrl+Shift+→");
   expect(session.setTimeSig({ numerator: 3, denominator: 4 })).toBe(true);
-  expect(read()).toEqual(["3/4 -", "3/4 -", "4/4 -"]);
+  // As many as their music needs.
+  expect(read()).toEqual(["3/4 -", "3/4 -", "3/4 -", "4/4 -"]);
+  expect(selected()).toBe("bars 0 – 2");
   expect(session.setTempo(96)).toBe(true);
-  expect(read()).toEqual(["3/4 -", "3/4 96", "4/4 -"]);
-  expect(selected()).toBe("bars 0 – 1");
+  expect(read()).toEqual(["3/4 -", "3/4 96", "3/4 -", "4/4 -"]);
   expect(session.setTempo(1000)).toBe(false);
   expect(session.setTimeSig({ numerator: 3, denominator: 5 } as never)).toBe(false);
   undoEach(session, read, [
-    ["3/4 -", "3/4 -", "4/4 -"],
+    ["3/4 -", "3/4 -", "3/4 -", "4/4 -"],
     ["4/4 -", "4/4 -", "4/4 -"],
   ]);
 });
 
-test("a shorter time signature takes no note away, and the cursor stays on its own", () => {
+test("another time signature takes no note away, and the cursor goes along with its own", () => {
   const { session, type, place, shown } = member({ given: "s1=1/4 s1=2/4 s1=3/4 s1=4/4" });
   type("End");
   session.setTimeSig({ numerator: 2, denominator: 4 });
-  // The bar is longer than it may be now: a flag's matter (docs/spec/flags.md), not a loss.
-  expect(shown()).toBe("s1=1/4 s1=2/4 s1=3/4 s1=4/4 | ");
+  expect(shown()).toBe("s1=1/4 s1=2/4 | s1=3/4 s1=4/4 |  | ");
+  expect(place()).toBe("1:1/4 @1");
+  type("Ctrl+Z");
   expect(place()).toBe("0:3/4 @1");
 });
 
