@@ -237,6 +237,10 @@ const end = ref<HTMLElement>();
 function focusScore(): void {
   afterPopup(() => scroller.value?.focus({ preventScroll: true }));
 }
+/** The keyboard on the score as it opens, but not from the search in the header, which is there before: what is typed on in it would go into the score. */
+function focusOpened(): void {
+  if (document.activeElement?.closest("[role=search]") == null) focusScore();
+}
 const score = shallowRef<ScoreJSON | null>(null);
 /** The parts of the score, to choose from. */
 const parts = computed(() => score.value?.parts ?? []);
@@ -869,7 +873,7 @@ function startEditing(json: ScoreJSON): void {
   // The first drawing may be laid out already: the cursor it starts with is drawn now.
   placeCursor();
   // The score has the keyboard from the start.
-  scroller.value?.focus();
+  focusOpened();
 }
 
 function start(): void {
@@ -887,7 +891,7 @@ function start(): void {
     session.onHint(tellHint);
   }
   // Space plays and pauses in the Read view too.
-  focusScore();
+  focusOpened();
 }
 
 /** The keys that are the page's own, wherever in it they are pressed. */
@@ -1218,7 +1222,7 @@ onBeforeUnmount(() => {
 <template>
   <NotFoundView v-if="notFound" />
   <template v-else>
-    <AppHeader />
+    <AppHeader search />
     <main class="score" :data-view="view" :data-layout="view && (narrow ? 'narrow' : 'wide')" :data-input-mode="editing ? input.mode : undefined" @keydown="onPageKey($event, false)">
       <header>
         <!-- Which score, and who is on it: the score's own line. -->
