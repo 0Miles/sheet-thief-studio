@@ -227,7 +227,7 @@ function updateOverlay(): void {
   reserved.value = engine.renderer.reservedRects();
   placeCursor();
   updatePreview();
-  showPlayback(engine.player.position.tick);
+  showPlayback(engine.player.heard.tick);
 }
 
 /** A button of the toolbar did its work: the phrase has the keyboard again. */

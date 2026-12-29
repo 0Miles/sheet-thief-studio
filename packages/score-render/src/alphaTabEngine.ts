@@ -6,10 +6,11 @@ import { channelMixOf, NEUTRAL_MIX, type PartMix } from "./channels";
 import { barRangeRects, cursorRect, hitAt, noteHeads, type PartShape, playbackRect, selectionRects, type StaffMetrics } from "./geometry";
 import { type InkMessage, inkOf, type LaidOut, type SystemInk } from "./ink";
 import { type DrawnMarks, drawnMarks, type DrawnSystem } from "./marks";
+import { outputLatencyOf } from "./outputLatency";
 import { playerUsable } from "./playerState";
 import { type Projection, projectScore, replaceBars, ticksInto } from "./projection";
-import { barAtTick, placeAtTick, tickAtPlace } from "./ticks";
-import type { Hit, HitOptions, NoteHead, PlayedBar, PlayerPosition, PlayerSettings, PlayerState, PlayRange, Rect, RenderedEvent, RenderTimings, ScoreColors, ScorePlayer, ScoreRenderer, Unsubscribe } from "./types";
+import { barAtTick, millisecondsAtTick, placeAtTick, tickAtMilliseconds, tickAtPlace } from "./ticks";
+import type { Hit, HitOptions, NoteHead, PlayedBar, PlayerPosition, PlayerSettings, PlayerState, PlayPlace, PlayRange, Rect, RenderedEvent, RenderTimings, ScoreColors, ScorePlayer, ScoreRenderer, Unsubscribe } from "./types";
 
 export interface EngineOptions {
   /** Where the music font is served from, with a trailing slash. */
@@ -21,8 +22,9 @@ export interface EngineOptions {
   /**
    * A click on the score moves playback there (the Read view). Off, the default, a click is the
    * page's alone: in the edit views it only moves the cursor (docs/spec/views.md, section 2).
+   * A function is told the tick instead, and the page decides (docs/spec/playback.md, section 8).
    */
-  seekOnClick?: boolean;
+  seekOnClick?: boolean | ((tick: number) => void);
   /** Lay out and draw in a web worker (the default) or on the page's own thread. */
   useWorkers?: boolean;
   scale?: number;
@@ -265,10 +267,7 @@ function familyOf(face: FontFace): string {
 type Missing = "font" | "layout" | "synth";
 
 /** A place in the music by bar id (`placeAtTick`), and the tick lookup it was found in. */
-interface Place {
-  barId: string;
-  pass: number;
-  offset: number;
+interface Place extends PlayPlace {
   cache: alphaTab.midi.MidiTickLookup;
 }
 
@@ -313,10 +312,17 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   private marksTold = new Listeners<void>();
   private states = new Listeners<PlayerState>();
   private positions = new Listeners<PlayerPosition>();
+  private hearings = new Listeners<PlayerPosition>();
   private finished = new Listeners<void>();
   private playerState: PlayerState = "loading";
   private playerIsReady = false;
   private lastPosition: PlayerPosition = NO_POSITION;
+  /** The last position heard, while later ones are still on their way out; null when `position` is heard. */
+  private late: PlayerPosition | null = null;
+  /** How many positions alphaTab reported, and the last of them that was heard, or is not waited for any more. */
+  private reported = 0;
+  private heardUpTo = 0;
+  private readonly outputLatency = outputLatencyOf(() => this.api.player);
   /**
    * What the member asked for last: to play, or not. alphaTab's own state (`api.playerState`)
    * comes from its worker, after the fact: a pause just asked for is not in it yet.
@@ -427,7 +433,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
       settings.player.scrollMode = alphaTab.ScrollMode.Off; // the page decides what scrolls
       // The page draws where playback is (`boundsAtTick`), clear of the reserved areas.
       settings.player.enableCursor = false;
-      settings.player.enableSeekToClick = options.seekOnClick ?? false;
+      settings.player.enableSeekToClick = Boolean(options.seekOnClick);
       // A loop comes from the member's selection, never from dragging over the score.
       settings.player.enablePlaybackRangeSelection = false;
       if (options.scrollElement) settings.player.scrollElement = options.scrollElement;
@@ -512,7 +518,9 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
       // back: playback has not left the loop.
       const loop = this.loop;
       const tick = loop && event.currentTick >= loop.endTick ? Math.max(loop.endTick - 1, loop.startTick) : event.currentTick;
+      const before = this.lastPosition;
       this.lastPosition = { tick, endTick: event.endTick, milliseconds: event.currentTime, endMilliseconds: event.endTime };
+      this.hearLater(this.lastPosition, before);
       this.positions.emit(this.lastPosition);
     }));
     api.midiLoaded.on(live(() => {
@@ -532,10 +540,13 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     // back online; alphaTab itself never asks again (docs/spec/playback.md, 4.1).
     if (this.hasPlayer) api.player?.soundFontLoadFailed.on(live(() => this.soundFontFailed()));
     // alphaTab seeks on a click only with its own cursor, which is off: the engine does it.
-    if (options.seekOnClick) {
+    const { seekOnClick } = options;
+    if (seekOnClick) {
+      const go = typeof seekOnClick === "function" ? seekOnClick : (tick: number) => this.seek(tick);
       api.beatMouseUp.on(
         live((beat) => {
-          if (beat) this.seekToBeat(beat);
+          const tick = beat && this.tickOfBeat(beat);
+          if (tick !== null) go(tick);
         }),
       );
     }
@@ -763,7 +774,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     window.removeEventListener("online", this.onOnline);
     this.stopWatching();
     // What alphaTab's workers report after this is told to no one.
-    for (const listeners of [this.rendered, this.painted, this.marksTold, this.states, this.positions, this.finished, this.drawFailures, this.startsOver]) listeners.clear();
+    for (const listeners of [this.rendered, this.painted, this.marksTold, this.states, this.positions, this.hearings, this.finished, this.drawFailures, this.startsOver]) listeners.clear();
     this.api.destroy();
   }
 
@@ -807,6 +818,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     if (!this.soundStale) return;
     this.soundStale = false;
     if (previous === null) this.resumeAt = this.placeOf(this.currentTick(), this.projection);
+    this.catchUp();
     this.reload.loads += 1;
     this.api.loadMidiForScore();
   }
@@ -856,6 +868,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     this.sentTo = null;
     this.resumeAt = null;
     this.lastPosition = NO_POSITION;
+    this.catchUp();
     this.stopWatching();
     this.startsOver.emit();
     // Destroyed by the page as it was told.
@@ -904,6 +917,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     this.resumeAt = null;
     this.sentTo = { tick: start, at: performance.now() };
     this.lastPosition = { ...this.lastPosition, tick: start };
+    this.catchUp();
     this.api.stop();
     if (this.reload) this.setState("paused");
   }
@@ -920,6 +934,10 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     return tick === null ? this.lastPosition : { ...this.lastPosition, tick };
   }
 
+  get heard(): PlayerPosition {
+    return this.late ?? this.position;
+  }
+
   seek(tick: number): void {
     if (!this.hasPlayer) return;
     // Within the loop, when there is one, as alphaTab keeps it: outside it, to its nearer end.
@@ -932,12 +950,13 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     this.api.tickPosition = within;
   }
 
-  /** Send playback to where a beat starts, the first time its bar is played (as alphaTab's own seek on a click). */
-  private seekToBeat(beat: alphaTab.model.Beat): void {
+  /**
+   * Where a beat starts, the first time its bar is played (as alphaTab's own seek on a click). With a
+   * loop, a click outside it goes to its nearer end (`seek`).
+   */
+  private tickOfBeat(beat: alphaTab.model.Beat): number | null {
     const cache = this.api.tickCache;
-    if (cache === null) return;
-    // Within the loop, when there is one: a click outside it goes to its nearer end (`seek`).
-    this.seek(cache.getMasterBarStart(beat.voice.bar.masterBar) + this.beatTicks(cache, beat).startTick);
+    return cache && cache.getMasterBarStart(beat.voice.bar.masterBar) + this.beatTicks(cache, beat).startTick;
   }
 
   /** Where a beat is played in its bar, as the sound has it; a beat changed since the sound was made, as the model has it. */
@@ -959,6 +978,25 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     const played = cache && barAtTick(cache, tick);
     const barId = played && this.projection?.barIds[played.index];
     return played && barId ? { barId, index: played.index } : null;
+  }
+
+  placeAt(tick: number): PlayPlace | null {
+    const place = this.placeOf(tick, this.projection);
+    return place && { barId: place.barId, pass: place.pass, offset: place.offset };
+  }
+
+  tickAt(place: PlayPlace): number | null {
+    return this.tickOfPlace(place);
+  }
+
+  timeAt(tick: number): number | null {
+    const cache = this.api.tickCache;
+    return cache && millisecondsAtTick(cache, tick);
+  }
+
+  tickAtTime(milliseconds: number): number | null {
+    const cache = this.api.tickCache;
+    return cache && tickAtMilliseconds(cache, milliseconds);
   }
 
   loopOf(selection: Selection): PlayRange | null {
@@ -1033,6 +1071,10 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     return this.positions.add(listener);
   }
 
+  onHeard(listener: (position: PlayerPosition) => void): Unsubscribe {
+    return this.hearings.add(listener);
+  }
+
   onFinished(listener: () => void): Unsubscribe {
     return this.finished.add(listener);
   }
@@ -1091,6 +1133,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
       if (this.reload === null) this.resumeAt = this.placeOf(this.currentTick(), previous);
       this.reload ??= { loads: 0, done: () => {} };
       this.reload.loads += 1;
+      this.catchUp();
     }
     this.api.renderScore(projection.score, this.trackIndexes(projection), hints);
   }
@@ -1191,7 +1234,7 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   }
 
   /** The tick of a place in the music, in the sound in place now; null for a bar it does not have. */
-  private tickOfPlace(place: Place): number | null {
+  private tickOfPlace(place: PlayPlace): number | null {
     const cache = this.api.tickCache;
     const index = this.projection?.barIndex.get(place.barId);
     return cache === null || index === undefined ? null : tickAtPlace(cache, { index, pass: place.pass, offset: place.offset });
@@ -1280,7 +1323,38 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
     // Destroyed, the engine tells the page nothing more (alphaTab's worker may still report).
     if (this.destroyed || state === this.playerState) return;
     this.playerState = state;
+    // Paused, playback is shown where it goes on from, though what was given out last still sounds.
+    // Told before the state is: as with no latency, the page follows it there, playing as far as it knows.
+    if (state !== "playing" && this.late !== null) {
+      this.catchUp();
+      this.hearings.emit(this.position);
+    }
     this.states.emit(state);
+  }
+
+  /** alphaTab reported a position: it is heard once the sound is out; `before` until then. Each waits by itself, so that a loop, a seek or another tempo is seen as it is heard. */
+  private hearLater(position: PlayerPosition, before: PlayerPosition): void {
+    const latency = this.playerState === "playing" ? this.outputLatency() : 0;
+    if (latency === 0) {
+      this.catchUp();
+      this.hearings.emit(position);
+      return;
+    }
+    this.late ??= before;
+    const at = ++this.reported;
+    setTimeout(() => {
+      // Later ones were heard already (the latency got shorter), or it is of a sound that is gone.
+      if (at <= this.heardUpTo) return;
+      this.heardUpTo = at;
+      this.late = position;
+      this.hearings.emit(position);
+    }, latency);
+  }
+
+  /** `position` is what is heard from now on: nothing on its way out is waited for. */
+  private catchUp(): void {
+    this.heardUpTo = this.reported;
+    this.late = null;
   }
 
   /** Where playback is, as the engine knows it: where it was sent, until alphaTab reports from there. */

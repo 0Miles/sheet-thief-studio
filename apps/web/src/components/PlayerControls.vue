@@ -17,10 +17,12 @@ const props = defineProps<{
   stopped: boolean;
   /** The bar playback is in, counted from 1; null when none is shown. */
   bar: number | null;
+  /** Playback is not this tab's to move: it plays along with others (docs/spec/playback.md, section 8). */
+  following?: boolean;
 }>();
 const emit = defineEmits<{ toggle: []; stop: []; retry: [] }>();
 const text = strings.score.player;
-const usable = computed(() => playerUsable(props.state));
+const usable = computed(() => playerUsable(props.state) && !props.following);
 const failed = computed(() => props.state === "failed");
 const label = computed(() => (failed.value ? text.retry : props.state === "playing" ? text.pause : text.play));
 </script>

@@ -1,6 +1,7 @@
 // Each member's own display options (docs/spec/views.md, sections 6 and 7): the parts shown and
-// the zoom of a score, the same in the three views, and the one part the narrow Read view shows.
-// They live in this browser only (localStorage), one entry per score.
+// the zoom of a score, the same in the three views, and the parts the narrow Read view shows.
+// They live in this browser only (localStorage), one entry per score. Whether a member chose the
+// Read view is each tab's own (sessionStorage).
 import { readStored, writeStored } from "./storage";
 
 /** The zooms offered, 1 being the score's own size. */
@@ -15,6 +16,7 @@ export interface DisplayOptions {
 /** Where a score's options are stored; the measure suite stores them there before opening it (e2e/measure/editView.ts). */
 export const displayKey = (scoreId: string) => `studio.display.${scoreId}`;
 const narrowKey = (scoreId: string) => `studio.narrowPart.${scoreId}`;
+const viewKey = (scoreId: string) => `studio.view.${scoreId}`;
 
 export function loadDisplay(scoreId: string): DisplayOptions {
   const stored = readStored(displayKey(scoreId)) as Partial<Record<keyof DisplayOptions, unknown>> | null;
@@ -33,12 +35,40 @@ export function shownParts(partIds: readonly string[], hidden: readonly string[]
   return shown.length > 0 ? shown : [...partIds];
 }
 
-/** The part the narrow Read view shows: the one chosen last for this score, while it is still there; else the first. */
-export function loadNarrowPart(scoreId: string, partIds: readonly string[]): string | null {
-  const stored = readStored(narrowKey(scoreId));
-  return typeof stored === "string" && partIds.includes(stored) ? stored : (partIds[0] ?? null);
+/** The parts to hide for these to be shown: the others of the score, and those hidden before that it does not have now (an undo may bring them back). */
+export function hiddenBut(partIds: readonly string[], shown: readonly string[], hidden: readonly string[]): string[] {
+  return [...hidden.filter((id) => !partIds.includes(id)), ...partIds.filter((id) => !shown.includes(id))];
 }
 
-export function saveNarrowPart(scoreId: string, partId: string): void {
-  writeStored(narrowKey(scoreId), partId);
+/**
+ * The parts the narrow Read view shows, in the score's order: those chosen last for this score, as
+ * far as they are still there; else the first. One id alone is what a page of before stored.
+ */
+export function loadNarrowParts(scoreId: string, partIds: readonly string[]): string[] {
+  const stored = readStored(narrowKey(scoreId));
+  const chosen: unknown[] = Array.isArray(stored) ? stored : [stored];
+  const shown = partIds.filter((id) => chosen.includes(id));
+  return shown.length > 0 ? shown : partIds.slice(0, 1);
+}
+
+export function saveNarrowParts(scoreId: string, partIds: readonly string[]): void {
+  writeStored(narrowKey(scoreId), partIds);
+}
+
+/** The member chose the Read view for this score in this tab (docs/spec/views.md, section 1): kept through a reload. */
+export function loadViewing(scoreId: string): boolean {
+  try {
+    return sessionStorage.getItem(viewKey(scoreId)) === "read";
+  } catch {
+    return false;
+  }
+}
+
+export function saveViewing(scoreId: string, viewing: boolean): void {
+  try {
+    if (viewing) sessionStorage.setItem(viewKey(scoreId), "read");
+    else sessionStorage.removeItem(viewKey(scoreId));
+  } catch {
+    // Storage blocked or full: the choice holds for this page only.
+  }
 }

@@ -10,6 +10,7 @@ import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
 
 import type { Closing, ReadOnlyReason } from "../access";
+import { loadViewing, saveViewing } from "../display";
 import type { RestoreTarget } from "../restore";
 import { strings } from "../strings";
 import { useSessionStore } from "../stores/session";
@@ -27,6 +28,15 @@ const opened = ref(0);
 const notice = ref<string | undefined>();
 /** Why the score opened anew is read-only from the start: it was locked on this page (`lockReadOnly`). */
 const readOnly = ref<ReadOnlyReason | undefined>();
+/** The member chose to only look and listen here (docs/spec/views.md, section 1); a guest never does anything else. */
+const viewing = ref(props.id !== undefined && loadViewing(props.id));
+// Another score on the same page (found with the search in its header).
+watch(
+  () => props.id,
+  (id) => {
+    viewing.value = id !== undefined && loadViewing(id);
+  },
+);
 const removed = ref(false);
 /** The score open now: the ScoreView of this time it was opened. */
 const scoreView = shallowRef<InstanceType<typeof ScoreView> | null>(null);
@@ -69,6 +79,12 @@ async function onClosed(closing: Closing): Promise<void> {
     notice.value = closing.notice;
     readOnly.value = closing.readOnly;
     opened.value += 1;
+  } else if (closing.kind === "viewing") {
+    viewing.value = closing.viewing;
+    if (props.id !== undefined) saveViewing(props.id, closing.viewing);
+    notice.value = undefined;
+    readOnly.value = closing.readOnly;
+    opened.value += 1;
   } else if (closing.kind === "removed") {
     removed.value = true;
   } else {
@@ -82,7 +98,7 @@ async function onClosed(closing: Closing): Promise<void> {
   <NotFoundView v-if="removed" :notice="strings.score.removed" />
   <template v-else>
     <div :class="{ 'score-page__behind': aside }" :inert="aside || undefined" :aria-hidden="aside || undefined">
-      <ScoreView :key="`${id ?? token}:${opened}`" ref="scoreView" :id="id" :token="token" :notice="notice" :read-only="readOnly" @closed="onClosed" @stopped="onStopped" />
+      <ScoreView :key="`${id ?? token}:${opened}`" ref="scoreView" :id="id" :token="token" :notice="notice" :read-only="readOnly" :viewing="viewing" @closed="onClosed" @stopped="onStopped" />
     </div>
     <RouterView v-slot="{ Component }">
       <!-- The score's own child route draws nothing: the score above is the page. -->

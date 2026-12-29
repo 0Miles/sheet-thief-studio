@@ -196,7 +196,7 @@ test("scrolled to the top, no flag box and no flag mark covers a reserved area, 
   await expect(reader.locator("[data-reserved]")).not.toHaveCount(0);
   await clearOfReserved(reader, "the Read view");
 
-  // A phone shows one part at a time: the score's only one, more than 10 bars, so the mark is drawn.
+  // A phone shows the first part unless told more: the score's only one, more than 10 bars, so the mark is drawn.
   const phone = await loggedIn(browser, ADMIN, PHONE);
   const phoneErrors = pageErrors(phone);
   await phone.goto(`/scores/${id}`);

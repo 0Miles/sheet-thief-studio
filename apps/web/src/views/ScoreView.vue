@@ -5,18 +5,21 @@
 // changing anything (docs/spec/views.md, sections 1-4); both play from the cursor's bar and keep
 // playback on screen (docs/spec/playback.md, section 4). Anyone else, guests included, gets the
 // Read view (section 5): no cursor, a click sends playback there, and playback is always kept on
-// screen; narrower than 768 px it shows one part at a time, its player at the bottom (section 7).
+// screen; narrower than 768 px it shows one part unless told more, its player at the bottom
+// (section 7). A member who could type may choose it (`viewing`), and play along with others there
+// (docs/spec/playback.md, section 8).
 // The parts shown and the zoom are each member's own (section 6). Anyone who is not a member, and
 // a link that opens nothing, gets the 404 page.
 // Offline, the page keeps going, Yjs merging what was typed once it is back; a reconnection that
 // finds the member's rights changed closes the score, for ScorePage to open it anew or leave it
 // (docs/spec/collab.md, section 7). A score nobody may change here opens read-only (access.ts).
 import { HocuspocusProvider } from "@hocuspocus/provider";
+import EyeIcon from "@master/icons-vue/native/16/soft/eye";
 import HistoryIcon from "@master/icons-vue/native/16/soft/history";
 import PencilIcon from "@master/icons-vue/native/16/soft/pencil";
 import SettingsIcon from "@master/icons-vue/native/16/soft/settings";
 import XIcon from "@master/icons-vue/native/16/soft/x";
-import { AppConfirmDialog, AppSelectField } from "@karyl-chan/ui";
+import { AppConfirmDialog } from "@karyl-chan/ui";
 import { type ClosedNotice, type CollabTicket, type PhraseSummary, type Role, scoreDetails } from "@studio/contracts";
 import { createEditorSession, decideView, type EditorSession, type SessionHint, textEntryEffectOf, type View } from "@studio/score-editor";
 import {
@@ -66,6 +69,7 @@ import LyricEntry from "../components/LyricEntry.vue";
 import MixerControls from "../components/MixerControls.vue";
 import NoteToolbar from "../components/NoteToolbar.vue";
 import PalettePanel from "../components/PalettePanel.vue";
+import PartChooser from "../components/PartChooser.vue";
 import PartPanel from "../components/PartPanel.vue";
 import PhraseSidebar from "../components/PhraseSidebar.vue";
 import PlayerControls from "../components/PlayerControls.vue";
@@ -73,16 +77,17 @@ import PropertiesPanel from "../components/PropertiesPanel.vue";
 import SavePhraseDialog from "../components/SavePhraseDialog.vue";
 import ScoreCursor from "../components/ScoreCursor.vue";
 import TitleEditor from "../components/TitleEditor.vue";
+import TogetherControls from "../components/TogetherControls.vue";
 import { canType, isNarrow, keyPlatform } from "../device";
 import { drawFailure } from "../drawFailure";
 import { drawnScore } from "../drawnScore";
-import { type DisplayOptions, loadDisplay, loadNarrowPart, saveDisplay, saveNarrowPart, shownParts } from "../display";
+import { type DisplayOptions, hiddenBut, loadDisplay, loadNarrowParts, saveDisplay, saveNarrowParts, shownParts } from "../display";
 import { useEditorOverlay } from "../editorOverlay";
 import { useEditorPanels } from "../editorPanels";
 import { pageKeys, useEditorState, useToolFocus } from "../editorState";
 import { type ExportFormat, exportedFile, saveFile } from "../exportFile";
 import { measureEditView } from "../measureHook";
-import { lockWhenReadOnly, stopWhenClosed } from "../notices";
+import { lockWhenReadOnly, noticeOf, stopWhenClosed } from "../notices";
 import { partMix, type PlaybackOptions, saveMix, savePlayback, type ScoreMix, startPlayback } from "../mixer";
 import { type DropSpot, dropSpotOf, phraseContents } from "../phraseSidebar";
 import { barsOfPart, FLAG_STROKE, flagMarksOf, type FlagMark, STRUCTURE_STROKE } from "../overlay";
@@ -99,6 +104,7 @@ import type { RestoreTarget } from "../restore";
 import { followTheme, scoreFontOf } from "../scoreColors";
 import { useScorePlayback } from "../scorePlayback";
 import { useScorePointer } from "../scorePointer";
+import { useSharedPlayback } from "../sharedPlayback";
 import { exposeForTests } from "../testHook";
 import NotFoundView from "./NotFoundView.vue";
 import { fontDirectory, soundFontUrl } from "../served";
@@ -106,9 +112,9 @@ import { fontDirectory, soundFontUrl } from "../served";
 /**
  * One of the two: a member's score id, or a guest's link token; and what to say first, when the
  * score was opened anew. `readOnly`: why it opens read-only from the start, locked on this page
- * before it was opened anew.
+ * before it was opened anew. `viewing`: the member chose the Read view.
  */
-const props = defineProps<{ id?: string; token?: string; notice?: string; readOnly?: ReadOnlyReason }>();
+const props = defineProps<{ id?: string; token?: string; notice?: string; readOnly?: ReadOnlyReason; viewing?: boolean }>();
 /** `closed`: the score is to be opened anew, or left; `stopped`: the server closed the connection for good, the page saying why. */
 const emit = defineEmits<{ closed: [closing: Closing]; stopped: [] }>();
 const text = strings.score;
@@ -215,12 +221,12 @@ const view = ref<View | null>(null);
 /** One of the two edit views: the cursor and the keys of the score are there. */
 const editing = computed(() => view.value === "editable" || view.value === "readOnlyEdit");
 const reading = computed(() => view.value === "read");
-/** The Read view of a window narrower than 768 px: one part at a time, the player at the bottom. */
+/** The Read view of a window narrower than 768 px: the first part unless told more, the player at the bottom. */
 const narrow = computed(() => reading.value && isNarrow());
 /** The member's own display options of this score, as stored in this browser. */
 const display = ref<DisplayOptions>({ hidden: [], scale: 1 });
-/** The one part the narrow Read view shows; null until the score is there. */
-const narrowPart = ref<string | null>(null);
+/** The parts the narrow Read view shows; none until the score is there. */
+const narrowParts = ref<string[]>([]);
 /** The score's id, once it is opened (a guest's page learns it from the link): its display options are stored under it. */
 let scoreId = "";
 /** The parts the renderer was asked to show, in the score's order (`data-parts`, for the e2e tests). */
@@ -361,6 +367,44 @@ const mix = shallowRef<ScoreMix>({ parts: new Map(), speed: 1 });
 const behind = ref(false);
 /** When the sound is made again after a change of content (docs/spec/playback.md, section 3). */
 let sound: SoundUpdates | undefined;
+/** Playing along with the others on the score, in the Read view (docs/spec/playback.md, section 8). */
+const together = useSharedPlayback({
+  send: (message) => provider?.sendStateless(JSON.stringify(message)),
+  isMember: !isGuest,
+  own: () => ({ speed: mix.value.speed, countIn: playback.value.countIn }),
+});
+const { playback: sharedPlayback, joined: playsAlong, canControl } = together;
+/** It can be joined, or started by a member. */
+const canJoin = computed(() => shownSync.value !== "offline" && (sharedPlayback.value !== null || !isGuest));
+/** The mix as the mixer shows it: playing along, at everyone's speed. */
+const shownMix = computed<ScoreMix>(() => (playsAlong.value && sharedPlayback.value ? { ...mix.value, speed: sharedPlayback.value.speed } : mix.value));
+
+/** Playing along, a change of the score is heard at once: a tab that kept its old sound would be elsewhere in the music. */
+const soundMode = () => (playsAlong.value ? "a" : playback.value.whilePlaying);
+watch(playsAlong, () => sound?.setMode(soundMode()));
+
+/** Play along: tell everyone's playback what the member asked for, or the member why not. */
+function askEveryone(ask: () => void): void {
+  if (canControl.value) ask();
+  else say(isGuest ? text.together.guestCannot : text.together.offline);
+}
+
+/** Play or pause, by the button or the key: everyone's playback, playing along. */
+function onPlayPause(): void {
+  if (playsAlong.value) askEveryone(together.toggle);
+  else togglePlay();
+}
+
+function onStop(): void {
+  if (playsAlong.value) askEveryone(together.stop);
+  else stop();
+}
+
+/** A click on the Read view, at a tick of the sound. */
+function onSeek(tick: number): void {
+  if (playsAlong.value) askEveryone(() => together.seek(tick));
+  else engine?.player.seek(tick);
+}
 
 const doc = new Y.Doc();
 /** What this tab wrote that the server may not have: said when the score is opened anew without it. */
@@ -383,6 +427,7 @@ const hideFromTests = exposeForTests({
   cursor: () => session?.cursor ?? null,
   flags: () => flags.value,
   player: () => engine?.player.settings() ?? null,
+  tick: () => engine?.player.position.tick ?? null,
   writeMeta: (field, json) => metaOf(doc).set(field, JSON.parse(json)),
 });
 const measurement = measureEditView({
@@ -468,6 +513,11 @@ function onPartMix(partId: string, change: Partial<PartMix>): void {
 }
 
 function onSpeed(speed: number): void {
+  // Everyone's, playing along: the member's own is kept for after it.
+  if (playsAlong.value) {
+    askEveryone(() => together.setSpeed(speed));
+    return;
+  }
   mix.value = { ...mix.value, speed };
   saveMix(scoreId, mix.value);
   engine?.player.setSpeed(speed);
@@ -477,8 +527,9 @@ function onPlayback(change: Partial<PlaybackOptions>): void {
   playback.value = { ...playback.value, ...change };
   savePlayback(playback.value);
   if (change.metronome !== undefined) engine?.player.setMetronome(change.metronome);
-  if (change.countIn !== undefined) engine?.player.setCountIn(change.countIn);
-  if (change.whilePlaying !== undefined) sound?.setMode(change.whilePlaying);
+  // A count-in would part this tab from those it plays along with: from when it plays alone.
+  if (change.countIn !== undefined && !playsAlong.value) engine?.player.setCountIn(change.countIn);
+  if (change.whilePlaying !== undefined) sound?.setMode(soundMode());
 }
 
 /** What the properties panel shows of the cursor's bar, or of the bars selected; null while it is closed. */
@@ -711,7 +762,7 @@ function updateOverlay(): void {
   readMark.place();
   updatePreview();
   placePeers();
-  showPlayback(engine.player.position.tick);
+  showPlayback(engine.player.heard.tick);
 }
 
 /** A button of the toolbar did its work: the score has the keyboard again. */
@@ -746,7 +797,7 @@ function draw(change: ScoreChange): void {
   forgetStaleStop();
   if (change.kind === "structure") {
     // A new set of bars or parts is a new model for the engine, which makes its sound itself.
-    if (narrow.value) keepNarrowPart(json);
+    if (narrow.value) keepNarrowParts(json);
     shown.value = partsToShow(json);
     engine.renderer.setScore(json, shown.value);
     sound?.remade();
@@ -765,16 +816,16 @@ function firstCursor(json: ScoreJSON, partId: string | undefined, barId = json.b
   return part && barId ? cursorAt(doc, part.id, barId) : null;
 }
 
-/** The narrow Read view's one part, as long as the score has it; else the one chosen last here, or the first. */
-function keepNarrowPart(json: ScoreJSON): void {
+/** The narrow Read view's parts, as far as the score has them; with none left, those chosen last here, or the first. */
+function keepNarrowParts(json: ScoreJSON): void {
   const ids = json.parts.map((part) => part.id);
-  if (narrowPart.value === null || !ids.includes(narrowPart.value)) narrowPart.value = loadNarrowPart(scoreId, ids);
+  const left = ids.filter((id) => narrowParts.value.includes(id));
+  narrowParts.value = left.length > 0 ? left : loadNarrowParts(scoreId, ids);
 }
 
-/** The parts to show: the narrow Read view's one part, or all but those the member hid. */
+/** The parts to show: those chosen in the narrow Read view, or all but those the member hid. */
 function partsToShow(json: ScoreJSON): string[] {
-  if (!narrow.value) return shownParts(json.parts.map((part) => part.id), display.value.hidden);
-  return narrowPart.value === null ? [] : [narrowPart.value];
+  return narrow.value ? narrowParts.value : shownParts(json.parts.map((part) => part.id), display.value.hidden);
 }
 
 /** Show the parts the options say now, if they are not those shown already. */
@@ -797,11 +848,16 @@ function saveOptions(): void {
   saveDisplay(scoreId, display.value);
 }
 
-function onHide(partId: string, hidden: boolean): void {
+/** The member chose the parts to show, for themselves: kept for the next time this score is opened here. */
+function onShowParts(partIds: string[]): void {
   onToolbar(() => {
-    const rest = display.value.hidden.filter((id) => id !== partId);
-    display.value = { ...display.value, hidden: hidden ? [...rest, partId] : rest };
-    saveOptions();
+    if (narrow.value) {
+      narrowParts.value = partIds;
+      saveNarrowParts(scoreId, partIds);
+    } else {
+      display.value = { ...display.value, hidden: hiddenBut(parts.value.map((part) => part.id), partIds, display.value.hidden) };
+      saveOptions();
+    }
     showChosenParts();
   });
 }
@@ -812,14 +868,6 @@ function onScale(scale: number): void {
     saveOptions();
     engine?.renderer.setScale(scale);
   });
-}
-
-/** The narrow Read view's part switcher: the part chosen is the one shown, now and the next time this score is opened here. */
-function onNarrowPart(partId: string | null): void {
-  if (partId === null) return;
-  narrowPart.value = partId;
-  saveNarrowPart(scoreId, partId);
-  showChosenParts();
 }
 
 /** The cursor moved off the flag it was taken to, or the flag was fixed: its words go. */
@@ -886,7 +934,8 @@ function start(): void {
   }
   // The Read view of an Owner or an Editor (a device that cannot be typed on): a session with no
   // cursor, for a version restored here to be undone and done again by key (docs/spec/collab.md, 8.5).
-  if (mayChange() && readOnlyBecause === null) {
+  // Not in the view mode a member chose, which changes nothing: they leave it to do that.
+  if (mayChange() && readOnlyBecause === null && !viewOnly()) {
     session = createEditorSession(doc, { platform: keyPlatform(), cursorless: true });
     session.onHint(tellHint);
   }
@@ -894,9 +943,14 @@ function start(): void {
   focusOpened();
 }
 
+/** The member chose the Read view where they could type, and may leave it. */
+function viewOnly(): boolean {
+  return props.viewing && canType();
+}
+
 /** The keys that are the page's own, wherever in it they are pressed. */
 const onPageKey = pageKeys(keyPlatform(), () => cursorKind.value, {
-  playPause: togglePlay,
+  playPause: onPlayPause,
   nextFlag: goToNextFlag,
   properties: toggleProperties,
   palette: togglePalette,
@@ -906,7 +960,7 @@ const onPageKey = pageKeys(keyPlatform(), () => cursorKind.value, {
   phraseSidebar: () => toggleEditSide("phrases"),
 });
 
-/** A tap on the Read view, or a click: the engine sends playback there (`seekOnClick`). */
+/** A tap on the Read view, or a click: the engine tells where on the score it is (`onSeek`). */
 function onTap(event: MouseEvent): void {
   if (!reading.value || hasOwnKeys(event)) return;
   focusScore();
@@ -962,6 +1016,7 @@ function updateSync(): void {
   if (provider === undefined) return;
   if (isSynced()) {
     sync.value = "synced";
+    if (switching) switchViewing();
     ownChanges.synced();
   } else if (sync.value !== "offline") sync.value = "syncing";
 }
@@ -993,7 +1048,23 @@ function lockReadOnly(reason: ReadOnlyReason): void {
 function dropProvider(): void {
   const dropped = provider;
   provider = undefined;
+  together.disconnect();
   queueMicrotask(() => dropped?.destroy());
+}
+
+/** The member asked for the Read view, or out of it, while the server had yet to get what this tab wrote. */
+let switching = false;
+
+/**
+ * Into the Read view, or out of it, as the member asks (docs/spec/views.md, section 1): the score is
+ * opened anew, its document with it. Not before the server has all this tab wrote, which would
+ * be dropped; nor offline, where nothing could be opened: the member is told so.
+ */
+function switchViewing(): void {
+  const offline = shownSync.value === "offline";
+  switching = !offline && mayChange() && readOnlyBecause === null && !isSynced();
+  if (offline) say(text.viewMode.offline);
+  else if (!switching) close({ kind: "viewing", viewing: !props.viewing });
 }
 
 let closed = false;
@@ -1009,7 +1080,7 @@ function close(closing: Closing): void {
   peerMarks.value = [];
   dropProvider();
   // A score locked here is opened anew locked: the server's notice may come again only once it has synced.
-  emit("closed", closing.kind === "reopen" && readOnlyBecause !== null ? { ...closing, readOnly: readOnlyBecause } : closing);
+  emit("closed", (closing.kind === "reopen" || closing.kind === "viewing") && readOnlyBecause !== null ? { ...closing, readOnly: readOnlyBecause } : closing);
 }
 
 /**
@@ -1080,7 +1151,7 @@ onMounted(async () => {
     throw error;
   }
   if (host.value === undefined) return;
-  view.value = openedView(decideView({ role: opened.role, isGuest, canType: canType() }), readOnlyBecause);
+  view.value = openedView(decideView({ role: opened.role, isGuest, canType: canType(), viewing: props.viewing }), readOnlyBecause);
   scoreId = opened.scoreId;
   display.value = loadDisplay(scoreId);
   if (reading.value) stopped.value = false;
@@ -1090,7 +1161,7 @@ onMounted(async () => {
     fontDirectory: fontDirectory(),
     soundFont: soundFontUrl(),
     useWorkers: reading.value,
-    seekOnClick: reading.value,
+    seekOnClick: reading.value && onSeek,
     scale: display.value.scale,
     textFont: scoreFontOf(host.value),
   });
@@ -1100,13 +1171,14 @@ onMounted(async () => {
   mix.value = started.mix;
   playback.value = started.playback;
   // The sound of a change is in place: so are the ticks the loop is set in.
-  sound = soundUpdates(engine.player, playback.value.whilePlaying, updateLoop);
+  sound = soundUpdates(engine.player, soundMode(), updateLoop);
   sound.onBehind((now) => {
     behind.value = now;
   });
   watchDrawn(engine.renderer);
   watchDrawing(engine.renderer);
   attachPlayer(engine);
+  if (reading.value) together.attach(engine.player);
   // After the page's own listeners: a drawing is measured once the cursor is drawn on it.
   measurement.watch(engine);
   provider = new HocuspocusProvider({
@@ -1130,13 +1202,24 @@ onMounted(async () => {
       start();
       // After a reconnection: the others see this tab again now, not when its state is renewed.
       presenceLink?.reconnected();
+      if (reading.value) together.connect();
     },
     // The others' clocks go with their states, so that the ones the server sends again apply at once.
-    onClose: () => presenceLink?.disconnected(),
+    onClose: () => {
+      presenceLink?.disconnected();
+      together.disconnect();
+    },
+    onStateless: ({ payload }) => {
+      const heard = reading.value ? noticeOf(payload) : null;
+      if (heard !== null) together.hear(heard);
+    },
     onUnsyncedChanges: updateSync,
     onStatus: ({ status }) => {
-      if (status === "disconnected") sync.value = "offline";
-      else if (status === "connecting") sync.value = "syncing";
+      if (status === "disconnected") {
+        sync.value = "offline";
+        // Asked for before the connection went: not to come as a surprise once it is back.
+        if (switching) switchViewing();
+      } else if (status === "connecting") sync.value = "syncing";
     },
   });
   stopWhenClosed(provider, closedByServer);
@@ -1186,6 +1269,7 @@ defineExpose({
    */
   stepAside(): void {
     aside = true;
+    together.leave();
     stop();
     deleting.value = null;
     overlay.dropEntries();
@@ -1206,6 +1290,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", warnUnsynced);
   stopClipboard();
   sound?.destroy();
+  together.destroy();
   hideFromTests();
   measurement.stop();
   presenceLink?.leave();
@@ -1242,6 +1327,8 @@ onBeforeUnmount(() => {
                 <span v-if="member.mode === 'read'" class="quiet">{{ text.presence.reading }}</span>
               </li>
             </ul>
+            <!-- A device that cannot be typed on has the Read view only: nothing to choose. -->
+            <button v-if="view && !isGuest && canType()" type="button" class="btn btn-quiet btn-sm" data-view-mode :disabled="editingTitle && view === 'editable'" :aria-pressed="viewing" :title="viewing ? text.viewMode.leave : text.viewMode.enter" @click="switchViewing"><EyeIcon class="icon" aria-hidden="true" />{{ text.viewMode.name }}</button>
             <RouterLink v-if="opening && !isGuest" class="btn btn-quiet btn-sm" data-versions-link :to="{ name: 'score-versions', params: { id: opening.scoreId } }"><HistoryIcon class="icon" aria-hidden="true" />{{ text.versions }}</RouterLink>
             <RouterLink v-if="opening && !isGuest" class="btn btn-quiet btn-sm" :to="{ name: 'score-settings', params: { id: opening.scoreId } }"><SettingsIcon class="icon" aria-hidden="true" />{{ text.settings }}</RouterLink>
           </div>
@@ -1250,10 +1337,11 @@ onBeforeUnmount(() => {
         <div v-if="view" class="editor-bar score__tools">
           <template v-if="!narrow">
             <div class="score__group" role="group" :aria-label="text.toolbar.playback">
-              <PlayerControls :state="playerState" :stopped="stopped" :bar="playingBar" @toggle="onToolbar(togglePlay)" @stop="onToolbar(stop)" @retry="onToolbar(retrySound)" />
+              <PlayerControls :state="playerState" :stopped="stopped" :bar="playingBar" :following="playsAlong && !canControl" @toggle="onToolbar(onPlayPause)" @stop="onToolbar(onStop)" @retry="onToolbar(retrySound)" />
+              <TogetherControls v-if="reading" :joined="playsAlong" :listeners="sharedPlayback?.listeners ?? 0" :usable="canJoin" @join="onToolbar(together.join)" @leave="onToolbar(together.leave)" />
             </div>
             <div class="score__group" role="group" :aria-label="text.toolbar.view">
-              <DisplayControls :parts="parts" :hidden="display.hidden" :scale="display.scale" @hide="onHide" @scale="onScale" />
+              <DisplayControls :parts="parts" :shown="shown" :scale="display.scale" @show="onShowParts" @scale="onScale" />
               <button type="button" class="btn btn-quiet btn-sm" data-toggle-mixer :aria-pressed="mixerOpen" :title="text.mixer.openKey(keyOf('mixer'))" @click="toggleMixer">
                 {{ text.mixer.open }}
               </button>
@@ -1314,10 +1402,10 @@ onBeforeUnmount(() => {
               @next="onToolbar(goToNextFlag)"
             />
           </div>
-          <div v-if="narrow && parts.length > 0" class="inline-field">
-            <span aria-hidden="true">{{ text.display.part }}</span>
-            <AppSelectField class="select-sm" data-part-switcher :aria-label="text.display.part" :drawer-title="text.display.part" :model-value="narrowPart" :options="parts.map((part) => ({ value: part.id, label: part.name }))" @update:model-value="onNarrowPart" />
-          </div>
+          <template v-if="narrow">
+            <PartChooser v-if="parts.length > 0" :parts="parts" :shown="shown" named @show="onShowParts" />
+            <TogetherControls :joined="playsAlong" :listeners="sharedPlayback?.listeners ?? 0" :usable="canJoin" @join="onToolbar(together.join)" @leave="onToolbar(together.leave)" />
+          </template>
         </div>
         <NoteToolbar
           v-if="view === 'editable'"
@@ -1359,6 +1447,15 @@ onBeforeUnmount(() => {
       <p v-else-if="view && shownSync === 'offline'" class="banner banner-warning" role="status" data-offline>
         <span class="banner-content">{{ view === "editable" ? text.offline.editing : text.offline.reading }}</span>
       </p>
+      <!-- The live region is always there, as the notice's: the others are offered, never joined unasked (it makes a sound). -->
+      <div v-if="reading" role="status">
+        <div v-if="sharedPlayback && !playsAlong" class="banner banner-info" data-others-together>
+          <div class="banner-content">
+            <span>{{ text.together.others(sharedPlayback.listeners) }}</span>
+            <button type="button" class="btn btn-xs" @click="onToolbar(together.join)">{{ text.together.join }}</button>
+          </div>
+        </div>
+      </div>
       <p v-if="behind" class="banner" role="status" data-behind><span class="banner-content">{{ text.mixer.behind }}</span></p>
       <div class="score__body">
       <PalettePanel
@@ -1574,7 +1671,7 @@ onBeforeUnmount(() => {
           <h2 class="side-panel__title">{{ text.mixer.title }}</h2>
           <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end" :aria-label="text.mixer.close" :title="text.mixer.close" @click="closeSide"><XIcon class="icon" aria-hidden="true" /></button>
         </header>
-        <MixerControls :parts="mixerParts" :mix="mix" :playback="playback" :loop="loopText" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
+        <MixerControls :parts="mixerParts" :mix="shownMix" :speed-locked="playsAlong && !canControl" :playback="playback" :loop="loopText" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
       </aside>
       </div>
       <!-- What the mark tapped is called: under the score, never over it, and in a live region that is always there, as the notice's. -->
@@ -1597,12 +1694,12 @@ onBeforeUnmount(() => {
       <SavePhraseDialog v-if="editing" :saving="savingPhrase" :title="score?.title ?? ''" @close="closeSavePhrase" @saved="onPhraseSaved" />
       <!-- The narrow Read view: the player stays at the bottom, below the score, never over it. -->
       <section v-if="narrow && drawerOpen" class="score__drawer" data-drawer>
-        <DisplayControls :hidden="display.hidden" :scale="display.scale" @scale="onScale" />
-        <MixerControls :parts="mixerParts" :mix="mix" :playback="playback" :loop="null" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
+        <DisplayControls :shown="shown" :scale="display.scale" @scale="onScale" />
+        <MixerControls :parts="mixerParts" :mix="shownMix" :speed-locked="playsAlong && !canControl" :playback="playback" :loop="null" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
         <ExportMenu v-if="!isGuest && score" inline @export="exportAs" />
       </section>
       <footer v-if="narrow" class="score__playbar" data-playbar>
-        <PlayerControls :state="playerState" :stopped="stopped" :bar="playingBar" @toggle="onToolbar(togglePlay)" @stop="onToolbar(stop)" @retry="onToolbar(retrySound)" />
+        <PlayerControls :state="playerState" :stopped="stopped" :bar="playingBar" :following="playsAlong && !canControl" @toggle="onToolbar(onPlayPause)" @stop="onToolbar(onStop)" @retry="onToolbar(retrySound)" />
         <button type="button" class="btn btn-quiet btn-sm" :aria-expanded="drawerOpen" @click="drawerOpen = !drawerOpen">
           {{ drawerOpen ? text.display.closeOptions : text.display.options }}
         </button>

@@ -34,6 +34,8 @@
 | `beforeHandleMessage` | **補充**（#12）：文件被凍結時，把這條連線設成 `readOnly`（2.1） |
 | `beforeSync` | **補充**（#102）：非唯讀連線送來的 SyncStep2 與 Update，套用之前檢查（`updateWithinDepth`，第 9 節）：含有巢狀超過上限的值、或解碼本身失敗（lib0 `readAny` 的 `RangeError`）時，寫 warn log，先對這條連線送 `closed` 通知（2.1），再以 `Forbidden` 關閉這條連線與它的 socket（和第 6 節的 `close` 相同），這則訊息與它之後排隊的訊息都不套用。文件不變，其他成員收不到 |
 | `connected` | 連線進對照表（第 6 節）。**補充**（#12）：文件被凍結時，送出 `readOnly` 通知（2.1） |
+| `onStateless` | 對時與一起播放的訊息（2.3）；其他內容一律忽略 |
+| `onClose` | 這條連線離開一起播放（2.3） |
 | `onStoreDocument` | 整份覆寫 `doc_state`；把 `title`、`artist` 鏡射到 `scores` 表；更新 `schema_version`、`updated_at`、`preview`（縮圖用的一小段；算不出來時不影響儲存）。**不要**在這裡修改文件，否則會再觸發一次儲存。**補充**（#12）：`title`、`artist`、`schemaVersion` 用 `readScore` 讀，讀不懂的 `title` 鏡射成空字串、`artist` 鏡射成 null、`schemaVersion` 鏡射成目前的版本，不丟例外；被凍結的文件完全不寫（`updated_at` 也不動） |
 | `beforeHandleAwareness` | 覆寫身分欄位、移除訪客的狀態（第 5 節） |
 | `onDisconnect` | 剩 0 個連線時建立版本（第 8 節） |
@@ -83,6 +85,26 @@
 - 會改小的情況：部署更新期間還開著的舊版分頁，還原一個版本（或復原那次還原）時寫入它自己的版本；或它在伺服器更新時寫的值，合併後勝過遷移寫的。
 - 不寫回的話，舊分頁會以為這份樂譜是它懂的版本而繼續打（[`schema.md`](schema.md) 第 9 節），下次載入還會把已經遷移過的內容再遷移一次。寫回之後，舊分頁照「較新的 schema」鎖成唯讀。
 - 測試：`apps/server/tests/collabUpkeep.test.ts`。
+
+### 2.3 一起播放
+
+規則見 [`playback.md`](playback.md) 第 8 節。形狀在 `packages/contracts/src/sharedPlayback.ts`，伺服器的部分在 `apps/server/src/sharedPlayback.ts`。都用 Hocuspocus 的 stateless 訊息，不經過 `Y.Doc`，所以不進樂譜、不進版本、不影響復原。
+
+| 分頁送出 | 誰可以 | 伺服器做什麼 |
+|---|---|---|
+| `clock` | 任何連線 | 只回覆這條連線：原樣的 `sent` 與伺服器的時刻 |
+| `playbackJoin` | 任何連線；沒有人在一起播放時，只有成員能用它開始 | 加入，通知所有連線；訪客想加入但已經沒有了：只回覆這條連線 `playback: null` |
+| `playbackControl` | 加入了的成員 | 換成新的位置、速度、播放與否，蓋上時刻，通知所有連線 |
+| `playbackMoved` | 加入了的成員 | 播放照舊，只是樂譜改了（或播到結尾），換一種說法：用訊息裡的位置與時刻 `at`，通知所有連線。`of` 是原本的時刻；和伺服器現在的不同（別人已經換過，或按了暫停、跳轉），或 `at` 和伺服器的時刻相差超過 10 秒時，不聽 |
+| `playbackLeave` | 加入了的連線 | 離開；最後一條離開時結束 |
+
+- 伺服器的通知是 `sharedPlayback`：位置、速度、是否播放、時刻與人數，不含是誰。連線建立時若有人正在一起播放，立刻送一次。
+- 狀態只在記憶體裡，以樂譜為單位。伺服器重新啟動後，重連的成員用自己的位置再開始，訪客等成員（[`playback.md`](playback.md) 8.1）。
+- Viewer 的連線是 `readOnly`，但可以控制一起播放：這不修改樂譜。成員與訪客由連線的 context 分辨，不看訊息內容。
+- 訊息最長 1000 字元，每條連線每秒最多 20 則；超過的、形狀不對的都忽略，不關閉連線。
+- 人數改變時，加入的連線立刻得到回覆，其他連線最多晚 250 ms 才得知，期間的改變合併成一則。所以訪客反覆加入、離開，不會讓伺服器不停地通知所有人。
+- 時刻用不會倒退的時鐘（`performance.timeOrigin + performance.now()`）。
+- 限制：狀態在單一 process 裡，和 Hocuspocus 的文件一樣。
 
 ## 3. Collab ticket
 
@@ -205,7 +227,7 @@ M1a 只做自動建立，沒有介面；M5 做列表、預覽、命名、還原�
 
 ### 8.5 還原
 
-還原是「就地還原」，Owner 與 Editor 可以做：
+還原是「就地還原」，Owner 與 Editor 可以做；在檢視模式要先離開（[`views.md`](views.md) 1.1）：
 
 1. **補充**：在 `/scores/:id/versions` 選一個版本按「還原」，先跳確認對話框：「這會以這個版本取代目前的內容；目前的內容會先存成一個版本」。
 2. 客戶端 `POST /api/scores/:id/versions`，由伺服器存下**伺服器當下**的內容（`reason = 'before_restore'`）。前一步失敗就不還原，顯示錯誤。

@@ -154,7 +154,7 @@ test("on a phone the phrase is drawn and plays; keys change nothing and nothing 
 
   // It plays (where a browser can: the page says when it cannot).
   if ((await playerSettled(page)) === "paused") {
-    await page.locator("[data-player]").getByRole("button", { name: strings.score.player.play }).click();
+    await page.locator("[data-player]").getByRole("button", { name: strings.score.player.play, exact: true }).click();
     await expect(page.locator('[data-player="playing"]')).toBeVisible();
   }
   expect(writes).toEqual([]);

@@ -14,6 +14,8 @@ defineProps<{
   /** The parts, in score order, and whether each shares its channels with another part. */
   parts: { id: string; name: string; shared: boolean }[];
   mix: ScoreMix;
+  /** The speed is not this tab's to choose: it plays along with others (docs/spec/playback.md, section 8). */
+  speedLocked?: boolean;
   playback: PlaybackOptions;
   /** What the loop is, as said; null where there is no selection to make one (the Read view). */
   loop: string | null;
@@ -60,7 +62,7 @@ const numberOf = (event: Event) => Number((event.target as HTMLInputElement).val
       </li>
     </ul>
     <p v-if="parts.some((part) => part.shared)" class="quiet">* {{ text.shared }}</p>
-    <AppSelectField class="select-sm" data-speed :label="text.speed" :model-value="mix.speed" :options="SPEED_CHOICES" @update:model-value="emit('speed', $event)" />
+    <AppSelectField class="select-sm" data-speed :disabled="speedLocked" :label="text.speed" :model-value="mix.speed" :options="SPEED_CHOICES" @update:model-value="emit('speed', $event)" />
     <p v-if="loop !== null" data-loop><span class="mixer__label">{{ text.loop }}</span> <span class="quiet">{{ loop }}</span></p>
     <label class="check"><input type="checkbox" class="checkbox" data-metronome :checked="playback.metronome" @change="emit('playback', { metronome: checked($event) })" />{{ text.metronome }}</label>
     <label class="check"><input type="checkbox" class="checkbox" data-count-in :checked="playback.countIn" @change="emit('playback', { countIn: checked($event) })" />{{ text.countIn }}</label>

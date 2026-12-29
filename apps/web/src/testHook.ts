@@ -12,6 +12,8 @@ export interface StudioTestHook {
   flags(): Flag[];
   /** The settings the player plays with (#33); null before there is one. */
   player(): PlayerSettings | null;
+  /** Where playback is, as the player told last, in ticks; only on the score page. */
+  tick?(): number | null;
   /**
    * Write a value straight into the page's document, past the commands, as an older tab or data
    * kept offline may hold it (#102): `json` parsed, as the field `field` of the meta. The only
