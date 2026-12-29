@@ -2,10 +2,12 @@
 // The member's own playback settings (docs/spec/playback.md, sections 1 and 3): the mute, solo and
 // volume of each part, the speed, the loop the selection makes, the metronome, the count-in, and
 // what a change does while playing. In a panel at the side of the score, or in the narrow Read
-// view's drawer. Each change is the page's to store and to hand to the player.
+// view's drawer. Each change is the page's to store and to hand to the player, but for the delay of
+// the sound (section 10), which is this browser's for every score.
 import { AppSelectField } from "@karyl-chan/ui";
 import type { PartMix } from "@studio/score-render";
 
+import { applyCalibration, calibration, canCalibrate, outdated } from "../calibration";
 import { choices } from "../choices";
 import { partMix, type PlaybackOptions, type ScoreMix, SPEEDS, VOLUME_STEP, type WhilePlaying } from "../mixer";
 import { strings } from "../strings";
@@ -24,10 +26,14 @@ const emit = defineEmits<{
   part: [partId: string, change: Partial<PartMix>];
   speed: [speed: number];
   playback: [change: Partial<PlaybackOptions>];
+  /** Measure the delay of the sound: the page has the dialog. */
+  calibrate: [];
 }>();
 const text = strings.score.mixer;
 const SPEED_CHOICES = choices(SPEEDS, text.percent);
 const MODES = choices<WhilePlaying>(["a", "b"], (mode) => text.modes[mode]);
+
+const delayText = strings.score.calibration;
 
 const checked = (event: Event) => (event.target as HTMLInputElement).checked;
 const numberOf = (event: Event) => Number((event.target as HTMLInputElement).value);
@@ -67,6 +73,11 @@ const numberOf = (event: Event) => Number((event.target as HTMLInputElement).val
     <label class="check"><input type="checkbox" class="checkbox" data-metronome :checked="playback.metronome" @change="emit('playback', { metronome: checked($event) })" />{{ text.metronome }}</label>
     <label class="check"><input type="checkbox" class="checkbox" data-count-in :checked="playback.countIn" @change="emit('playback', { countIn: checked($event) })" />{{ text.countIn }}</label>
     <AppSelectField class="select-sm" data-while-playing :label="text.whilePlaying" :model-value="playback.whilePlaying" :options="MODES" @update:model-value="emit('playback', { whilePlaying: $event })" />
+    <div v-if="canCalibrate()" class="mixer__delay">
+      <button type="button" class="btn btn-sm" data-calibrate :title="delayText.openTitle" @click="emit('calibrate')">{{ delayText.open }}</button>
+      <label v-if="calibration" class="check"><input type="checkbox" class="checkbox" data-apply-calibration :checked="calibration.on" @change="applyCalibration(checked($event))" />{{ delayText.apply(calibration.delay) }}</label>
+      <p v-if="outdated" class="quiet" data-calibration-outdated>{{ delayText.outdated }}</p>
+    </div>
   </div>
 </template>
 
@@ -106,6 +117,11 @@ const numberOf = (event: Event) => Number((event.target as HTMLInputElement).val
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+.mixer__delay {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-2xs);
 }
 .mixer__label {
   color: var(--color-text-strong);

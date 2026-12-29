@@ -322,7 +322,12 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
   /** How many positions alphaTab reported, and the last of them that was heard, or is not waited for any more. */
   private reported = 0;
   private heardUpTo = 0;
-  private readonly outputLatency = outputLatencyOf(() => this.api.player);
+  /** What the page makes of the latency the browser tells. */
+  private correctLatency: (reported: number) => number = (reported) => reported;
+  private readonly outputLatency = outputLatencyOf(
+    () => this.api.player,
+    (reported) => this.correctLatency(reported),
+  );
   /**
    * What the member asked for last: to play, or not. alphaTab's own state (`api.playerState`)
    * comes from its worker, after the fact: a pause just asked for is not in it yet.
@@ -1069,6 +1074,10 @@ class AlphaTabEngine implements ScoreRenderer, ScorePlayer {
 
   onPosition(listener: (position: PlayerPosition) => void): Unsubscribe {
     return this.positions.add(listener);
+  }
+
+  setLatencyCorrection(correct: (reported: number) => number): void {
+    this.correctLatency = correct;
   }
 
   onHeard(listener: (position: PlayerPosition) => void): Unsubscribe {

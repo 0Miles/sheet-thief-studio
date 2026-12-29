@@ -1,9 +1,10 @@
 // Following playback on the page (docs/spec/playback.md, sections 4 and 9), on a stand-in engine
 // that tells the page what the real one does, in its order.
 import type { PlayerPosition, PlayerState, Rect, ScoreEngine } from "@studio/score-render";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { ref } from "vue";
 
+import { correctLatency } from "../src/calibration";
 import { useScorePlayback } from "../src/scorePlayback";
 
 /** A bar of 100 ticks is a system 400 pixels down the one before; the page shows 300 pixels. */
@@ -18,6 +19,7 @@ function open(reading: boolean) {
     barAt: (tick: number) => ({ barId: "", index: Math.floor(tick / 100) }),
     play: () => tell("playing"),
     stop: () => {},
+    setLatencyCorrection: vi.fn(),
     onState: (listener: typeof stateNow) => (stateNow = listener),
     onHeard: (listener: typeof heardNow) => (heardNow = listener),
     onFinished: (listener: typeof finishedNow) => (finishedNow = listener),
@@ -32,8 +34,12 @@ function open(reading: boolean) {
   playback.attach({ player, renderer: { boundsAtTick } } as unknown as ScoreEngine);
   playback.stopped.value = !reading;
   const hear = (tick: number) => heardNow((player.heard = at(tick)));
-  return { playback, scroller, hear, tell, finish: () => finishedNow() };
+  return { player, playback, scroller, hear, tell, finish: () => finishedNow() };
 }
+
+test("what is heard is by the delay the member measured", () => {
+  expect(open(true).player.setLatencyCorrection).toHaveBeenCalledWith(correctLatency);
+});
 
 test("the Read view goes back to the start with playback, at the end or stopped", () => {
   const { playback, scroller, hear, tell, finish } = open(true);

@@ -8,6 +8,12 @@ export const LATENCY_ASKED_EVERY = 1000;
 /** No output takes longer: a browser that says so is wrong. */
 const LATENCY_MOST = 1000;
 
+/** What the browser tells of how long an audio context's output takes, in milliseconds; 0 when it tells nothing, or what cannot be. */
+export function latencyTold(context: Partial<Pick<AudioContext, "outputLatency">> | null | undefined): number {
+  const told = (context?.outputLatency ?? 0) * 1000;
+  return told > 0 && told <= LATENCY_MOST ? told : 0;
+}
+
 /**
  * What alphaTab 1.9 plays through (`AlphaSynthWebAudioOutputBase`), left out of its types: its
  * audio context, null before it is open and after it is closed; and, where there are no audio
@@ -33,20 +39,21 @@ function bufferedIn(output: Output | undefined): number {
 /**
  * How long what a player tells the position of takes to be heard, in milliseconds. A browser that tells none, or one that cannot
  * be (0, as Chromium says until it has played for a moment), leaves the last one it told: 0 at first.
+ * `correct` makes of it what it is taken for; what waits in the script processor is added to that.
  */
-export function outputLatencyOf(player: () => alphaTab.synth.IAlphaSynth | null): () => number {
+export function outputLatencyOf(player: () => alphaTab.synth.IAlphaSynth | null, correct: (reported: number) => number): () => number {
   let latency = 0;
   let askedAt = -Infinity;
   return () => {
     const now = performance.now();
     const output = outputOf(player());
     if (now - askedAt >= LATENCY_ASKED_EVERY) {
-      const told = (output?.context?.outputLatency ?? 0) * 1000;
-      if (told > 0 && told <= LATENCY_MOST) {
+      const told = latencyTold(output?.context);
+      if (told > 0) {
         latency = told;
         askedAt = now;
       }
     }
-    return latency + bufferedIn(output);
+    return correct(latency) + bufferedIn(output);
   };
 }

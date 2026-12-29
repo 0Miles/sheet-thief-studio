@@ -2104,6 +2104,34 @@ describe("what is heard (docs/spec/playback.md, section 9)", () => {
     expect(heard).toEqual([100]);
   });
 
+  test("the page may correct what the browser says, also while playing", () => {
+    outputTakes(0.05);
+    const told: number[] = [];
+    let more = 200;
+    engine.player.setLatencyCorrection((reported) => {
+      told.push(reported);
+      return reported + more;
+    });
+    playingAt(100);
+    vi.advanceTimersByTime(249);
+    expect(heard).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(heard).toEqual([100]);
+    more = 0;
+    at(200);
+    vi.advanceTimersByTime(50);
+    expect([heard, new Set(told)]).toEqual([[100, 200], new Set([50])]);
+  });
+
+  test("where the browser says nothing, the page is given 0, and what it makes of it holds", () => {
+    engine.player.setLatencyCorrection((reported) => reported + 200);
+    playingAt(100);
+    vi.advanceTimersByTime(199);
+    expect(heard).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(heard).toEqual([100]);
+  });
+
   test("at another speed, where playback was that long ago: the latency is one of time, not of music", () => {
     outputTakes(0.2);
     engine.player.setSpeed(0.5);
