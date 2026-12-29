@@ -258,24 +258,50 @@ test("two members pasting anything at once end with the same score, a legal one,
   );
 });
 
+/**
+ * Steps on a score of three bars of 4/4; then another time signature written on every bar there is by
+ * then, nothing divided anew: what goes past the end of its bar is flagged. More steps on that. The
+ * score as the time signature left it.
+ */
+function measuredAnew(before: Step[], timeSig: TimeSignature, after: Step[]): ScoreJSON {
+  const score = editing({ ...PARTS, bars: 3 });
+  const { doc } = score;
+  for (const each of before) act(score, doc, each);
+  const was = check(doc);
+  // Not only the three it was made with: whole bars pasted near the end append more (commands.md, 5.7).
+  for (const { id } of was.bars) measureAs(doc, id, timeSig.numerator, timeSig.denominator);
+  const now = check(doc);
+  expect(now.parts).toEqual(was.parts);
+  const past = voicesIn(now).filter(({ beats }) => beats.some((beat) => positionOf(beat.at)! + lengthOf(beat) > barLength(timeSig)));
+  expect(overfull(now)).toHaveLength(past.length);
+  for (const each of after) act(score, doc, each);
+  check(doc);
+  return now;
+}
+
 test("beats past the end of a bar, or over one another, are flagged; what is there can still be edited, copied and pasted", { timeout: 60_000 }, () => {
   const steps = fc.array(step, { maxLength: 8 });
   fc.assert(
-    fc.property(steps, fc.constantFrom(...TIME_SIGNATURES), steps, (before, timeSig, after) => {
-      const score = editing({ ...PARTS, bars: 3 });
-      const { doc } = score;
-      for (const each of before) act(score, doc, each);
-      const was = check(doc);
-      for (const barId of score.barIds) measureAs(doc, barId, timeSig.numerator, timeSig.denominator);
-      const now = check(doc);
-      expect(now.parts).toEqual(was.parts);
-      const past = voicesIn(now).filter(({ beats }) => beats.some((beat) => positionOf(beat.at)! + lengthOf(beat) > barLength(timeSig)));
-      expect(overfull(now)).toHaveLength(past.length);
-      for (const each of after) act(score, doc, each);
-      check(doc);
-    }),
+    fc.property(steps, fc.constantFrom(...TIME_SIGNATURES), steps, (before, timeSig, after) => void measuredAnew(before, timeSig, after)),
     { numRuns: 200 },
   );
+});
+
+test("beats past the end of a bar that a paste appended are flagged too", () => {
+  const first: Step = { command: "a beat", voice: 0, bar: 0, place: 0, line: 1, toVoice: 0, toBar: 0, toPlace: 0, duration: { value: 1 }, number: 0 };
+  const now = measuredAnew(
+    [
+      first,
+      // Three whole bars of the keyboard put in from the third bar on: two bars more.
+      { ...first, command: "a copy pasted", voice: 3, toVoice: 5, toBar: 2, number: 57 },
+      // The three bars of the guitar once more after them: its whole note is in the fourth too.
+      { ...first, command: "R over a selection", toBar: 2 },
+    ],
+    { numerator: 6, denominator: 8 },
+    [],
+  );
+  expect(now.bars).toHaveLength(5);
+  expect(overfull(now).map(({ barId }) => now.bars.findIndex(({ id }) => id === barId))).toEqual([0, 3]);
 });
 
 test("two members who change different times of a bar at once keep each all they did, whatever it was", { timeout: 60_000 }, () => {
