@@ -239,7 +239,7 @@ function saveNow(): Promise<void> {
 <template>
   <NotFoundView v-if="notFound" />
   <template v-else>
-    <AppHeader />
+    <AppHeader search />
     <main class="studio-page studio-page--full">
       <Stack gap="lg">
         <Stack gap="2xs">

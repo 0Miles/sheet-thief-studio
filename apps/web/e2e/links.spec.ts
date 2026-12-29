@@ -41,6 +41,8 @@ test("an Owner makes a read-only link; a browser without cookies opens it read-o
   await expect(guest.locator('[data-sync="synced"]')).toHaveText(strings.guest.sync.synced);
   await expect(guest.getByRole("heading", { name: title })).toBeVisible();
   expect(new URL(guest.url()).pathname).toBe(path);
+  // Nobody's library to search.
+  await expect(guest.getByRole("searchbox")).toHaveCount(0);
   expect(await guestContext.cookies()).toEqual([]);
   // Read-only: nothing to type into, no cursor.
   expect(await guest.evaluate(() => window.__studioTest!.cursor())).toBeNull();

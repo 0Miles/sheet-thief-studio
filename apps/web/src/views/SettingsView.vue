@@ -188,7 +188,7 @@ async function copy(): Promise<void> {
 <template>
   <NotFoundView v-if="notFound" />
   <template v-else>
-    <AppHeader />
+    <AppHeader search />
     <main class="studio-page studio-page--narrow">
       <Stack gap="lg">
         <Stack gap="2xs">

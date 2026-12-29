@@ -3,12 +3,10 @@
 // to page in it: the bar with the search, the pages at the side, or in a drawer where there is no
 // room for them, and the dialogs the pages open. It asks for the lists the pages show.
 import MenuIcon from "@master/icons-vue/native/16/soft/menu";
-import SearchIcon from "@master/icons-vue/native/16/soft/search";
 import XIcon from "@master/icons-vue/native/16/soft/x";
 import { AppToast } from "@karyl-chan/ui";
-import { MAX_TITLE } from "@studio/score-model";
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, ref, watch } from "vue";
-import { RouterView, useRoute, useRouter } from "vue-router";
+import { RouterView, useRoute } from "vue-router";
 
 import AppHeader from "../components/AppHeader.vue";
 import ImportScoreDialog from "../components/ImportScoreDialog.vue";
@@ -22,7 +20,6 @@ import { strings } from "../strings";
 
 const text = strings.library;
 const route = useRoute();
-const router = useRouter();
 const library = useLibraryStore();
 const main = ref<HTMLElement>();
 
@@ -56,20 +53,6 @@ function seenAgain(): void {
 }
 onMounted(() => document.addEventListener("visibilitychange", seenAgain));
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", seenAgain));
-
-// The search ------------------------------------------------------------------------------------
-
-/** What is searched for on /search; nothing on any other page. */
-const searched = computed(() => (route.name === "search" && typeof route.query.q === "string" ? route.query.q : ""));
-const query = ref(searched.value);
-watch(searched, (words) => {
-  query.value = words;
-});
-
-function search(): void {
-  const q = query.value.trim();
-  if (q !== "") void router.push({ name: "search", query: { q } });
-}
 
 // The drawer: the browser's own dialog, which keeps the keyboard in it and closes on Escape --------
 
@@ -160,12 +143,6 @@ provide(libraryFrameKey, {
       <template #start>
         <button ref="drawerButton" type="button" class="btn btn-quiet btn-square shell-toggle" :aria-label="text.openNav" :title="text.openNav" aria-haspopup="dialog" :aria-expanded="drawerOpen" data-open-nav @click="openDrawer"><MenuIcon class="icon" aria-hidden="true" /></button>
       </template>
-      <form class="library-frame__search" role="search" @submit.prevent="search">
-        <div class="input-group">
-          <button type="submit" class="btn btn-quiet btn-square btn-sm" :aria-label="text.submitSearch" :title="text.submitSearch"><SearchIcon class="icon" aria-hidden="true" /></button>
-          <input v-model="query" type="search" class="input-group-field" name="library-search" :aria-label="text.search" :placeholder="text.search" :maxlength="MAX_TITLE" autocomplete="off" enterkeyhint="search" />
-        </div>
-      </form>
     </AppHeader>
     <div class="shell-sidebar library-frame__side">
       <LibraryNewMenu />
@@ -193,14 +170,6 @@ provide(libraryFrameKey, {
 <style scoped>
 .library-frame {
   --shell-header: var(--studio-header);
-}
-.library-frame__search {
-  flex: 1 1 6rem;
-  min-width: 0;
-  max-width: 40rem;
-}
-.library-frame__search .input-group-field {
-  text-overflow: ellipsis;
 }
 .library-frame__side {
   gap: var(--spacing-md);

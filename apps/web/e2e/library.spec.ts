@@ -6,7 +6,7 @@ import type { Locator } from "@playwright/test";
 import type { Folder, ScoreSummary } from "@studio/contracts";
 
 import { strings } from "../src/strings";
-import { accountMenu, accountsFor, chooseFor, createScore, drawn, goTo, loggedIn, logIn, logInFromStart, makeNew, openMenuOf, pageErrors, PHONE, seedScore } from "./pages";
+import { accountMenu, accountsFor, chooseFor, createScore, drawn, goTo, loggedIn, logIn, logInFromStart, makeNew, openMenuOf, pageErrors, PHONE, scoreOf, seedScore } from "./pages";
 import { expect, type Page, test } from "./test";
 
 const text = strings.library;
@@ -457,6 +457,106 @@ test("the search of the bar finds scores and folders by name, whatever the case 
   await page.getByRole("button", { name: text.submitSearch, exact: true }).click();
   await expect(page.getByText(text.empty.search("沒有這首"))).toBeVisible();
   await expect(page.locator("[data-score], [data-folder]")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a score's page, its versions and its settings have the same search, which leaves the score and is none of its keys", async ({ page }) => {
+  const errors = pageErrors(page);
+  const { run, account } = accountsFor(test.info());
+  const me = account("lib-find", "從樂譜搜尋的人");
+  const id = seedScore({ title: `Spring ${run}`, owner: me.username });
+  const other = seedScore({ title: `Summer ${run}`, owner: me.username });
+  await logInFromStart(page, me);
+  const field = page.getByRole("searchbox", { name: text.search });
+  const atHome = (await field.boundingBox())!;
+  await page.goto(`/scores/${id}`);
+  await drawn(page);
+  // Where it is on the first page, too.
+  expect(await field.boundingBox()).toEqual(atHome);
+  await expect(page.getByRole("navigation", { name: strings.header.pages })).toHaveCount(0);
+
+  // "n" starts the input of notes, a number is a fret and Space plays, but not here.
+  const before = await scoreOf(page);
+  await field.click();
+  await page.keyboard.type("n 5 summer");
+  await expect(field).toHaveValue("n 5 summer");
+  await expect(page.locator("main")).toHaveAttribute("data-input-mode", "normal");
+  expect(await scoreOf(page)).toEqual(before);
+
+  await field.fill(`summer ${run}`);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/search\?q=summer/);
+  await expect(scoreOn(page, other)).toBeVisible();
+  await expect(scoreOn(page, id)).toHaveCount(0);
+  await expect(field).toHaveValue(`summer ${run}`);
+  // The field that was typed in went with the score.
+  await expect(page.getByRole("heading", { level: 1, name: pages.search })).toBeFocused();
+
+  for (const path of ["versions", "settings"]) {
+    await page.goto(`/scores/${id}/${path}`);
+    await expect(field, path).toBeVisible();
+  }
+  await accountMenu(page).click();
+  await page.getByRole("menuitem", { name: strings.home.phrases }).click();
+  await expect(page).toHaveURL("/phrases");
+  expect(errors).toEqual([]);
+});
+
+test("a search begun while the score is still opening keeps the keyboard: none of it goes into the score", async ({ page }) => {
+  const errors = pageErrors(page);
+  const { run, account } = accountsFor(test.info());
+  const me = account("lib-early", "急著搜尋的人");
+  const id = seedScore({ title: `Early ${run}`, owner: me.username });
+  await logInFromStart(page, me);
+  let open = () => {};
+  const held = new Promise<void>((resolve) => (open = resolve));
+  await page.route("**/collab-ticket", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/scores/${id}`);
+  const field = page.getByRole("searchbox", { name: text.search });
+  await field.click();
+  await page.keyboard.type("n 5");
+  open();
+  await drawn(page);
+  await expect(page.locator('[data-sync="synced"]')).toBeVisible();
+  await expect(field).toBeFocused();
+  const before = await scoreOf(page);
+  await page.keyboard.type(" 7");
+  await expect(field).toHaveValue("n 5 7");
+  expect(await scoreOf(page)).toEqual(before);
+  await expect(page.locator("main")).toHaveAttribute("data-input-mode", "normal");
+  expect(errors).toEqual([]);
+});
+
+test("on a phone the bar of a score is one line: the way home, the search and the account, within the screen", async ({ browser }) => {
+  const { run, account } = accountsFor(test.info());
+  const me = account("lib-bar", "名字非常非常非常長的一位團員而且還沒有結束");
+  const id = seedScore({ title: `手機 ${run}`, owner: me.username });
+  const page = await loggedIn(browser, me, PHONE);
+  const errors = pageErrors(page);
+  await page.goto(`/scores/${id}`);
+  await drawn(page);
+  const bar = (await page.getByRole("banner").first().boundingBox())!;
+  const main = (await page.locator("main").boundingBox())!;
+  expect(main.y).toBe(bar.height);
+  expect(main.y + main.height).toBeLessThanOrEqual(812);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  const field = page.getByRole("searchbox", { name: text.search });
+  // Room to type in, and in a size that does not zoom the page.
+  expect((await field.boundingBox())!.width).toBeGreaterThan(100);
+  expect(await field.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+  // With the text half as large again there is still room, and nothing past the edge.
+  await page.evaluate(() => (document.documentElement.style.fontSize = "24px"));
+  expect((await field.boundingBox())!.width).toBeGreaterThan(60);
+  const arrow = (await accountMenu(page).locator("svg").boundingBox())!;
+  expect(arrow.x + arrow.width).toBeLessThanOrEqual(375);
+  expect(arrow.x).toBeGreaterThan((await field.boundingBox())!.x + (await field.boundingBox())!.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await page.evaluate(() => (document.documentElement.style.fontSize = ""));
+  await page.getByRole("link", { name: strings.home.title, exact: true }).click();
+  await expect(page).toHaveURL("/");
   expect(errors).toEqual([]);
 });
 
