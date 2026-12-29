@@ -256,7 +256,7 @@ export interface ScorePlayer {
   readonly position: PlayerPosition;
   /**
    * Where playback is by what is heard: `position` of a moment ago while playing, as long as the
-   * browser says the sound takes to come out; the same otherwise. What is drawn (docs/spec/playback.md, section 9).
+   * sound takes to come out (what the browser says, or `setLatencyCorrection` makes of it); the same otherwise. What is drawn (docs/spec/playback.md, section 9).
    */
   readonly heard: PlayerPosition;
   seek(tick: number): void;
@@ -303,6 +303,11 @@ export interface ScorePlayer {
   setMetronome(on: boolean): void;
   /** One bar of clicks before playing starts; off at first. */
   setCountIn(on: boolean): void;
+  /**
+   * What to take for the time the sound takes to come out, in milliseconds, given what the browser
+   * says (0 while it says nothing): for `heard`. Asked again with each position while playing.
+   */
+  setLatencyCorrection(correct: (reported: number) => number): void;
   /** The settings it plays with now, as the engine holds them. Diagnostic: the e2e tests read it. */
   settings(): PlayerSettings;
   onState(listener: (state: PlayerState) => void): Unsubscribe;

@@ -59,6 +59,7 @@ import { ApiError, collabTickets, collabUrl, get, guestTicketFor, refusal } from
 import { barPanelOf } from "../barPanel";
 import { listenToClipboard } from "../clipboard";
 import AppHeader from "../components/AppHeader.vue";
+import CalibrationDialog from "../components/CalibrationDialog.vue";
 import DisplayControls from "../components/DisplayControls.vue";
 import ExportMenu from "../components/ExportMenu.vue";
 import DrawFailed from "../components/DrawFailed.vue";
@@ -336,6 +337,7 @@ const {
   playheadRect,
   isFollowing,
   showPlayback,
+  pause,
   togglePlay,
   stop,
   retrySound,
@@ -398,6 +400,13 @@ function onPlayPause(): void {
 function onStop(): void {
   if (playsAlong.value) askEveryone(together.stop);
   else stop();
+}
+
+const calibrating = ref(false);
+/** Measure the delay of the sound: in silence, unless everyone plays, whom this does not stop. */
+function onCalibrate(): void {
+  if (!playsAlong.value) pause();
+  calibrating.value = true;
 }
 
 /** A click on the Read view, at a tick of the sound. */
@@ -1263,15 +1272,16 @@ const restoreTarget: RestoreTarget = {
 defineExpose({
   restoreTarget,
   /**
-   * The versions page is shown over the score: playback stops and the question of a part's
-   * deletion goes, as they would were the page left (the question is teleported to the body, out
-   * of the hidden score); the others see this tab reading.
+   * The versions page is shown over the score: playback stops, and the question of a part's
+   * deletion and the dialog of the sound's delay go, as they would were the page left (both are
+   * teleported to the body, out of the hidden score); the others see this tab reading.
    */
   stepAside(): void {
     aside = true;
     together.leave();
     stop();
     deleting.value = null;
+    calibrating.value = false;
     overlay.dropEntries();
     hidePreview();
     tellPresence();
@@ -1671,7 +1681,7 @@ onBeforeUnmount(() => {
           <h2 class="side-panel__title">{{ text.mixer.title }}</h2>
           <button type="button" class="btn btn-quiet btn-sm btn-square btn-hang-end" :aria-label="text.mixer.close" :title="text.mixer.close" @click="closeSide"><XIcon class="icon" aria-hidden="true" /></button>
         </header>
-        <MixerControls :parts="mixerParts" :mix="shownMix" :speed-locked="playsAlong && !canControl" :playback="playback" :loop="loopText" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
+        <MixerControls :parts="mixerParts" :mix="shownMix" :speed-locked="playsAlong && !canControl" :playback="playback" :loop="loopText" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" @calibrate="onCalibrate" />
       </aside>
       </div>
       <!-- What the mark tapped is called: under the score, never over it, and in a live region that is always there, as the notice's. -->
@@ -1692,10 +1702,11 @@ onBeforeUnmount(() => {
         @confirm="confirmDelete"
       />
       <SavePhraseDialog v-if="editing" :saving="savingPhrase" :title="score?.title ?? ''" @close="closeSavePhrase" @saved="onPhraseSaved" />
+      <CalibrationDialog :visible="calibrating" :playing="playerState === 'playing'" @close="calibrating = false" />
       <!-- The narrow Read view: the player stays at the bottom, below the score, never over it. -->
       <section v-if="narrow && drawerOpen" class="score__drawer" data-drawer>
         <DisplayControls :shown="shown" :scale="display.scale" @scale="onScale" />
-        <MixerControls :parts="mixerParts" :mix="shownMix" :speed-locked="playsAlong && !canControl" :playback="playback" :loop="null" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" />
+        <MixerControls :parts="mixerParts" :mix="shownMix" :speed-locked="playsAlong && !canControl" :playback="playback" :loop="null" @part="onPartMix" @speed="onSpeed" @playback="onPlayback" @calibrate="onCalibrate" />
         <ExportMenu v-if="!isGuest && score" inline @export="exportAs" />
       </section>
       <footer v-if="narrow" class="score__playbar" data-playbar>

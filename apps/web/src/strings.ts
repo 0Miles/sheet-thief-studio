@@ -605,6 +605,36 @@ export const strings = {
       // Behaviour (b), while what plays is the score before a change (docs/spec/views.md, section 10).
       behind: "播放的是修改前的內容",
     },
+    // How long the sound takes to be heard on this device (docs/spec/playback.md, section 10).
+    calibration: {
+      open: "校正聲音延遲…",
+      openTitle: "用藍牙耳機或喇叭時，譜面可能比聲音早。校正之後，播放位置會和聽到的聲音一致",
+      apply: (delay: number) => `套用校正（聲音晚 ${delay} ms）`,
+      outdated: "瀏覽器回報的延遲和校正時差很多，可能換了耳機或喇叭，所以暫時不套用。請重新校正。",
+      title: "校正聲音延遲",
+      close: "關閉",
+      cancel: "取消",
+      steps: { flash: "第 1 段，共 2 段：跟著閃光打拍子", click: "第 2 段，共 2 段：跟著喀聲打拍子", adjust: "微調" },
+      hints: {
+        flash: "先接好平常聽的耳機或喇叭。開始後，燈每閃一次就按一次，也可以按空白鍵。這一段沒有聲音。",
+        click: "開始後，每聽到一聲喀就按一次。跟著聽到的聲音按就好，這一段沒有閃光。",
+        adjust: "閃光和喀聲應該同時出現。閃光比較早就往右拉，比較晚就往左拉。",
+      },
+      start: "開始",
+      tap: "跟著拍子按",
+      rest: "收到了",
+      counted: (count: number, of: number) => `${count} / ${of}`,
+      few: "沒有收到足夠的拍子，請再試一次。聽不到喀聲的話，先檢查音量和輸出裝置。",
+      unsteady: "拍子不夠穩，算不出延遲。請再試一次，或直接用拉桿調整。",
+      bySlider: "直接用拉桿調整",
+      byTaps: "重新打拍子",
+      delay: "聲音比畫面晚",
+      ms: (delay: number) => `${delay} ms`,
+      play: "播放喀聲與閃光",
+      stop: "停止",
+      save: "套用",
+      playing: "樂譜正在播放。請先暫停，或離開一起播放，再校正。",
+    },
     // What is wrong in the score, pointed out only (docs/spec/flags.md): how many, the next one, and what each kind is.
     flags: {
       count: (count: number) => `標記 ${count}`,
