@@ -314,3 +314,35 @@ test("a sound font that could not be had: the toolbar says so, asks again once b
   expect(apiErrors).toHaveLength(cut);
   expect(errors.filter((error) => !ofDownloads.test(error) && !apiErrors.includes(error))).toEqual([]);
 });
+
+test("where the browser says the sound takes 0.8 s to come out, the bar shown is as much behind the player; paused, it is the player's", async ({ browser }) => {
+  const id = seed();
+  const page = await loggedIn(browser, EDITOR);
+  const errors = pageErrors(page);
+  // The machine that runs the tests may have no output at all: a slow one, as over Bluetooth.
+  await page.addInitScript(() => Object.defineProperty(AudioContext.prototype, "outputLatency", { get: () => 0.8 }));
+  await openToPlay(page, id);
+  await recordBarsShown(page);
+  await page.evaluate(() => {
+    const BAR = 3840;
+    const seen: { player?: number; shown?: number } = {};
+    (window as unknown as { seen: typeof seen }).seen = seen;
+    setInterval(() => {
+      if (window.__studioTest!.tick!()! >= BAR) seen.player ??= performance.now();
+      if (document.querySelector("[data-playing-bar]")?.getAttribute("data-bar") === "2") seen.shown ??= performance.now();
+    }, 5);
+  });
+  await page.getByRole("button", { name: text.play }).click();
+  await untilShown(page, 2);
+  const { player, shown } = await page.evaluate(() => (window as unknown as { seen: { player: number; shown: number } }).seen);
+  // Later than that when the page is busy, never sooner.
+  expect(shown - player).toBeGreaterThan(750);
+  expect(shown - player).toBeLessThan(1300);
+
+  // Paused as the player is in the next bar, not yet heard: it goes on from there, and is shown there.
+  await expect.poll(() => page.evaluate(() => window.__studioTest!.tick!()), { intervals: [20] }).toBeGreaterThan(2 * 3840 + 100);
+  await page.getByRole("button", { name: text.pause }).click();
+  await expect(page.locator('[data-player="paused"]')).toBeVisible();
+  await expect(page.locator("[data-playing-bar]")).toHaveAttribute("data-bar", "3");
+  expect(errors).toEqual([]);
+});

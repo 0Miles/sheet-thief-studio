@@ -1,12 +1,12 @@
 // Which bar is played at a tick: read from the tick lookup alphaTab builds with the sound of a
 // score (docs/spec/playback.md, section 4).
 import * as alphaTab from "@coderline/alphatab";
-import { addPart, createScore, docToJson, insertBars } from "@studio/score-model";
+import { addPart, createScore, cursorAt, docToJson, insertBars, setTempo } from "@studio/score-model";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 
 import { projectScore } from "../src/projection";
-import { barAtTick, placeAtTick, tickAtPlace } from "../src/ticks";
+import { barAtTick, millisecondsAtTick, placeAtTick, tickAtMilliseconds, tickAtPlace } from "../src/ticks";
 
 const settings = new alphaTab.Settings();
 /** A bar of 4/4, in ticks: 960 to a quarter note. */
@@ -19,6 +19,10 @@ function lookupOf(numerators: number[]): alphaTab.midi.MidiTickLookup {
   let after: string | null = null;
   for (const numerator of numerators) [after] = insertBars(doc, { after, count: 1, timeSig: { numerator, denominator: 4 } });
   addPart(doc, { name: "Guitar", kind: "fretted" });
+  return lookupOfDoc(doc);
+}
+
+function lookupOfDoc(doc: Y.Doc): alphaTab.midi.MidiTickLookup {
   const { score } = projectScore(docToJson(doc), settings);
   const generator = new alphaTab.midi.MidiFileGenerator(score, settings, new alphaTab.midi.AlphaSynthMidiFileHandler(new alphaTab.midi.MidiFile()));
   generator.generate();
@@ -50,4 +54,23 @@ test("a place is a bar, which time it is played, and how far into it; found agai
   // Played fewer times now: its last pass. Shorter now: no further than its end.
   expect(tickAtPlace(lookup, { index: 1, pass: 1, offset: 5000 })).toBe(2 * FOUR_FOUR - 1);
   expect(tickAtPlace(lookup, { index: 9, pass: 0, offset: 0 })).toBeNull();
+});
+
+test("the time playback gets to a tick in follows every tempo on the way, and leads back to the tick; neither goes past the end", () => {
+  const doc = new Y.Doc();
+  createScore(doc, "Tempos");
+  const [first, second, third] = insertBars(doc, { after: null, count: 3, timeSig: { numerator: 4, denominator: 4 } });
+  const part = addPart(doc, { name: "Guitar", kind: "fretted" });
+  setTempo(doc, cursorAt(doc, part, first!)!, 120);
+  setTempo(doc, cursorAt(doc, part, second!)!, 60);
+  setTempo(doc, cursorAt(doc, part, third!)!, 240);
+  const lookup = lookupOfDoc(doc);
+  // Four quarter notes at 120 take 2 s, at 60 4 s, at 240 1 s.
+  expect([0, 480, FOUR_FOUR, 1.5 * FOUR_FOUR, 2 * FOUR_FOUR, 3 * FOUR_FOUR, 9 * FOUR_FOUR].map((tick) => millisecondsAtTick(lookup, tick))).toEqual([0, 250, 2000, 4000, 6000, 7000, 7000]);
+  expect([0, 250, 2000, 4000, 6000, 7000, 99_000, -5].map((time) => tickAtMilliseconds(lookup, time))).toEqual([0, 480, FOUR_FOUR, 1.5 * FOUR_FOUR, 2 * FOUR_FOUR, 3 * FOUR_FOUR, 3 * FOUR_FOUR, 0]);
+});
+
+test("no time without bars", () => {
+  const lookup = new alphaTab.midi.MidiTickLookup();
+  expect([millisecondsAtTick(lookup, 0), tickAtMilliseconds(lookup, 0)]).toEqual([null, null]);
 });

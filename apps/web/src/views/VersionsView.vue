@@ -120,7 +120,7 @@ onMounted(async () => {
   engine.player.onState((state) => {
     playerState.value = state;
   });
-  engine.player.onPosition((position) => {
+  engine.player.onHeard((position) => {
     if (stopped.value || engine === undefined) return;
     const played = engine.player.barAt(position.tick);
     if (played !== null) playingBar.value = played.index + 1;

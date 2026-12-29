@@ -93,9 +93,9 @@ test("with bars 2-3 selected, playback at the end of bar 3 goes back to bar 2", 
   await mixer.getByRole("button", { name: text.mixer.close }).click();
 
   await recordBarsShown(page);
-  await page.getByRole("button", { name: text.player.play }).click();
+  await page.getByRole("button", { name: text.player.play, exact: true }).click();
   await expect.poll(() => barsShown(page), { timeout: 20_000 }).toEqual([3, 2, 3]);
-  await page.getByRole("button", { name: text.player.pause }).click();
+  await page.getByRole("button", { name: text.player.pause, exact: true }).click();
   await expect(page.locator('[data-player="paused"]')).toBeVisible();
   expect(await barsShown(page)).not.toContain(4);
 
@@ -115,7 +115,7 @@ test("with the metronome and the count-in on, the score plays, with no error", a
   const mixer = await openMixer(page);
   await mixer.getByLabel(text.mixer.metronome).check();
   await mixer.getByLabel(text.mixer.countIn).check();
-  await page.getByRole("button", { name: text.player.play }).click();
+  await page.getByRole("button", { name: text.player.play, exact: true }).click();
   await expect(page.locator('[data-player="playing"]')).toBeVisible();
   // A bar of count-in first, then the score.
   await expect(page.locator("[data-playing-bar]")).toHaveAttribute("data-bar", "2", { timeout: 15_000 });

@@ -1,5 +1,5 @@
 // The Read view (#32; docs/spec/views.md, sections 5-7 and 9): for guests and for any member on a
-// device that cannot be typed on. A click sends playback there, a phone shows one part at a time
+// device that cannot be typed on. A click sends playback there, a phone shows one part unless told more
 // with its player at the bottom, and the parts shown and the zoom are each member's own, kept in
 // this browser. Every choice goes through the real page; the page is read through the DOM and
 // `window.__studioTest`.
@@ -8,7 +8,7 @@ import { type BrowserContextOptions, expect, type Page, test } from "./test";
 import { overlaps } from "../src/overlay";
 import { strings } from "../src/strings";
 import { ADMIN, EDITOR } from "./environment";
-import { boxOnWords, chooseInSheet, chosen, cursorOf, drawn, loggedIn, markSelected, middleOf, pageErrors, press, readOnlyLink, scoreOf, seedMarks, seedScore, soundReady, wordsDrawn } from "./pages";
+import { boxOnWords, chosen, cursorOf, drawn, loggedIn, markSelected, middleOf, pageErrors, press, readOnlyLink, scoreOf, seedMarks, seedScore, soundReady, wordsDrawn } from "./pages";
 
 const text = strings.score;
 
@@ -36,6 +36,12 @@ async function openToRead(page: Page, path: string): Promise<void> {
   await page.goto(path);
   await drawn(page);
   await soundReady(page);
+}
+
+/** Show this part alone. */
+async function onlyPart(page: Page, name: string): Promise<void> {
+  await page.locator("[data-display-parts]").click();
+  await page.getByRole("button", { name: text.display.onlyPart(name) }).click();
 }
 
 /** The parts the page shows, by id, as it asked the renderer to draw them. */
@@ -76,7 +82,7 @@ async function clearOfReserved(page: Page, playbar: "[data-playbar]" | "[data-pl
   }
 }
 
-test("on a phone a member sees one part at a time; the part chosen is shown again after a reload", async ({ browser }) => {
+test("on a phone a member sees the first part, then those they choose, shown again after a reload", async ({ browser }) => {
   const id = seed();
   const page = await loggedIn(browser, EDITOR, PHONE);
   const errors = pageErrors(page);
@@ -91,15 +97,24 @@ test("on a phone a member sees one part at a time; the part chosen is shown agai
   await expect.poll(() => namesDrawn(page, names)).toEqual([first!.name]);
   await expect(page.locator("[data-cursor]")).toHaveCount(0);
 
-  await chooseInSheet(page, page.locator("[data-part-switcher]"), second!.name);
+  await onlyPart(page, second!.name);
   await expect(partsShown(page)).toHaveAttribute("data-parts", second!.id);
   await expect.poll(() => namesDrawn(page, names)).toEqual([second!.name]);
 
   // Opened again: the page loads anew.
   await openToRead(page, `/scores/${id}`);
   await expect(partsShown(page)).toHaveAttribute("data-parts", second!.id);
-  await expect(page.locator("[data-part-switcher]")).toHaveText(second!.name);
+  await expect(page.locator("[data-display-parts]")).toHaveText(second!.name);
   await expect.poll(() => namesDrawn(page, names)).toEqual([second!.name]);
+
+  // Another beside it, for this member alone; kept too.
+  await page.locator("[data-display-parts]").tap();
+  await page.getByRole("checkbox", { name: names[2]! }).check();
+  await expect(partsShown(page)).toHaveAttribute("data-parts", `${second!.id},${parts[2]!.id}`);
+  await expect.poll(() => namesDrawn(page, names)).toEqual([second!.name, names[2]!]);
+  await openToRead(page, `/scores/${id}`);
+  await expect(page.locator("[data-display-parts]")).toHaveText(text.display.shownParts(second!.name, 2, 3));
+  await expect(partsShown(page)).toHaveAttribute("data-parts", `${second!.id},${parts[2]!.id}`);
   expect(errors).toEqual([]);
 });
 
@@ -120,13 +135,13 @@ test("900 px wide, a member gets the wide Read view: every part, no cursor, and 
   await expect(playing).toHaveAttribute("data-bar", "1");
 
   // Where bar 3 is drawn: played up to it, paused there, and stopped (back at the start).
-  await page.getByRole("button", { name: text.player.play }).click();
+  await page.getByRole("button", { name: text.player.play, exact: true }).click();
   await expect(playing).toHaveAttribute("data-bar", "3", { timeout: 15_000 });
-  await page.getByRole("button", { name: text.player.pause }).click();
+  await page.getByRole("button", { name: text.player.pause, exact: true }).click();
   await expect(page.locator('[data-player="paused"]')).toBeVisible();
   await expect(playing).toHaveAttribute("data-bar", "3");
   const third = (await page.locator("[data-playhead]").boundingBox())!;
-  await page.getByRole("button", { name: text.player.stop }).click();
+  await page.getByRole("button", { name: text.player.stop, exact: true }).click();
   await expect(playing).toHaveAttribute("data-bar", "1");
 
   // The click moves playback, and does not start it.
@@ -155,7 +170,7 @@ test("a guest opening a read-only link gets the Read view, and can play", async 
   // A guest has the mixer too, kept in their own browser.
   await guest.locator("[data-toggle-mixer]").click();
   await guest.locator("[data-mixer-panel]").getByLabel(text.mixer.speed).selectOption({ label: text.mixer.percent(1.5) });
-  await guest.getByRole("button", { name: text.player.play }).click();
+  await guest.getByRole("button", { name: text.player.play, exact: true }).click();
   await expect(guest.locator("[data-playing-bar]")).toHaveAttribute("data-bar", "2", { timeout: 15_000 });
   expect(errors).toEqual([]);
 });
@@ -289,7 +304,7 @@ test("on a phone a tap on a mark puts a box round it and says its name, through 
   expect(await markSelected(page)).toBeNull();
   await tapWords(page, "Am", true);
   await expect(markName(page)).toHaveText("拍點文字");
-  await chooseInSheet(page, page.locator("[data-part-switcher]"), "Voice");
+  await onlyPart(page, "Voice");
   await expect(markName(page)).toHaveCount(0);
   expect(await markSelected(page)).toBeNull();
   expect(await scoreOf(page)).toEqual(before);

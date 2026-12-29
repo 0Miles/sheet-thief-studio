@@ -56,6 +56,8 @@ test("the parts shown are at hand to the keys as their popover opens, and Esc go
   await page.keyboard.press("Enter");
   await expect(page.getByRole("checkbox", { name: "吉他 1" })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: strings.score.display.onlyPart("吉他 1") })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("checkbox", { name: "鼓 1" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(button).toBeFocused();

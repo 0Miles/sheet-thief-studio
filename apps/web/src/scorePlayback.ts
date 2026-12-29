@@ -100,7 +100,7 @@ export function useScorePlayback({ scroller, reserved, startTick, reading, hidde
     else if (box.y + box.height > element.scrollTop + element.clientHeight - REVEAL_MARGIN) scrollTo(box.y + box.height - element.clientHeight + REVEAL_MARGIN);
   }
 
-  /** Show where playback is: the bar in the toolbar, the place on the page, kept on screen while following. */
+  /** Show where playback is heard to be: the bar in the toolbar, the place on the page, kept on screen while following. */
   function showPlayback(tick: number): void {
     if (engine === undefined || stopped.value) return;
     const played = engine.player.barAt(tick);
@@ -175,10 +175,10 @@ export function useScorePlayback({ scroller, reserved, startTick, reading, hidde
     made.player.onState((state) => {
       playerState.value = state;
       // Once the first sound is in, the Read view can show where playback is.
-      showPlayback(made.player.position.tick);
+      showPlayback(made.player.heard.tick);
     });
     made.player.onFinished(showStopped);
-    made.player.onPosition((position) => showPlayback(position.tick));
+    made.player.onHeard((position) => showPlayback(position.tick));
   }
 
   return {
