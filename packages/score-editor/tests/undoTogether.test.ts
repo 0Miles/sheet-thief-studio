@@ -1257,3 +1257,49 @@ describe("a tie taken off by what another member put before it does not make a n
     whole(mine, theirs);
   });
 });
+
+test("a beat another puts back as this member had it, and undoes again, is found again, and nothing hangs", () => {
+  const { mine, theirs } = two({ parts: ["pitched"], given: "C5/4 E5/4 F5/2" }, false);
+  for (const [each, keys] of [[theirs, "0"], [mine, "Ctrl+5"], [theirs, "6"], [mine, "7"], [theirs, "Ctrl+Z"]] as const) {
+    each.type(keys);
+    theirs.sync();
+  }
+  whole(mine, theirs);
+});
+
+test("a tie undo writes back is taken off when the note before it gave way, whatever wrote there since", () => {
+  const { mine, theirs } = two({ given: "s1=5/1 ~s1=5/1" }, true);
+  mine.session.moveTo(mine.at("0"));
+  mine.session.moveTo(mine.at("0", { bar: 1 }), { extend: true });
+  mine.type("Shift+5");
+  theirs.sync();
+  theirs.session.moveTo(theirs.at("1/2", { line: 2 }));
+  theirs.type("Shift+6 7");
+  theirs.sync();
+  mine.type("Ctrl+Z");
+  theirs.sync();
+  whole(mine, theirs);
+  expect(mine.shown()).toBe("s1=5/2 s2=7/2 | s1=5/1");
+  expect(flagsOf(mine.json())).toEqual([]);
+});
+
+test.each<[given: string, writes: [at: string, keys: string][], notes: string[]]>([
+  ["C5/4 D5/4 E5/2 F5/4 G5/4 A5/4 B5/4", [["1/4", "C"], ["1/2", "D"]], ["C4/4", "D4/4"]],
+  ["C5/1 F5/2 G5/2", [["1/2", "C"]], ["C4/4"]],
+])("what another wrote on beats a time signature left behind before they saw it stays whole when that is undone: %s", (given, writes, notes) => {
+  for (const firstWins of [true, false]) {
+    const { mine, theirs } = two({ parts: ["pitched"], bars: 2, given }, firstWins);
+    mine.session.setTimeSig({ numerator: 7, denominator: 8 });
+    for (const [at, key] of writes) {
+      theirs.session.moveTo(theirs.at(at, { bar: 1 }));
+      theirs.type(`N 5 ${key} Esc`);
+    }
+    const wrote = theirs.shown().split(" | ")[1]!.split(" ").filter((beat) => /^[CD]\d/.test(beat));
+    expect(wrote).toHaveLength(notes.length);
+    theirs.sync();
+    mine.type("Ctrl+Z");
+    theirs.sync();
+    whole(mine, theirs);
+    for (const beat of wrote) expect(mine.shown().split(" | ")[1]!.split(" ")).toContain(beat);
+  }
+});

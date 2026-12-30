@@ -6,6 +6,8 @@ import { drumLineOfKey } from "./drums";
 import { lineOfPitch } from "./pitch";
 import { barLength, durationLasting, isPlain, lengthOf, positionKey, positionOf, SHORTEST, splitLength } from "./positions";
 import {
+  allBars,
+  allParts,
   type BarJSON,
   barsOf,
   type BeatDuration,
@@ -40,6 +42,7 @@ import {
   type YPart,
   type YVoice,
 } from "./schema";
+import { isInScore } from "./takenOut";
 import { filledBeats, pickupEnd, type Span, spansOf, type TimedBeat, tupletAt } from "./timedVoice";
 import { ownNote } from "./values";
 
@@ -135,7 +138,7 @@ function once<T>(make: (key: string) => T): (key: string) => T {
   };
 }
 
-/** Read the voices of a document (`Drawn`); `barIds`, when its bars are known already; `parts`, to read those taken out of the score too. */
+/** Read the voices of a document (`Drawn`); `barIds`, when its bars are known already, or to read some taken out of the score too; `parts`, to read those taken out of it too. */
 export function readDrawn(doc: Y.Doc, barIds: readonly string[] = ordered(barsOf(doc)), parts: Pick<Y.Map<YPart>, "get"> = partsOf(doc)): Drawn {
   const indexes = new Map(barIds.map((barId, index) => [barId, index]));
   const reader = once((partId) => readerOf(parts.get(partId)));
@@ -145,7 +148,7 @@ export function readDrawn(doc: Y.Doc, barIds: readonly string[] = ordered(barsOf
 
   // A pickup anywhere but first is none, as reading has it.
   const measure = once((barId): { timeSig: TimeSignature; anacrusis?: true } => {
-    const bar = barsOf(doc).get(barId);
+    const bar = allBars(doc).get(barId);
     return { timeSig: timeSigOf(bar), ...(bar?.get("anacrusis") === true && indexes.get(barId) === 0 && { anacrusis: true }) };
   });
 
@@ -205,11 +208,20 @@ export function readDrawn(doc: Y.Doc, barIds: readonly string[] = ordered(barsOf
   };
 }
 
+/**
+ * The voices as they are drawn once some bars, and any part, are in the score, be they out of it now:
+ * undo writes there too, and what it leaves is what is seen when they come back (docs/spec/commands.md,
+ * section 8). For those in it, as `readDrawn` has them.
+ */
+export function readDrawnWith(doc: Y.Doc, barIds: readonly string[]): Drawn {
+  return readDrawn(doc, ordered([...allBars(doc)].filter(([id, bar]) => barIds.includes(id) || isInScore(bar))), allParts(doc));
+}
+
 function keySigsIn(doc: Y.Doc, barIds: readonly string[]): Map<string, KeySignature> {
   let key: KeySignature = DEFAULT_KEY_SIG;
   return new Map(
     barIds.map((barId) => {
-      const read = parsePlain(keySigSchema, barsOf(doc).get(barId)?.get("keySig"));
+      const read = parsePlain(keySigSchema, allBars(doc).get(barId)?.get("keySig"));
       if (read.success) key = read.data;
       return [barId, key];
     }),

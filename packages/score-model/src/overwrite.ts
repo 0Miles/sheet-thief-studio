@@ -16,9 +16,9 @@ import { type BeatFields, isMoved, leftBy, readBeatFields, readsAsBeat, saysMove
 import { type BeatDuration, beatFieldFits, beatSchema, type Duration, LOCAL, type NoteJSON, type NoteValue, NOTE_VALUES, type PartKind, type VoiceAddress, type YBeat } from "./schema";
 import { placedIn, selectedVoices } from "./selected";
 import { hasTime, movedBy, offsetAt, piecesOver, reachOf, sameTuplet, type Span, spansOf, timeOfTuplet, tupletAt, type TupletGroup, tupletsIn } from "./timedVoice";
-import { looseningTies } from "./ties";
+import { dropTiesAfter, looseningTies } from "./ties";
 import { withoutFields, writable } from "./values";
-import { canFill, canStart, type Drawn, isRest, notesAt, notesBefore, pitchOfKey, type Placed, readDrawn, type Slot, type TimedBar } from "./voices";
+import { canFill, canStart, type Drawn, isRest, notesAt, notesBefore, pitchOfKey, type Placed, readDrawn, readDrawnWith, type Slot, type TimedBar } from "./voices";
 
 export type Notes = Readonly<Record<string, NoteJSON>>;
 
@@ -281,15 +281,15 @@ function heldFrom(from: number, { at, end, duration: { tuplet } }: Span): { from
  * Beats an undo brought back (`"beat"`) or gave their length back (`"length"`), by position, give way
  * to those another member wrote since, in its transaction: they end where one of those starts, and
  * one that starts under them comes back only after them, up to the next beat (docs/spec/commands.md,
- * section 8). A tie is taken off a note that no longer goes on from one of them only when the undo
+ * section 8). A tie is taken off a note after one of them that goes on from nothing only when the undo
  * wrote it (`ours`). One given its length back that another member wrote on is among both: it gives way
  * to the rest. A tuplet of theirs that starts later has all of its time; of one that gave way to others in its own, rests
  * alone do not come back. What each that gave way is now, by position: where its beats are, none when
- * nothing is left of it.
+ * nothing is left of it. In a bar or a part out of the score too: it is to be right once that is back.
  */
 export function giveWay(doc: Y.Doc, address: VoiceAddress, back: ReadonlyMap<string, "beat" | "length">, since: ReadonlySet<string>, ours: (notes: Y.Map<NoteJSON>, key: string) => boolean): Map<string, string[]> {
   const gave = new Map<string, string[]>();
-  const bar = readDrawn(doc).bar(address);
+  const bar = readDrawnWith(doc, [address.barId]).bar(address);
   if (bar === undefined) return gave;
   const { beats, reader } = bar;
   const spans = spansOf(beats, reader.kind);
@@ -298,7 +298,6 @@ export function giveWay(doc: Y.Doc, address: VoiceAddress, back: ReadonlyMap<str
     const key = positionKey(at);
     const what = back.get(key);
     if (what === undefined) continue;
-    const loosening = (change: () => void) => looseningTies(doc, bar, end, change, (note) => ours(note.map, note.key));
     const others = theirs.filter((each) => each.at !== at).map((each) => heldFrom(at, each));
     const free = others.reduce((from, each) => (each.from <= from && each.end > from ? each.end : from), at);
     const next = others.find((each) => each.from > at && each.from < end);
@@ -306,14 +305,13 @@ export function giveWay(doc: Y.Doc, address: VoiceAddress, back: ReadonlyMap<str
       if (what === "length") continue;
       const left = free >= end || isSilent(bar, duration, beat) ? [] : entriesOf(reader.kind, restOf(spans, index, bar, free), untiedNotes(notesOn(beat)));
       const carried = carriedOf(markingsOn(bar, beat));
-      loosening(() => {
-        beats.delete(key);
-        for (const entry of left) putBeat(bar, { ...entry, carried });
-      });
+      beats.delete(key);
+      for (const entry of left) putBeat(bar, { ...entry, carried });
       gave.set(key, left.map(({ piece }) => positionKey(piece.at)));
     } else if (next !== undefined) {
-      loosening(() => void gave.set(key, [key, ...endAt(bar, spans, index, next.from).map((piece) => positionKey(piece.at))].filter((each) => beats.has(each))));
-    }
+      gave.set(key, [key, ...endAt(bar, spans, index, next.from).map((piece) => positionKey(piece.at))].filter((each) => beats.has(each)));
+    } else continue;
+    dropTiesAfter(doc, bar, end, (note) => ours(note.map, note.key));
   }
   const came = new Set([...back].flatMap(([key, what]) => (what === "beat" ? (gave.get(key) ?? [key]) : [])));
   const now = spansOf(beats, reader.kind);
