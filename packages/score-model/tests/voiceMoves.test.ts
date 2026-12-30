@@ -1,7 +1,7 @@
 // Notes moved to the other voice of their staff (docs/spec/commands.md, 5.9).
 import { describe, expect, test } from "vitest";
 
-import { changeBeatAt, cursorAt, docToJson, fermataToggle, flagsOf, makeTupletAt, moveNotesToVoice, removeTuplet, setDynamic, setText, writeBeat } from "../src/index";
+import { changeBeatAt, cursorAt, docToJson, fermataToggle, flagsOf, makeTupletAt, moveNotesToVoice, removeTuplet, setChord, setDynamic, setLyric, setText, writeBeat } from "../src/index";
 import { apart, editing, EIGHTH, fret, HALF, over, QUARTER, typeNotes, wholeBars } from "./editing";
 import { transactionsOf, undoOf } from "./support";
 
@@ -21,13 +21,15 @@ describe("one beat", () => {
     const { doc, at, both } = staff();
     typeNotes(doc, at("0"), [C, D]);
     changeBeatAt(doc, at("1/4"), setDynamic("mf"));
-    setText(doc, at("1/4"), "Am");
+    setText(doc, at("1/4"), "Solo");
+    setChord(doc, at("1/4"), { name: "Am" });
+    setLyric(doc, at("1/4"), "la", "lyric3");
     const was = docToJson(doc);
     const transactions = transactionsOf(doc);
     expect(moveNotesToVoice(doc, at("1/4", { line: 2 }), null, 1)).toBe(true);
     expect(transactions.count).toBe(1);
     expect(both()).toEqual(["n72/4 _/4 _/2 | ", expect.stringMatching(/^_\/4 n74\/4\S* _\/2 \| $/)]);
-    expect(docToJson(doc).parts[0]!.content[at("0").barId]!["0:1"]).toMatchObject([{ at: "1/4", dynamic: "mf", text: "Am" }]);
+    expect(docToJson(doc).parts[0]!.content[at("0").barId]!["0:1"]).toMatchObject([{ at: "1/4", dynamic: "mf", text: "Solo", chord: { name: "Am" }, lyric3: "la" }]);
     expect(moveNotesToVoice(doc, at("1/4", { ...SECOND, line: 2 }), null, 0)).toBe(true);
     expect(docToJson(doc)).toEqual(was);
   });

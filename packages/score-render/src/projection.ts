@@ -9,7 +9,9 @@ import {
   type BeatJSON,
   type BendType,
   beatTicks,
+  type ChordSymbolJSON,
   DEFAULT_TEMPO,
+  diagramFor,
   drawnAccidentalOf,
   DYNAMICS,
   EXCLUSIVE_ARTICULATIONS,
@@ -24,6 +26,7 @@ import {
   lengthOf,
   linkReaches,
   linksOn,
+  LYRIC_FIELDS,
   type NoteJSON,
   type NoteValue,
   type PartJSON,
@@ -420,6 +423,35 @@ function projectGrace(part: PartJSON, beat: FilledBeat, grace: GraceJSON, before
 }
 
 /**
+ * A chord symbol as alphaTab has one: its frets as the score's, the highest string first and counted
+ * from the nut. Without a diagram, or with one for another number of strings (`diagramFor`), it is
+ * its name alone.
+ */
+function projectChord({ name, diagram }: ChordSymbolJSON, part: PartJSON): alphaTab.model.Chord {
+  const chord = new model.Chord();
+  chord.name = name;
+  const shown = diagramFor({ name, diagram }, part);
+  chord.showDiagram = shown !== undefined;
+  if (shown !== undefined) {
+    chord.strings = [...shown.frets];
+    chord.firstFret = shown.firstFret;
+    chord.barreFrets = [...(shown.barres ?? [])];
+  }
+  return chord;
+}
+
+/**
+ * The lines of lyrics under a beat, one a verse; those between that have no syllable there are empty,
+ * and keep their row. A melisma's empty syllable draws nothing, as none does: a beat with no other
+ * has no lyrics (`[""]` would be a syllable of nothing). A `-` at the end is drawn as it is.
+ */
+function versesOf(json: BeatJSON): string[] | null {
+  const lines = LYRIC_FIELDS.map((field) => json[field] ?? "");
+  while (lines.at(-1) === "") lines.pop();
+  return lines.length > 0 ? lines : null;
+}
+
+/**
  * A beat of the score, at `dynamic`: the one in force in its voice where it starts, its own when
  * it has one; drawn on it only when it has one.
  */
@@ -441,9 +473,7 @@ function projectBeat(part: PartJSON, json: FilledBeat, around: Neighbours, dynam
   if (json.slap) beat.slap = true;
   if (json.pop) beat.pop = true;
   if (json.text) beat.text = json.text;
-  // One line of lyrics; a melisma's empty syllable is none (`[""]` would be a syllable of nothing),
-  // and a `-` at the end is drawn as it is.
-  if (json.lyric) beat.lyrics = [json.lyric];
+  beat.lyrics = versesOf(json);
   if (json.hairpin) beat.crescendo = HAIRPINS[json.hairpin];
   // Only when there is a beat after it: alphaTab looks for where a slur ends past the last beat of
   // the score, and throws.
@@ -548,19 +578,22 @@ export function fermata(): alphaTab.model.Fermata {
 }
 
 /**
- * One bar of one staff of a part, with every voice the staff has, each filled with rests where
+ * One bar of a staff of a part, with every voice the staff has, each filled with rests where
  * nothing is written. A dynamic holds from its beat on, in its voice (docs/spec/schema.md, section
- * 8): each voice starts at the dynamic in force at the end of the same voice in `previous`, the bar
- * before (none for the first). A dynamic written on a rest is drawn on the next beat of its voice
+ * 8): each voice starts at the dynamic in force at the end of the same voice in the bar before
+ * (none for the first). A dynamic written on a rest is drawn on the next beat of its voice
  * that is not a rest, in this bar or a later one, unless one is written on that beat or a rest
  * before it: alphaTab draws none on a rest (#97).
- * Returns the time of its beats by voice.
+ * The chord symbols go on the staff, `atStaff`, which has them by their content: a beat only names
+ * one, and alphaTab cannot draw one its staff has not. Returns the time of its beats by voice.
  */
-function projectBar(source: Source, part: PartJSON, index: number, staff: number, voiceCount: number, fermatas: ReadonlySet<number>, previous: AtBar | undefined): { bar: AtBar; times: BeatTime[][] } {
+function projectBar(source: Source, part: PartJSON, index: number, atStaff: AtStaff, voiceCount: number, fermatas: ReadonlySet<number>): { bar: AtBar; times: BeatTime[][] } {
   const { json, fill } = source;
   const bar = json.bars[index] as BarJSON;
   const keySig = source.keys[index] as KeySignature;
   const pickup = index === 0 ? source.pickup : null;
+  const staff = atStaff.index;
+  const previous = atStaff.bars[index - 1];
   const entering = dynamicsLeaving(previous, voiceCount);
   const undrawnEntering = dynamicsUndrawn(previous, voiceCount);
   const undrawnLeavingBar: boolean[] = [];
@@ -617,6 +650,11 @@ function projectBar(source: Source, part: PartJSON, index: number, staff: number
       }
       const after = beatIndex < written.length ? beatAfter(written, beatIndex, following) : undefined;
       const atBeat = projectBeat(part, beat, { before, after }, dynamic);
+      if (beat.chord) {
+        const chord = projectChord(beat.chord, part);
+        atBeat.chordId = chord.uniqueId;
+        atStaff.addChord(chord.uniqueId, chord);
+      }
       // A slur over the barline goes on over the rests that fill a pickup bar.
       if (beatIndex >= written.length) atBeat.isLegatoOrigin = slurs(written.at(-1), following[0]);
       if (fermatas.has(time.at)) atBeat.fermata = fermata();
@@ -744,6 +782,10 @@ export function projectScore(json: ScoreJSON, settings: alphaTab.Settings, timin
   // as one list above the score, where those of several parts were drawn over each other
   // (docs/spike-report.md, 其他意外).
   score.stylesheet.tuningDisplayMode = model.TuningDisplayMode.Staff;
+  // A chord diagram is drawn over its beat, where it is a mark like any other, not in a list of all of
+  // them over the score, which is part of no system (ink.ts).
+  score.stylesheet.globalDisplayChordDiagramsOnTop = false;
+  score.stylesheet.globalDisplayChordDiagramsInScore = true;
   const projection: Projection = {
     score,
     json,
@@ -783,7 +825,7 @@ export function projectScore(json: ScoreJSON, settings: alphaTab.Settings, timin
       setUpStaff(staff, part);
       const voiceCount = voiceCounts[staffIndex] as number;
       fermatas.forEach((inBar, barIndex) => {
-        const built = projectBar(source, part, barIndex, staffIndex, voiceCount, inBar, staff.bars[barIndex - 1]);
+        const built = projectBar(source, part, barIndex, staff, voiceCount, inBar);
         staff.addBar(built.bar);
         recordTimes(projection, trackIndex, staffIndex, barIndex, built.times);
       });
@@ -977,7 +1019,7 @@ export function replaceBars(projection: Projection, json: ScoreJSON, barIds: rea
       track.staves.forEach((staff, staffIndex) => {
         const old = staff.bars[barIndex] as AtBar;
         const voiceCount = (voiceCounts[trackIndex] as number[])[staffIndex] as number;
-        const built = projectBar(source, part, barIndex, staffIndex, voiceCount, fermatas, staff.bars[barIndex - 1]);
+        const built = projectBar(source, part, barIndex, staff, voiceCount, fermatas);
         const atBar = built.bar;
         atBar.staff = staff;
         atBar.index = barIndex;

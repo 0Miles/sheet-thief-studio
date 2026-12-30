@@ -95,7 +95,7 @@ interface Cut {
   voice: Shared;
   at: string;
   whole: HeldMap;
-  pieces: ReadonlyMap<string, Held | undefined>;
+  pieces: Map<string, Held | undefined>;
 }
 
 interface Step<Place> {
@@ -376,8 +376,10 @@ export function createHistory<Place>(doc: Y.Doc, othersWrote: () => void): Histo
       if (!beat.map._item?.deleted) continue;
       const now = heldNow(beat.map._item.parent as Shared, beat.map._item.parentSub!);
       if (!isMap(now) || !held.some((each) => reads(now, each))) continue;
-      if (beats.has(now.map)) {
-        beat.into = beatOf(now.map);
+      // Its own map again is no other beat: followed to itself, it would be looked for without end.
+      const there = beats.has(now.map) ? beatOf(now.map) : beat;
+      if (there !== beat) {
+        beat.into = there;
         beat.into.cut ??= beat.cut;
         among.delete(beat);
         add(beat.into, held);
@@ -435,6 +437,22 @@ export function createHistory<Place>(doc: Y.Doc, othersWrote: () => void): Histo
     return { voice, at };
   }
 
+  /** A note of a beat was put back: the pieces cut from that beat, which are tied to it, have it so too, unless another member wrote on them since. */
+  function changePieces(notes: Shared, key: string): void {
+    const { cut } = beatOf(notes._item!.parent as Shared);
+    const voice = cut && current(cut.voice);
+    if (cut === undefined || voice === undefined || !cut.pieces.has(cut.at)) return;
+    const note = valueOf(heldNow(notes, key));
+    for (const [piece, left] of cut.pieces) {
+      const now = heldNow(voice, piece);
+      const its = isMap(now) ? now.fields.get("notes") : undefined;
+      if (piece === cut.at || !isMap(its) || its.fields.size === 0 || !reads(now, left)) continue;
+      if (note === undefined) its.map.delete(key);
+      else its.map.set(key, { ...note, tie: true });
+      cut.pieces.set(piece, heldNow(voice, piece));
+    }
+  }
+
   /** Say that undoing takes a bar or a part out of the score, and what the member saw in it. */
   function takeOut(item: Shared, step: string, mark: Pick<OutMark, "out">): void {
     writeOutMark(item, step, { ...mark, seen: seenIn(doc, item) });
@@ -484,9 +502,10 @@ export function createHistory<Place>(doc: Y.Doc, othersWrote: () => void): Histo
    * since in its time, so that a bar is no fuller than it was. `ours` says which notes the step
    * being taken back wrote. A bar or a part the step put in the score that another member wrote in
    * stays, with what the step wrote there and the ties and the pickup its coming changed; only what
-   * the step took away in it comes back. Whether there is one.
+   * the step took away in it comes back. Whether there is one. `isLater` says whether later steps of
+   * this member wait: what they wrote is not as it will be.
    */
-  function takeBack({ changes, stood, emptied, moved }: Changes, effect: "undo" | "redo", ours: (map: Shared, key: string) => boolean): boolean {
+  function takeBack({ changes, stood, emptied, moved }: Changes, effect: "undo" | "redo", ours: (map: Shared, key: string) => boolean, isLater: boolean): boolean {
     const kept = [...moved].flatMap(([item, { held }]) => (held !== undefined && isInScore(inPlaceOf(item)) && writtenSince(holding(inPlaceOf(item)), held) ? [inPlaceOf(item)] : []));
     const barStays = kept.some((item) => item._item!.parent === bars);
     /** Take back whether the bars and the parts are in the score, those the step put in or those it took out. */
@@ -572,7 +591,12 @@ export function createHistory<Place>(doc: Y.Doc, othersWrote: () => void): Histo
       const beat = beatIn(change)?.map;
       return beat !== undefined && !saysMoved(change.key) && [...beat.keys()].some((name) => saysMoved(name) && !changes.some(({ on, key }) => on === beat && key === name));
     };
-    for (const change of changes.filter((each) => standing(each) && !isLeftToo(each))) {
+    /** Whether a division left a beat behind on which nobody wrote since: it is no beat until its mark goes. */
+    const isAway = (beat: Shared): boolean => heldNow(voiceAround(beat)!, beat._item!.parentSub!) === undefined;
+    const taking = changes.filter((each) => standing(each) && !isLeftToo(each));
+    /** Those that are beats again: told before anything is put back on them. */
+    const again = new Set(taking.filter(({ on, key, before }) => before === undefined && saysMoved(key) && voiceAround(on) !== undefined && isAway(on)));
+    for (const change of taking) {
       const { on, key, before, after } = change;
       const map = current(on)!;
       const there = heldNow(map, key);
@@ -609,6 +633,8 @@ export function createHistory<Place>(doc: Y.Doc, othersWrote: () => void): Histo
         map.set(key, isUntied(valueOf(there), valueOf(after)) ? withoutTie(valueOf(before)) : made(before));
       } else if (there !== undefined) map.delete(key);
       if (voice && before !== undefined) comesBack(map, key, "beat");
+      if (again.has(change)) comesBack(voiceAround(map)!, map._item!.parentSub!, "beat");
+      if (isNotes(map)) changePieces(map, key);
       if (isLength(map, key)) comesBack(voiceAround(map)!, map._item!.parentSub!, "length");
     }
     for (const [on, { before, after }] of stood) {
@@ -624,7 +650,9 @@ export function createHistory<Place>(doc: Y.Doc, othersWrote: () => void): Histo
     }
     takeBackMoves(true);
     for (const item of [...moved.keys()].map(inPlaceOf)) if (!isInScore(item) && isEmpty(item)) goesWith(item);
-    dropLooseTies(doc, tied);
+    // Where later steps wait, the note one goes on from may be as they left it: out of the score its tie shows nowhere yet.
+    const isShown = ({ partId, barId }: Spot): boolean => [parts.get(partId), bars.get(barId)].every(isInScore);
+    dropLooseTies(doc, isLater ? tied.filter(isShown) : tied);
     return kept.length > 0;
   }
 
@@ -735,7 +763,7 @@ export function createHistory<Place>(doc: Y.Doc, othersWrote: () => void): Histo
         divided = division && divideBack(doc, division, isWhole(made));
         if (divided !== undefined) return addBarsTo(from, division!, divided);
         if (division !== undefined) for (const each of made) emptyAdded(each, division.id);
-        for (const each of [...made].reverse()) stays = takeBack(each, effect, ours) || stays;
+        for (const each of [...made].reverse()) stays = takeBack(each, effect, ours, from.length > next) || stays;
       }, TAKING);
       if (stays) othersWrote();
       const did = taken as Changes | null;

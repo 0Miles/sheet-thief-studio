@@ -16,7 +16,7 @@
 - `event.isComposing` 為真的事件一律忽略。**補充**：`keyCode` 是 229 的事件也忽略。理由：Safari 在結束組字的那一次 keydown（例如用 `Enter` 或 `Space` 選字）送出的 `isComposing` 是 false、`keyCode` 是 229；不忽略的話，用注音打歌詞時，選字的 `Space` 會同時存入音節並跳到下一拍。這條也適用於第 6 節的文字輸入模式。
 - **AltGr**：歐系鍵盤用 `AltGr` 打出字元的鍵（`getModifierState("AltGraph")` 為真，而事件不帶 `ctrlKey` 與 `altKey`）不算快捷鍵。送出 `Ctrl+Alt` 的瀏覽器分不出來，照 `Ctrl+Alt` 比對；受影響的只有 `Ctrl+Alt+1`、`Ctrl+Alt+2`（第 2 節標待實測）。
 - 按住不放的自動重複（`event.repeat`），只有逐級的動作再做一次：移動與延伸選取、`[` `]`、`↑` `↓`、`Alt+Shift+↑` `Alt+Shift+↓`、`Q` `W` 與加 `Shift` 的（`bindings.ts` 的 `repeat`）。其他的忽略，避免一次灌進一串音。
-- 焦點在文字輸入框（歌詞、`text`、面板的欄位）時，按鍵屬於輸入框，不是快捷鍵（`Esc`、`Enter` 等模式鍵除外，見第 6 節）。
+- 焦點在文字輸入框（和弦、歌詞、`text`、面板的欄位）時，按鍵屬於輸入框，不是快捷鍵（`Esc`、`Enter` 等模式鍵除外，見第 6 節）。
 - **補充**（#197）：焦點在譜面捲動區裡的按鈕或其他互動元素（`button`、`a[href]`、`input`、`select`、`textarea`，或它們裡面的元素）上時，按鍵屬於那個元素，打譜的鍵、`Space` 與 `O` 都不處理：`Space`、`Enter` 觸發那個按鈕（「加小節」、譜面載入失敗時的「重試」），不播放、不開文字輸入框。功能鍵在整頁都有效（第 5 節）。按鈕做完事後焦點回到譜面，接著的鍵照常。編輯視圖與樂句編輯器共用同一個判斷（`apps/web/src/ownKeys.ts` 的 `hasOwnKeys`）。
 - 處理了的按鍵呼叫 `preventDefault()`。**例外**：`Mod+C`、`Mod+X`、`Mod+V` 不攔，讓瀏覽器觸發 `copy`、`cut`、`paste` 事件，剪貼簿的工作在那些事件裡做（[`phrases.md`](phrases.md)）。Windows 的舊組合 `Shift+Insert`（貼上）、`Shift+Delete`（剪下）也會觸發同樣的事件，照同樣的規則處理（補充）；Mac 沒有這兩個。
 
@@ -125,7 +125,6 @@
 | `Shift+,` `Shift+.` | 漸強、漸弱 | | 同左 |
 | `/` | 裝飾音：短倚音（acciaccatura） | | 同左 |
 | `Ctrl+D` | 力度：沒有 → pp → p → mp → mf → f → ff → 沒有 | 待實測：加入書籤。備援：記號面板 | `Cmd+D` |
-| `Ctrl+K` | 拍點文字（和弦名稱） | 待實測：搜尋列。備援：`Enter` | `Cmd+K` |
 | `Enter` | 拍點文字 | MuseScore 是換行，這裡的換行由譜面引擎決定 | 同左 |
 | `Ctrl+Z` `Ctrl+Y` `Ctrl+Shift+Z` | 復原、重做 | macOS 不用 `Cmd+Y` | `Cmd+Z` — `Cmd+Shift+Z` |
 | `Ctrl+C` `Ctrl+X` `Ctrl+V` | 複製、剪下、貼上 | | `Cmd+C` `Cmd+X` `Cmd+V` |
@@ -178,6 +177,9 @@
 | `;` | 休止 | | 同左 |
 | `↑` `↓` | 輸入模式：換弦。一般模式：格號加減 1 | | 同左 |
 | `Ctrl+↑` `Ctrl+↓` | 音高不變，移到相鄰的弦 | | `Cmd+↑` `Cmd+↓` |
+| `K` `Ctrl+K` | 和弦記號 | `Ctrl+K` 待實測：搜尋列。備援：`K` | `K` `Cmd+K` |
+| `Ctrl+L` | 歌詞 | 待實測：網址列。備援：`Shift+Enter` | `Cmd+L` |
+| `Shift+Enter` | 歌詞 | | 同左 |
 
 ### 4.2 Percussion
 
@@ -214,8 +216,11 @@
 | `Ctrl+↑` `Ctrl+↓` | 八度 | | `Cmd+↑` `Cmd+↓` |
 | `J` | 換同音異名的寫法 | | 同左 |
 | `Shift+N` | tenuto | 弦樂 TAB 的 `Shift+N` 是泛音；鼓沒有 tenuto | 同左 |
+| `K` `Ctrl+K` | 和弦記號 | `Ctrl+K` 待實測：搜尋列。備援：`K` | `K` `Cmd+K` |
 | `Ctrl+L` | 歌詞 | 待實測：網址列。備援：`Shift+Enter` | `Cmd+L` |
 | `Shift+Enter` | 歌詞 | | 同左 |
+
+**補充**（和弦與歌詞）：`Ctrl+K` 照 MuseScore 是和弦記號，不再是拍點文字（那是 `Enter`，三種聲部都有）；加上 `K` 是因為 `Ctrl+K` 還待實測。和弦與歌詞的鍵在 pitched 與 fretted 相同，鼓沒有這些鍵。
 
 ## 5. 面板與模式的鍵
 
@@ -243,17 +248,23 @@ Mac 上的 `Enter` 是 `Return`，`Delete` 是 `Fn+delete`（標著 `delete` 的
 
 ### 6.1 `text`（三種聲部都有）
 
-- 在游標拍點（輸入模式是剛輸入的拍點；補上的休止也可以）開一個內嵌輸入框，內容預先填入現有的 `text`。
+- 在游標拍點（輸入模式是剛輸入的拍點；補上的休止也可以）開一個內嵌輸入框，內容預先填入現有的 `text`。沒寫過東西的第二聲線沒有拍點，不開。
 - `Enter`：存入（一個 Command）並關閉；空字串表示移除。
 - `Esc`：不存，關閉。
 - 64 字元以內。
+- **補充**（和弦與歌詞）：文字沒改過時 `Enter` 不寫入。那個拍點已經被別人拿掉時，框關閉並提示 `strings.score.textGone`。
 - 屬性面板也可以改選到的那一個拍點的文字。段落名稱（`section`）從屬性面板的小節欄位編輯，不在這裡。
 - **補充**（#30）：輸入框的鍵也在綁定表上，情境是 `textEntry`（`bindings.ts` 的 `saveEntry`：`Enter`、`NumpadEnter`；`cancelEntry`：`Escape`），由 `textEntryEffectOf(key, platform)` 判斷；這個情境裡譜面的鍵都不作用，其餘的鍵是輸入框自己的（打字、`Backspace`、方向鍵），不傳到譜面。比對照第 1.1 節：`isComposing` 為真、或 `keyCode` 是 229 的鍵都不算，所以用注音選字的 `Enter` 不會存入。
-- **補充**（#30）：輸入框開在游標下方（`apps/web/src/overlay.ts` 的 `entryRect`），照 [`views.md`](views.md) 第 9 節避開保留區域：會伸進保留區域時整個移到它下方，高度不變（不像 `clearOf` 那樣切掉）；開啟時選取現有的文字，所以直接打字就是取代、按 `Backspace` 就是清空。右邊放不下時往左移，整個留在看得到的範圍裡。焦點離開輸入框（例如點譜面）時當成 `Esc`：不存。關閉後焦點回到譜面；是因為成員點了別的欄位或按鈕而關閉的，焦點留在那裡。輸入框是 `apps/web/src/components/InlineTextEntry.vue`。
+- **補充**（#30）：輸入框開在游標下方（`apps/web/src/overlay.ts` 的 `entryRect`），照 [`views.md`](views.md) 第 9 節避開保留區域：會伸進保留區域時整個移到它下方，高度不變（不像 `clearOf` 那樣切掉）；開啟時選取現有的文字，所以直接打字就是取代、按 `Backspace` 就是清空。右邊放不下時往左移，整個留在看得到的範圍裡。焦點離開輸入框（例如點譜面）時當成 `Esc`：不存。**補充**（和弦與歌詞）：只是切到別的視窗或分頁時不算離開（`popups.ts` 的 `windowLeft`：頁面自己的焦點還在框上），框和裡面的字留著，回來接著打；6.2、6.3 的框相同。打開時框和它的拍點捲到看得見的地方，因為按鈕在捲到哪裡時都能按；打開後不再跟隨播放位置。關閉後焦點回到譜面；是因為成員點了別的欄位或按鈕而關閉的，焦點留在那裡。輸入框是 `apps/web/src/components/InlineTextEntry.vue`。
 
-### 6.2 歌詞模式（只有 pitched 聲部）
+### 6.2 歌詞模式（pitched 與 fretted）
 
 - 在游標拍點旁邊開一個內嵌輸入框，內容預先填入現有的音節。游標拍點是休止時，從同一聲線的下一個非休止拍點開始（補充）。
+- **補充**（和弦與歌詞）：歌詞有四段。選著某一段的歌詞記號時從那一段開始，否則是第 1 段；`Space`、`-`、`Delete` 留在同一段。
+  - `↓`、`↑`：存入框裡的字，跳到同一個拍點的下一段、上一段。和 `Enter` 一樣，框是空的、那一段也沒有歌詞時不寫入。最後一段的 `↓`、第一段的 `↑` 什麼都不做，框裡的字留著。MuseScore 用 `Enter` 跳到下一段，這裡 `Enter` 是離開。
+  - 在框裡**貼上**不只一個音節的文字：從這個拍點起一個音一個音節放上去（[`commands.md`](commands.md) 5.5），一個 Command，框跳到後面的那個音；沒有時留在最後一個音上。貼上前框裡已經打的字，和貼上的文字接成一段一起放（選取著的字被取代，和一般輸入框相同）。貼上的文字只有一個音節時照一般輸入框貼上。
+  - 框裡打了**好幾個一個字一個音的字**（中文字、假名、韓文字；輸入法常常一次送出一整個詞）時，`Space`、`-`、`Enter`、`↓`、`↑` 和貼上一樣一個音放一個（[`commands.md`](commands.md) 5.5 的 `sungApart`），一個 Command，框跳到後面的那個音。後面的音不夠時，剩下的字都放在最後一個音上，不丟掉；那裡放不下 32 字元時整個拒絕。框打開時裡面已經有好幾個這樣的字時，改完仍然全部留在這個拍點，不動後面的音。
+  - 框裡的字和開框時相同、而別人這時改了那個拍點的歌詞時，`Space`、`Enter`、`↓`、`↑` 不寫入，別人寫的留著。
 - `Space`：存入音節，跳到同一聲線的下一個非休止拍點（可以跨小節）。
 - `-`：存入「音節加上 `-`」，表示字還沒結束，再跳到下一個。
 - 輸入框是空的時按 `Space`：存入空字串，也就是延長（melisma）。
@@ -262,17 +273,32 @@ Mac 上的 `Enter` 是 `Return`，`Delete` 是 `Fn+delete`（標著 `delete` 的
 - `Esc`：不存目前的輸入，離開歌詞模式。
 - **補充**：已經是最後一個非休止拍點時，存入後框留在那裡（和 MuseScore 相同）：自動關閉的話，接著打的字母會變成譜面的按鍵，改掉音符。要離開按 `Enter` 或 `Esc`。
 - 每存一個音節是一個 Command。32 字元以內。
-- **補充**（#50）：`Shift+Enter` 與 `Ctrl+L` 是 `bindings.ts` 的 `lyrics` 綁定（情境 `pitched`），在鼓與 fretted 聲部不是按鍵。`EditorSession` 用 `sungBeatFrom(doc, cursor, "here")` 找開框的拍點（游標拍點是休止時，往後找同一聲線的下一個非休止拍點；讀不懂的拍點略過），先把游標移過去（選取結束，也離開輸入模式），再以 `onEditLyric` 送出 `{ cursor, lyric }`（`lyricAt`：現有的音節，沒有或延長時是空字串）；從那裡往後都沒有非休止拍點時不送。唯讀時和 `Enter` 一樣被拒絕。
-- **補充**（#50）：框裡的鍵在綁定表上，情境是 `lyricEntry`：`nextSyllable`（`Space`）、`joinSyllable`（`Minus`、`NumpadSubtract`）、`removeSyllable`（`Delete`）；另外沿用 `textEntry` 的 `saveEntry`（`Enter`）與 `cancelEntry`（`Esc`）。由 `lyricEntryEffectOf(key, platform)` 判斷；比對照第 1.1 節，`isComposing` 為真、或 `keyCode` 是 229 的鍵都不算，所以注音選字的 `Space` 不會存入、也不會跳拍點。`Shift+-` 等其他鍵是輸入框自己的；輸入框裡有字時的 `Delete` 也是輸入框自己的（刪字）。
-- **補充**（#50）：殼把框裡的每個鍵連同輸入框的內容交給 `EditorSession.pressLyric(request, typed, key)`，回傳下一個 `LyricRequest`（框移到那個拍點，游標跟著過去；後面沒有非休止拍點時是同一個拍點，`lyric` 是剛存入的音節）、`"leave"`（離開歌詞模式，焦點回到譜面）、`"stay"`（音節超過 32 字元被拒，例如 32 個字再按 `-`；框不動，提示 `strings.score.lyricTooLong`）或 `null`（輸入框自己的鍵）。框是 `apps/web/src/components/LyricEntry.vue`，由 `apps/web/src/lyricEntry.ts` 的 `useLyricEntry` 管理（編輯視圖與樂句編輯器共用）；開在拍點下方（`overlay.ts` 的 `entryRect`，避開保留區域，同 6.1），每次重畫後依拍點的新位置重新放。焦點離開輸入框時當成 `Esc`，焦點去了哪裡同 6.1。
+- **補充**（#50）：`Shift+Enter` 與 `Ctrl+L` 是 `bindings.ts` 的 `lyrics` 綁定（情境 `pitched` 與 `fretted` 各一份），在鼓的聲部不是按鍵。`EditorSession` 用 `sungBeatFrom(doc, cursor, "here")` 找開框的拍點（游標拍點是休止時，往後找同一聲線的下一個非休止拍點；讀不懂的拍點略過），先把游標移過去（選取結束，也離開輸入模式），再以 `onEditLyric` 送出 `{ cursor, field, lyric }`（`field` 是哪一段；`lyric` 是 `lyricAt`：現有的音節，沒有或延長時是空字串）；從那裡往後都沒有非休止拍點時不送。唯讀時和 `Enter` 一樣被拒絕。
+- **補充**（#50）：框裡的鍵在綁定表上，情境是 `lyricEntry`：`nextSyllable`（`Space`）、`joinSyllable`（`Minus`、`NumpadSubtract`）、`removeSyllable`（`Delete`）、`nextVerse`（`ArrowDown`）、`previousVerse`（`ArrowUp`）；另外沿用 `textEntry` 的 `saveEntry`（`Enter`）與 `cancelEntry`（`Esc`）。由 `lyricEntryEffectOf(key, platform)` 判斷；比對照第 1.1 節，`isComposing` 為真、或 `keyCode` 是 229 的鍵都不算，所以注音選字的 `Space` 不會存入、也不會跳拍點。`Shift+-` 等其他鍵是輸入框自己的；輸入框裡有字時的 `Delete` 也是輸入框自己的（刪字）。
+- **補充**（#50）：殼把框裡的每個鍵連同輸入框的內容交給 `EditorSession.pressLyric(request, typed, key)`，回傳下一個 `LyricRequest`（框移到那個拍點，游標跟著過去；後面沒有非休止拍點時是同一個拍點，`lyric` 是剛存入的音節）、`"leave"`（離開歌詞模式，焦點回到譜面）、`"stay"`（音節超過 32 字元被拒，例如 32 個字再按 `-`；框不動，提示 `strings.score.lyricTooLong`）、`"nothing"`（沒有再上、再下一段：攔下這個鍵，框與框裡的字不動，也不提示）、`"gone"`（和弦與歌詞；那個拍點已經被別人拿掉，打的字沒有存進去：關閉，提示 `strings.score.lyricGone`；字沒改過時是 `"leave"`）或 `null`（輸入框自己的鍵）。貼上時殼在 `paste` 事件裡以接好的整段文字呼叫 `EditorSession.pasteLyrics(request, text)`：回傳 `{ next, written, left }` 時攔下事件、框移到 `next`；`"gone"` 同上；`null` 時交給輸入框自己貼。框是 `apps/web/src/components/LyricEntry.vue`，由 `apps/web/src/lyricEntry.ts` 的 `useLyricEntry` 管理（編輯視圖與樂句編輯器共用）；開在拍點下方（`overlay.ts` 的 `entryRect`，避開保留區域，同 6.1），每次重畫後依拍點的新位置重新放。焦點離開輸入框時當成 `Esc`，焦點去了哪裡同 6.1。
+
+### 6.3 和弦輸入框（pitched 與 fretted）
+
+**補充**（和弦與歌詞）：
+
+- `K` 或 `Ctrl+K` 在游標拍點（輸入模式是剛輸入的拍點；休止、補上的休止也可以）旁邊開一個內嵌輸入框，內容預先填入現有的和弦名稱。沒寫過東西的第二聲線不開。
+- `Enter`：存入並關閉。空的時移除和弦；本來就沒有時不寫入。
+- `Esc`：不存，關閉。
+- `Space`：存入，跳到同一聲線的下一個拍點；`Shift+Space`：存入，跳到上一個。休止也停，可以跨小節。框是空的時同樣存入（移除那裡的和弦），再跳過去。已經是最後一個（第一個）拍點時，存入後框留在那裡，理由同 6.2。
+- 每存一個是一個 Command；和開框時相同時不寫入，所以別人這時寫在那個拍點的和弦留著，空的框也是。32 字元以內。打的名稱怎麼變成和弦記號、指法圖怎麼跟著走，見 [`commands.md`](commands.md) 5.5。
+- 開框、`Enter` 與 `Esc` 不改變游標、選取與模式，所以輸入模式裡存好就能接著打下一個音。`Space`、`Shift+Space` 帶著游標走，選取與輸入模式因此結束。
+- 鍵在 `bindings.ts`，情境是 `chordEntry`：`nextChord`（`Space`）、`previousChord`（`Shift+Space`），另外沿用 `textEntry` 的 `Enter` 與 `Esc`，由 `chordEntryEffectOf(key, platform)` 判斷；比對照第 1.1 節，輸入法組字中的鍵都不算。
+- `EditorSession` 以 `onEditChord` 送出 `{ cursor, name }`；唯讀時和 `Enter` 一樣被拒絕。殼把框裡的每個鍵交給 `pressChord(request, typed, key)`，回傳下一個 `ChordRequest`（框移過去）、`"leave"`（關閉）、`"gone"`（那個拍點已經被別人拿掉，打的名稱沒有存進去：關閉，提示 `strings.score.chordGone`；名稱沒改過時是 `"leave"`）、`"stay"`（超過 32 字元被拒，框不動，要提示）或 `null`（輸入框自己的鍵）。
+- 屬性面板的名稱欄用 `nameChord(cursor, typed)`，指法圖的對話框用 `chordAt(cursor)` 與 `setChord(cursor, chord | null)`。
 
 ## 7. 介面上的對應按鈕
 
 - 頁面工具列（兩種編輯視圖）：Flag 總數與「下一個 Flag」（`Shift+F8`）、播放、混音、存成樂句。只在可編輯視圖的：插入與刪除小節（補充：很多筆電沒有 `Insert` 鍵，Mac 完全沒有）、聲部、樂句側欄、記號面板、屬性面板，以及游標在鼓的聲部時的鼓墊。
-- 音符工具列（`NoteToolbar.vue`，只在可編輯視圖）：輸入模式、時值、附點與雙附點、休止、連結線、升降還原、連音、聲線、復原、重做。
+- 音符工具列（`NoteToolbar.vue`，只在可編輯視圖）：輸入模式、時值、附點與雙附點、休止、連結線、升降還原、連音、聲線、和弦、歌詞、拍點文字、復原、重做。
 - 記號面板、屬性面板與鼓墊（[`views.md`](views.md) 3.2）有所有的記號與技巧。
-- **沒有鍵、只有按鈕的**：雙附點、取消連音、fermata、短倚音以外的裝飾音、推弦的半音數、弦樂 TAB 的 tenuto、在游標小節之後插入小節、其餘 10 個鼓件，以及小節欄位（[`commands.md`](commands.md) 第 6 節）。
-- **沒有按鈕、只有鍵的**：移動游標與延伸選取的鍵（可以用滑鼠）、`[` 與 `]`（可以點記號）、`Esc`、`Shift+Q` 與 `Shift+W`（可以用時值與附點的按鈕）、`R`（可以複製再貼上）、`Alt+2`–`Alt+9`（可以用 `Shift`＋音名）、`Alt+Shift+↑` 與 `Alt+Shift+↓`、`Ctrl+K` 與 `Enter`、`Ctrl+L` 與 `Shift+Enter`（文字與歌詞也能在屬性面板改）、音名與格號（可以用滑鼠放）、鼓的 `↑` `↓`，以及剪貼簿的鍵（瀏覽器選單）。
+- **補充**（和弦與歌詞）：和弦、歌詞與拍點文字在音符工具列與記號面板有按鈕，按下去和 `K`、`Shift+Enter`、`Enter` 一樣開輸入框；屬性面板也可以直接改。
+- **沒有鍵、只有按鈕的**：雙附點、取消連音、fermata、短倚音以外的裝飾音、和弦的指法圖與升降半音、貼上整段歌詞、推弦的半音數、弦樂 TAB 的 tenuto、在游標小節之後插入小節、其餘 10 個鼓件，以及小節欄位（[`commands.md`](commands.md) 第 6 節）。
+- **沒有按鈕、只有鍵的**：移動游標與延伸選取的鍵（可以用滑鼠）、`[` 與 `]`（可以點記號）、`Esc`、`Shift+Q` 與 `Shift+W`（可以用時值與附點的按鈕）、`R`（可以複製再貼上）、`Alt+2`–`Alt+9`（可以用 `Shift`＋音名）、`Alt+Shift+↑` 與 `Alt+Shift+↓`、音名與格號（可以用滑鼠放）、鼓的 `↑` `↓`，以及剪貼簿的鍵（瀏覽器選單）。
 - 按鈕的提示顯示這個平台的鍵，由第 1.3 節的 `keyNameOf` 產生，例如刪除小節在 Windows、Linux 是 `Ctrl+Delete`，在 Mac 是 `⌘⌫`。
 - 按鈕執行的是和鍵同一個動作（`EditorSession.run`），所以按下去的效果完全相同。
 - 譜尾：「＋小節」按鈕（同 `Ctrl+B`）。

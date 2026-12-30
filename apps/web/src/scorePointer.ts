@@ -1,9 +1,9 @@
 // The mouse on a score that has a cursor (docs/spec/views.md, 2.1), for the score's
 // page and the phrase editor alike. In normal mode a click selects: a note, a mark, a beat, with
-// Shift from the cursor up to there, where nothing is drawn the whole bar; a double click on a text
-// or a lyric opens its box. In input mode it writes a note, with
+// Shift from the cursor up to there, where nothing is drawn the whole bar; a double click on a chord
+// symbol, a text or a lyric opens its box. In input mode it writes a note, with
 // Shift over the chord there, and the note it would write is shown under the pointer.
-import type { EditorSession } from "@studio/score-editor";
+import type { EditorAction, EditorSession } from "@studio/score-editor";
 import { type Cursor, filledBeats, lengthOf, type Mark, positionOf, type ScoreJSON, staffAndVoiceOf, voicesOffered } from "@studio/score-model";
 import type { Hit, Rect, ScoreRenderer } from "@studio/score-render";
 import { type Ref, shallowRef } from "vue";
@@ -25,6 +25,10 @@ export interface ScorePointerOptions {
 
 /** A place of the page, as an event has it. */
 type Point = Pick<PointerEvent, "clientX" | "clientY">;
+
+/** What opens the box of a mark that is typed: a lyric's in its own verse, the mark being the one selected. */
+const LYRICS: EditorAction = { effect: "lyrics" };
+const BOXES: Partial<Record<Mark["kind"], EditorAction>> = { chord: { effect: "chord" }, text: { effect: "text" }, lyric: LYRICS, lyric2: LYRICS, lyric3: LYRICS, lyric4: LYRICS };
 
 /** The end of a pickup bar that has something in it: no beat is there, but typing goes on from it. */
 function isPickupEnd(score: ScoreJSON, { partId, barId, voice, at }: Cursor): boolean {
@@ -118,8 +122,9 @@ export function useScorePointer({ session, renderer, score, scroller, host, rese
   function onDblclick(event: MouseEvent): void {
     const on = session();
     const kind = on?.mark?.kind;
-    if ((kind !== "text" && kind !== "lyric") || !onScore(event) || markUnder(event)?.kind !== kind) return;
-    on!.run({ effect: kind === "text" ? "text" : "lyrics" });
+    const opens = kind && BOXES[kind];
+    if (opens === undefined || !onScore(event) || markUnder(event)?.kind !== kind) return;
+    on!.run(opens);
   }
 
   return { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePreview };

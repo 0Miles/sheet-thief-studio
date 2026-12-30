@@ -1,7 +1,7 @@
 // Bars and parts deleted, and what a restored version replaced, come back whatever the others did
 // meanwhile (docs/spec/commands.md, sections 8 and 9): two members and the server, each with a copy
 // of the score, which hand each other what they did when told to.
-import { allBars, allParts, contentOf, docToJson, dropTakenOut, readScore, type ScoreJSON } from "@studio/score-model";
+import { allBars, allParts, contentOf, docToJson, dropTakenOut, flagsOf, readScore, type ScoreJSON } from "@studio/score-model";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 
@@ -441,4 +441,215 @@ test("what the server dropped for good is passed over, and the step before it un
   expect(mine.session.canUndo).toBe(false);
   expect(docToJson(server.doc)).toEqual(mine.json());
   expect([...mine.hints, ...theirs.hints]).toEqual([]);
+});
+
+describe("a step undone while a bar or a part it is in is out of the score", () => {
+  const IN_SEVEN_EIGHT: MemberOptions = { bars: 2, timeSig: { numerator: 7, denominator: 8 } };
+  const MUSIC_THERE = "s1=5/2 s1=7/4.";
+
+  /** The score once the step is undone and once `undone` is too: when another member takes something out before the step is undone and puts it back after, and when they do not. */
+  function eachWay(options: MemberOptions, acts: (members: ReturnType<typeof together>) => void, takeOut: (theirs: Member) => void, undone: (members: ReturnType<typeof together>) => void, outs = 1) {
+    return [true, false].map((isOut) => {
+      const members = together(options);
+      const third = another(members.mine);
+      acts(members);
+      const meet = () => (third.sync(), members.meet());
+      if (isOut) {
+        meet();
+        takeOut(third);
+        meet();
+      }
+      members.turn(members.mine, "Ctrl+Z");
+      for (let each = 0; isOut && each < outs; each++) {
+        meet();
+        third.type("Ctrl+Z");
+        meet();
+      }
+      expect(flagsOf(members.mine.json())).toEqual([]);
+      const shown = () => members.mine.parts.map((_, part) => members.mine.shown({ part }));
+      const after = [shown()];
+      undone(members);
+      return [...after, shown()];
+    });
+  }
+
+  test("gives way there too to what another wrote in its time since, as it does in the score", () => {
+    const [out, there] = eachWay(
+      { ...IN_SEVEN_EIGHT, given: MUSIC_THERE },
+      ({ mine, theirs, turn }) => {
+        // Over the barline: what of it is in the next bar is seen, so it is the step undone though the first is deleted.
+        turn(mine, "→ Shift+6");
+        expect(mine.shown()).toBe("s1=5/2 s1=7/4 ~s1=7/8 | ~s1=7/8 _/8 _/4 _/4 _/8");
+        theirs.session.moveTo(theirs.at("3/4", { line: 2 }));
+        turn(theirs, "0");
+      },
+      (third) => (third.session.moveTo(third.at("0")), third.session.deleteBars()),
+      ({ theirs, turn }) => turn(theirs, "Ctrl+Z"),
+    );
+    expect(out![0]).toEqual(["s1=5/2 s1=7/4 s2=0/8 | "]);
+    expect(out).toEqual(there);
+  });
+
+  test("so it does in a part", () => {
+    const [out, there] = eachWay(
+      { ...IN_SEVEN_EIGHT, parts: ["fretted", "fretted"], given: ({ write }) => (write(MUSIC_THERE), write(MUSIC_THERE, { part: 1 })) },
+      ({ mine, theirs, turn }) => {
+        mine.session.moveTo(mine.at("1/2"));
+        mine.session.moveTo(mine.at("1/2", { part: 1 }), { extend: true });
+        turn(mine, "Shift+5");
+        expect([mine.shown(), mine.shown({ part: 1 })]).toEqual(["s1=5/2 s1=7/4 _/8 | ", "s1=5/2 s1=7/4 _/8 | "]);
+        theirs.session.moveTo(theirs.at("3/4", { part: 1, line: 2 }));
+        turn(theirs, "0");
+      },
+      (third) => third.session.deletePart(third.partIds[1]!),
+      ({ theirs, turn }) => turn(theirs, "Ctrl+Z"),
+    );
+    expect(out![0]).toEqual(["s1=5/2 s1=7/4. | ", "s1=5/2 s1=7/4 s2=0/8 | "]);
+    expect(out).toEqual(there);
+  });
+
+  test("a tie that comes back in a part and goes on from nothing any more is taken off there too", () => {
+    const [out, there] = eachWay(
+      { parts: ["fretted", "fretted"], given: ({ write }) => [0, 1].forEach((part) => write("s1=5/1 ~s1=5/4", { part })) },
+      ({ mine, theirs, turn }) => {
+        expect(mine.shown({ part: 1 })).toBe("s1=5/1 | ~s1=5/4 _/4 _/2");
+        turn(mine, () => mine.session.insertBar("after"));
+        expect(mine.shown({ part: 1 })).toBe("s1=5/1 |  | s1=5/4 _/4 _/2");
+        theirs.session.moveTo(theirs.at("0", { part: 1 }));
+        turn(theirs, "7");
+      },
+      (third) => third.session.deletePart(third.partIds[1]!),
+      () => undefined,
+    );
+    expect(out![0]).toEqual(["s1=5/1 | ~s1=5/4 _/4 _/2", "s1=7/1 | s1=5/4 _/4 _/2"]);
+    expect(out).toEqual(there);
+  });
+
+  test("and to what the member themself wrote there since, which waits for the bar to be back", () => {
+    const { mine, theirs, turn } = together({ ...IN_SEVEN_EIGHT, given: MUSIC_THERE });
+    turn(mine, "→ Shift+6");
+    mine.session.moveTo(mine.at("3/4", { line: 2 }));
+    turn(mine, "0");
+    theirs.session.moveTo(theirs.at("0"));
+    turn(theirs, () => theirs.session.deleteBars());
+    turn(mine, "Ctrl+Z");
+    expect(mine.session.canUndo).toBe(false);
+    turn(theirs, "Ctrl+Z");
+    expect(mine.shown()).toBe("s1=5/2 s1=7/4 s2=0/8 | ");
+    expect(flagsOf(mine.json())).toEqual([]);
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe("s1=5/2 s1=7/4 r/8 | ");
+    expect(mine.session.canUndo).toBe(false);
+  });
+
+  test("a tie that comes back between two bars that are both out stays", () => {
+    const [out, there] = eachWay(
+      { bars: 3, given: ({ write }) => (write("s1=5/1 ~s1=5/1"), write("s1=5/1", { bar: 2 })) },
+      ({ mine, turn }) => {
+        turn(mine, () => mine.session.insertBar("after"));
+        expect(mine.shown()).toBe("s1=5/1 |  | s1=5/1 | s1=5/1");
+      },
+      (third) => {
+        third.session.moveTo(third.at("0"));
+        third.session.deleteBars();
+        third.session.moveTo(third.at("0", { bar: 1 }));
+        third.session.deleteBars();
+      },
+      () => undefined,
+      2,
+    );
+    expect(out![0]).toEqual(["s1=5/1 | ~s1=5/1 | s1=5/1"]);
+    expect(out).toEqual(there);
+  });
+
+  test("what gives way at the end of a bar takes the tie off the note after it, though that bar is out too, and off no other", () => {
+    const [out, there] = eachWay(
+      { bars: 4, given: ({ write }) => (write("s2=9/2 s1=5/2"), write("~s1=5/1", { bar: 1 }), write("~s1=5/1", { bar: 2 }), write("s1=9/1", { bar: 3 })) },
+      ({ mine, theirs, turn }) => {
+        mine.session.moveTo(mine.at("0"));
+        mine.session.moveTo(mine.at("0", { bar: 3 }), { extend: true });
+        turn(mine, "Delete");
+        theirs.session.moveTo(theirs.at("0", { line: 2 }));
+        turn(theirs, "N Shift+7 0");
+        expect(theirs.shown()).toBe("s2=0/1 |  |  | ");
+      },
+      (third) => {
+        third.session.moveTo(third.at("0"));
+        third.session.moveTo(third.at("0", { bar: 1 }), { extend: true });
+        third.session.deleteBars();
+      },
+      () => undefined,
+    );
+    expect(out![0]).toEqual(["s2=0/1 | s1=5/1 | ~s1=5/1 | s1=9/1"]);
+    expect(out).toEqual(there);
+  });
+
+  test.each([0, 1])("beats a time signature left behind give way when they come back, with bar %i out", (bar) => {
+    const [out, there] = eachWay(
+      { bars: 2, given: ({ write }) => (write("s1=5/2 s1=6/2"), write("s1=7/2 s1=8/2", { bar: 1 })) },
+      ({ mine, theirs, turn }) => {
+        turn(mine, () => mine.session.setTimeSig({ numerator: 3, denominator: 4 }));
+        expect(mine.shown()).toBe("s1=5/2 s1=6/4 | ~s1=6/4 s1=7/2 | s1=8/2 _/4");
+        theirs.session.moveTo(theirs.at("1/4", { bar: 1 }));
+        turn(theirs, "3");
+      },
+      (third) => (third.session.moveTo(third.at("0", { bar })), third.session.deleteBars()),
+      () => undefined,
+    );
+    // With a bar out the music is not divided back as it was (section 8): what comes back only makes room.
+    expect(there![0]).toEqual(["s1=5/2 s1=6/2 | s1=3/2 s1=8/2"]);
+    expect(out![0]).toEqual(["s1=5/2 s1=6/2 | s1=7/4 s1=3/2 s1=8/4"]);
+  });
+
+  test("a note after what gave way in a bar that is out is judged by that bar, not by one before it", () => {
+    const [out, there] = eachWay(
+      { bars: 3, given: "s1=5/1 ~s1=5/1 ~s1=5/1" },
+      ({ mine, theirs, turn }) => {
+        mine.session.moveTo(mine.at("0", { bar: 1 }));
+        turn(mine, "Shift+5");
+        theirs.session.moveTo(theirs.at("1/2", { bar: 1, line: 2 }));
+        turn(theirs, "N Shift+6 7 Esc");
+      },
+      (third) => {
+        third.session.moveTo(third.at("0"));
+        third.session.moveTo(third.at("0", { bar: 1 }), { extend: true });
+        third.session.deleteBars();
+      },
+      () => undefined,
+    );
+    expect(out![0]).toEqual(["s1=5/1 | ~s1=5/2 s2=7/2 | s1=5/1"]);
+    expect(out).toEqual(there);
+  });
+
+  test("a tie that comes back there stays while a later step of the member on the note before it waits", () => {
+    const { mine, theirs, turn } = together({ parts: ["fretted", "fretted"], bars: 3, given: "s1=9/1 s1=5/1 ~s1=5/1" });
+    const before = mine.shown();
+    mine.session.moveTo(mine.at("0", { bar: 1 }));
+    turn(mine, () => mine.session.insertBar("after"));
+    mine.session.moveTo(mine.at("0", { bar: 1 }));
+    turn(mine, "Shift+5");
+    turn(theirs, () => theirs.session.deletePart(theirs.partIds[0]!));
+    turn(mine, "Ctrl+Z");
+    turn(theirs, "Ctrl+Z");
+    turn(mine, "Ctrl+Z");
+    expect(mine.shown()).toBe(before);
+  });
+
+  test("a beat cut there for a later step of the member that waits is changed whole once that is undone", () => {
+    const { mine, theirs, turn } = together({ ...IN_SEVEN_EIGHT, given: "s1=5/2 s1=5/4. ~s1=5/4. s1=5/2" });
+    mine.session.moveTo(mine.at("1/2"));
+    mine.session.moveTo(mine.at("0", { bar: 1 }), { extend: true });
+    turn(mine, "Q");
+    expect(mine.shown()).toBe("s1=5/2 s1=5/8. ~s1=5/8. | _/4 _/8 s1=5/2");
+    mine.session.moveTo(mine.at("1/2"));
+    turn(mine, "ArrowUp");
+    theirs.session.moveTo(theirs.at("0"));
+    turn(theirs, () => theirs.session.deleteBars());
+    turn(mine, "Ctrl+Z");
+    turn(theirs, "Ctrl+Z");
+    turn(mine, "Ctrl+Z");
+    expect(mine.session.canUndo).toBe(false);
+    expect(mine.shown()).toBe("s1=5/2 s1=5/8 ~s1=5/16 ~s1=5/8. | s1=5/4. s1=5/2");
+    expect(flagsOf(mine.json())).toEqual([]);
+  });
 });

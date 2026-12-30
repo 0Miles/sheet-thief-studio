@@ -18,6 +18,7 @@ import {
   type OnOffTechnique,
   SLIDE_INS,
   SLIDE_OUTS,
+  takesWords,
 } from "@studio/score-model";
 
 import type { MusicIconName } from "./musicIcons";
@@ -30,8 +31,8 @@ export interface Mark {
   /** What a press does now: the action, or to take away the value that is there. */
   press: EditorAction;
   icon: MusicIconName;
-  /** Whether what is selected has it; of values that exclude each other none is pressed where they differ. */
-  pressed: boolean | "mixed";
+  /** Whether what is selected has it; of values that exclude each other none is pressed where they differ. Undefined for what only does something. */
+  pressed: boolean | "mixed" | undefined;
   /** Nothing is selected it could be on. */
   off: boolean;
 }
@@ -46,6 +47,9 @@ function toggle(id: MusicIconName, action: EditorAction, pressed: boolean | "mix
   return { id, action, press: action, icon: id, pressed, off };
 }
 
+/** What opens a box, or changes what is there: nothing that stays on. */
+const doing = (id: MusicIconName, action: EditorAction, off: boolean): Mark => ({ id, action, press: action, icon: id, pressed: undefined, off });
+
 /** One of several values that exclude each other: pressed, it is taken away by `clear`. */
 function choice(id: MusicIconName, action: EditorAction, clear: EditorAction, pressed: boolean, off: boolean): Mark {
   return { id, action, press: pressed ? clear : action, icon: id, pressed, off };
@@ -53,6 +57,9 @@ function choice(id: MusicIconName, action: EditorAction, clear: EditorAction, pr
 
 /** Whether a field fits the notes selected: every field does while several kinds of parts, or none, are. */
 const fits = (field: keyof NoteJSON, { kind }: SelectedNow): boolean => kind === null || noteFieldFits(field, kind);
+
+/** Whether the parts selected are offered chord symbols and lyrics: they are while several kinds, or none, are. */
+const worded = ({ kind }: SelectedNow): boolean => kind === null || takesWords(kind);
 
 /** The groups of marks, in the order each is offered in; a mark the kind of part selected cannot have is left out. */
 const GROUPS = {
@@ -79,6 +86,21 @@ const GROUPS = {
     ...HAIRPINS.map((hairpin) => toggle(hairpin, { effect: "hairpin", hairpin }, beats?.fields.hairpin === hairpin, beats === null)),
   ],
   graces: ({ beats }) => GRACE_TYPES.map((grace) => toggle(grace, { effect: "grace", grace }, beats?.fields.grace === grace, beats === null || beats.rest)),
+  /** The chord symbol of a beat, in a box at its place; its diagram has the page's dialog. */
+  chord: (selected) => (worded(selected) ? [doing("chord", { effect: "chord" }, selected.beats === null)] : []),
+  /** What is done to the chord symbols there are. */
+  chords(selected) {
+    if (!worded(selected)) return [];
+    const fields = selected.beats?.fields;
+    const none = fields?.chord === undefined;
+    return [
+      toggle("chordDiagrams", { effect: "chordDiagrams" }, onOff(fields?.diagrams), none),
+      doing("chordUp", { effect: "moveChords", by: 1 }, none),
+      doing("chordDown", { effect: "moveChords", by: -1 }, none),
+    ];
+  },
+  /** The other words of a beat, each in a box at its place. */
+  texts: (selected) => [doing("text", { effect: "text" }, selected.beats === null), ...(worded(selected) ? [doing("lyrics", { effect: "lyrics" }, selected.beats === null)] : [])],
   techniques: (selected) =>
     TECHNIQUES.filter((technique) => fits(technique, selected)).map((technique) =>
       // A dead note needs no fret: it is put on an empty string too.

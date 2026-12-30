@@ -136,20 +136,15 @@ describe("the import report", () => {
     });
   });
 
-  test("ppp and fff are read as pp and ff; a lyric on a part that is not pitched is reported, not kept", () => {
+  test("ppp and fff are read as pp and ff", () => {
     const notes = `
       <direction><direction-type><dynamics><ppp/></dynamics></direction-type></direction>
-      <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type>
-        <lyric number="1"><text>la</text></lyric><lyric number="2"><text>li</text></lyric></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type></note>
       <direction><direction-type><dynamics><fff/></dynamics></direction-type></direction>
       <note><pitch><step>D</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type></note>`;
-    const { score, report } = imported(importScore(musicXml({ notes }), "song.musicxml"));
+    const { score } = imported(importScore(musicXml({ notes }), "song.musicxml"));
     const beats = Object.values(score.parts[0]!.content)[0]!["0:0"]!;
-    expect(beats.map((beat) => [beat.dynamic, beat.lyric])).toEqual([
-      ["pp", "la"],
-      ["ff", undefined],
-    ]);
-    expect(report).toContainEqual({ loss: "lyricLines", count: 1, bars: [1] });
+    expect(beats.map((beat) => beat.dynamic)).toEqual(["pp", "ff"]);
   });
 });
 
@@ -457,10 +452,10 @@ const XML_EXPECTED = {
       content: {
         "bar 1": {
           "0:0": [
-            // MusicXML says a syllable goes on (`begin`) apart from its text: alphaTab keeps the text only.
-            { at: "0", value: 4, dots: 0, dynamic: "mp", lyric: "Hel", notes: { n67: { spell: "G" } } },
+            // MusicXML says a syllable goes on (`begin`) apart from its text, the score with a "-".
+            { at: "0", value: 4, dots: 0, dynamic: "mp", chord: { name: "G/B" }, lyric: "Hel-", lyric2: "Good", notes: { n67: { spell: "G" } } },
             { at: "1/4", value: 4, dots: 0, lyric: "lo", notes: { n69: { spell: "A" } } },
-            { at: "1/2", value: 4, dots: 0, lyric: "world", notes: { n70: { staccato: true, spell: "Bb" } } },
+            { at: "1/2", value: 4, dots: 0, lyric: "world", lyric2: "bye", notes: { n70: { staccato: true, spell: "Bb" } } },
             { at: "3/4", value: 4, dots: 0, notes: { n66: { accent: true, spell: "F#" } } },
           ],
         },
@@ -493,7 +488,7 @@ const XML_EXPECTED = {
       content: {
         "bar 1": {
           "0:0": [
-            { at: "0", value: 4, dots: 0, notes: { s3: { fret: 2, legato: true } } },
+            { at: "0", value: 4, dots: 0, chord: { name: "Am7", diagram: { frets: [0, 1, 0, 2, 0, -1], firstFret: 1 } }, notes: { s3: { fret: 2, legato: true } } },
             { at: "1/4", value: 4, dots: 0, notes: { s3: { fret: 4 } } },
             { at: "1/2", value: 2, dots: 0, notes: { s6: { fret: 0, staccato: true }, s5: { fret: 2 } } },
           ],

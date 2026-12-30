@@ -193,7 +193,8 @@ describe.each(INSTRUMENTS)("on a part of kind %s", (instrument) => {
         mine.type(before);
         const asked: unknown[] = [];
         mine.session.onEditText(({ cursor, text: held }) => asked.push([cursor.at, held]));
-        mine.session.onEditLyric(({ cursor, lyric }) => asked.push([cursor.at, lyric]));
+        mine.session.onEditChord(({ cursor, name }) => asked.push([cursor.at, name]));
+        mine.session.onEditLyric(({ cursor, field, lyric }) => asked.push([cursor.at, field, lyric]));
         if (byKey) {
           const [combo, ...held] = keymap.other[0]!.split("+").reverse();
           expect(mine.session.press({ code: combo!, ctrlKey: held.includes("Ctrl"), altKey: held.includes("Alt"), shiftKey: held.includes("Shift") })).toBe(true);

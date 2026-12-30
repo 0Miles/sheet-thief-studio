@@ -5,7 +5,7 @@
 // their bar, as members writing at once can leave them.
 import fc from "fast-check";
 
-import { type BarJSON, type BeatJSON, type NoteJSON, type PartJSON, SCHEMA_VERSION, type ScoreJSON } from "../src/index";
+import { type BarJSON, type BeatJSON, type ChordDiagramJSON, type ChordSymbolJSON, type NoteJSON, type PartJSON, SCHEMA_VERSION, type ScoreJSON } from "../src/index";
 
 const id = fc.string({ minLength: 1, maxLength: 10 });
 const midi = fc.integer({ min: 0, max: 127 });
@@ -113,6 +113,27 @@ const tuplet = fc
   .filter((item) => item.actual !== item.normal)
   .map(({ time, ...ratio }) => ({ ...ratio, start: time[0]!, end: time[1]! }));
 
+/** A chord diagram of 4 to 7 strings, whatever those of the part it is on: open strings, some not played, some held within the five frets it shows, under up to three barres. */
+const chordDiagram: fc.Arbitrary<ChordDiagramJSON> = fc
+  .integer({ min: 1, max: 36 })
+  .chain((firstFret) =>
+    fc.record({
+      firstFret: fc.constant(firstFret),
+      frets: fc
+        .array(fc.oneof(fc.constantFrom(-1, 0), fc.integer({ min: firstFret, max: Math.min(36, firstFret + 4) })), { minLength: 4, maxLength: 7 })
+        .filter((frets) => frets.some((fret) => fret >= 0)),
+      under: fc.option(fc.array(fc.boolean(), { minLength: 3, maxLength: 3 }), { nil: undefined }),
+    }),
+  )
+  .map(({ firstFret, frets, under }) => {
+    // Seven strings hold at most three frets two of them are on.
+    const pairs = [...new Set(frets)].filter((fret) => fret > 0 && frets.filter((other) => other === fret).length >= 2).sort((a, b) => a - b);
+    return { frets, firstFret, ...(under && { barres: pairs.filter((_, index) => under[index]) }) };
+  });
+
+/** A chord symbol: any name, one that means a chord or not, with a diagram or without. */
+const chord: fc.Arbitrary<ChordSymbolJSON> = fc.record({ name: fc.oneof(text(1, 32), fc.constantFrom("Am7", "F#m7b5", "C/G", "N.C.")), diagram: chordDiagram }, { requiredKeys: ["name"] });
+
 /** A beat, but where it starts. */
 function beat(kind: PartJSON["kind"], strings: number): fc.Arbitrary<Omit<BeatJSON, "at">> {
   const common = {
@@ -122,6 +143,12 @@ function beat(kind: PartJSON["kind"], strings: number): fc.Arbitrary<Omit<BeatJS
     notes: notes(kind, strings),
     dynamic: fc.constantFrom("pp" as const, "p" as const, "mp" as const, "mf" as const, "f" as const, "ff" as const),
     text: text(1, 64),
+    // On every kind of part, drums too: only the commands do not write them there.
+    chord,
+    lyric: text(0, 32),
+    lyric2: text(0, 32),
+    lyric3: text(0, 32),
+    lyric4: text(0, 32),
     fermata: yes,
     hairpin: fc.constantFrom("crescendo" as const, "decrescendo" as const),
     slur: yes,
@@ -136,7 +163,6 @@ function beat(kind: PartJSON["kind"], strings: number): fc.Arbitrary<Omit<BeatJS
       .tuple(fc.record({ ...common, stroke: fc.constantFrom("down" as const, "up" as const) }, { requiredKeys }), hand)
       .map(([fields, slapOrPop]) => ({ ...fields, ...slapOrPop }));
   }
-  if (kind === "pitched") return fc.record({ ...common, lyric: text(0, 32) }, { requiredKeys });
   return fc.record(common, { requiredKeys });
 }
 

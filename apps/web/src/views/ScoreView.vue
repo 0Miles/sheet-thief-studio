@@ -65,8 +65,11 @@ import ExportMenu from "../components/ExportMenu.vue";
 import DrawFailed from "../components/DrawFailed.vue";
 import DrumPads from "../components/DrumPads.vue";
 import FlagControls from "../components/FlagControls.vue";
+import ChordDialog from "../components/ChordDialog.vue";
+import ChordEntry from "../components/ChordEntry.vue";
 import InlineTextEntry from "../components/InlineTextEntry.vue";
 import LyricEntry from "../components/LyricEntry.vue";
+import LyricsDialog from "../components/LyricsDialog.vue";
 import MixerControls from "../components/MixerControls.vue";
 import NoteToolbar from "../components/NoteToolbar.vue";
 import PalettePanel from "../components/PalettePanel.vue";
@@ -107,15 +110,17 @@ import { useScorePlayback } from "../scorePlayback";
 import { useScorePointer } from "../scorePointer";
 import { useSharedPlayback } from "../sharedPlayback";
 import { exposeForTests } from "../testHook";
+import type { LyricsKept } from "../wordDialogs";
 import NotFoundView from "./NotFoundView.vue";
 import { fontDirectory, soundFontUrl } from "../served";
 
 /**
  * One of the two: a member's score id, or a guest's link token; and what to say first, when the
  * score was opened anew. `readOnly`: why it opens read-only from the start, locked on this page
- * before it was opened anew. `viewing`: the member chose the Read view.
+ * before it was opened anew. `viewing`: the member chose the Read view. `lyricsKept`: what they
+ * typed in the dialog of lyrics, kept while the score is opened anew.
  */
-const props = defineProps<{ id?: string; token?: string; notice?: string; readOnly?: ReadOnlyReason; viewing?: boolean }>();
+const props = defineProps<{ id?: string; token?: string; notice?: string; readOnly?: ReadOnlyReason; viewing?: boolean; lyricsKept: LyricsKept }>();
 /** `closed`: the score is to be opened anew, or left; `stopped`: the server closed the connection for good, the page saying why. */
 const emit = defineEmits<{ closed: [closing: Closing]; stopped: [] }>();
 const text = strings.score;
@@ -258,11 +263,14 @@ const flagMarks = shallowRef<FlagMark[]>([]);
 /** Where the next flag's key or button last took the cursor, while it is still there. */
 const flagStop = shallowRef<FlagStop | null>(null);
 /** What the session tells, and what the toolbar, the panels and the keys do with it. */
-const { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents } = useEditorState({
+const { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents, wordDialogs } = useEditorState({
   session: () => session,
   score,
   platform: keyPlatform(),
+  tell: say,
+  lyricsKept: props.lyricsKept,
 });
+const { chordEditing, lyricsPlacing, lyricsDraft, lyricsVerse } = wordDialogs;
 /** A press in the note toolbar, on the drum pads or on a button of the palette or the properties. */
 const { runTool, onToolClick, onPanelClick } = useToolFocus(run, focusScore);
 /**
@@ -314,8 +322,9 @@ const reserved = shallowRef<Rect[]>([]);
 /** The session of the edit views, which have a cursor; not that of the Read view, which only undoes. */
 const editSession = (): EditorSession | undefined => (editing.value ? session : undefined);
 /** One's own cursor and selection over the score, and the boxes typed in over it. */
-const overlay = useEditorOverlay({ session: editSession, renderer: () => engine?.renderer, reserved: () => reserved.value, scroller, tell: say, focusScore });
-const { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, onPropertiesFocus, closeText, lyrics } = overlay;
+const overlay = useEditorOverlay({ session: editSession, renderer: () => engine?.renderer, reserved: () => reserved.value, scroller, tell: say, reveal: (box) => revealEntry(box), focusScore });
+const { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, onPropertiesFocus, closeText, chords, lyrics } = overlay;
+const { request: chordRequest, turn: chordTurn, rect: chordRect } = chords;
 const { request: lyricRequest, turn: lyricTurn, rect: lyricRect } = lyrics;
 /** The mouse on the score: a click selects, or in input mode writes the note shown under the pointer. */
 const { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePreview } = useScorePointer({
@@ -346,6 +355,7 @@ const {
   scrollTo,
   onScroll,
   reveal,
+  revealEntry,
   attach: attachPlayer,
 } = useScorePlayback({
   scroller,
@@ -925,6 +935,7 @@ function startEditing(json: ScoreJSON): void {
   });
   session.onHint(tellHint);
   session.onEditText(overlay.openText);
+  session.onEditChord(chords.open);
   session.onEditLyric(lyrics.open);
   tellPresence();
   // The first drawing may be laid out already: the cursor it starts with is drawn now.
@@ -1273,14 +1284,15 @@ defineExpose({
   restoreTarget,
   /**
    * The versions page is shown over the score: playback stops, and the question of a part's
-   * deletion and the dialog of the sound's delay go, as they would were the page left (both are
-   * teleported to the body, out of the hidden score); the others see this tab reading.
+   * deletion and the dialogs of the words and of the sound's delay go, as they would were the page
+   * left (they are teleported to the body, out of the hidden score); the others see this tab reading.
    */
   stepAside(): void {
     aside = true;
     together.leave();
     stop();
     deleting.value = null;
+    wordDialogs.close();
     calibrating.value = false;
     overlay.dropEntries();
     hidePreview();
@@ -1621,14 +1633,16 @@ onBeforeUnmount(() => {
             :label="text.beatText"
             @close="closeText"
           />
+          <ChordEntry v-if="chordRequest && chordRect" :rect="chordRect" :initial="chordRequest.name" :turn="chordTurn" @key="chords.onKey" @close="chords.close" />
           <LyricEntry
             v-if="lyricRequest && lyricRect"
             :rect="lyricRect"
             :initial="lyricRequest.lyric"
             :turn="lyricTurn"
             :max-length="MAX_LYRIC"
-            :label="text.lyrics"
+            :label="text.lyrics(lyricRequest.field)"
             @key="lyrics.onKey"
+            @paste="lyrics.onPaste"
             @close="lyrics.close"
           />
         </div>
@@ -1701,6 +1715,11 @@ onBeforeUnmount(() => {
         @close="closeDeletion"
         @confirm="confirmDelete"
       />
+      <!-- Of the view one types in: they go with it, should the score become read-only. -->
+      <template v-if="view === 'editable'">
+        <ChordDialog :editing="chordEditing" @save="wordDialogs.setChord" @remove="wordDialogs.setChord(null)" @close="wordDialogs.close" />
+        <LyricsDialog v-model:words="lyricsDraft" v-model:verse="lyricsVerse" :placing="lyricsPlacing" @spread="wordDialogs.spreadLyrics" @close="wordDialogs.close" />
+      </template>
       <SavePhraseDialog v-if="editing" :saving="savingPhrase" :title="score?.title ?? ''" @close="closeSavePhrase" @saved="onPhraseSaved" />
       <CalibrationDialog :visible="calibrating" :playing="playerState === 'playing'" @close="calibrating = false" />
       <!-- The narrow Read view: the player stays at the bottom, below the score, never over it. -->

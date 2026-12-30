@@ -27,7 +27,7 @@ export function everythingIn({ score, times, barIds, partIds }: Projection) {
               // Of a rest too, which the drawing goes on over.
               among: [beat.isLetRing, beat.isPalmMute],
               time: [beat.displayStart, beat.displayDuration, beat.playbackStart, beat.playbackDuration],
-              marks: [beat.crescendo, beat.isLegatoOrigin, beat.fermata !== null, beat.dynamics, !beat.isRest && beat.showDynamics === true],
+              marks: [beat.crescendo, beat.isLegatoOrigin, beat.fermata !== null, beat.dynamics, !beat.isRest && beat.showDynamics === true, beat.text, beat.lyrics, beat.chord && [beat.chord.name, beat.chord.showDiagram, beat.chord.firstFret, beat.chord.strings, beat.chord.barreFrets]],
               notes: beat.notes.map((note) => ({
                 is: [note.string, note.fret, note.realValue, note.accentuated],
                 links: [note.isHammerPullOrigin, note.slideOutType, note.isTieDestination],

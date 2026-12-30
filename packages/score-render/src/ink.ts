@@ -52,6 +52,11 @@ interface EffectGlyph extends Glyph {
   isLinkedWithNext?: boolean;
 }
 
+/** The lyrics of a beat: a line for each verse, empty where one has no syllable there. */
+interface LyricsGlyph extends EffectGlyph {
+  _lines: string[];
+}
+
 interface EffectBand {
   info: { effectId: string };
   glyphs: EffectGlyph[];
@@ -102,8 +107,8 @@ const EFFECTS: Record<string, MarkKind> = {
   EffectDynamics: "dynamic",
   EffectCrescendo: "hairpin",
   EffectFermata: "fermata",
+  EffectChordNames: "chord",
   EffectText: "text",
-  EffectLyrics: "lyric",
   EffectLetRing: "letRing",
   EffectPalmMute: "palmMute",
   EffectSlightNoteVibrato: "vibrato",
@@ -116,6 +121,9 @@ const EFFECTS: Record<string, MarkKind> = {
   EffectMarker: "section",
   EffectAlternateEndings: "voltas",
 };
+
+/** The lines of the lyrics of a beat, each a mark of its own. */
+const VERSES: readonly MarkKind[] = ["lyric", "lyric2", "lyric3", "lyric4"];
 
 const ARTICULATIONS: Record<string, MarkKind> = { Staccato: "staccato", Tenuto: "tenuto", Accent: "accent", HAccent: "marcato" };
 
@@ -346,6 +354,24 @@ function markOfBar(kind: MarkKind, bar: AtBar): Mark {
   return { kind, drawnFor: { track: bar.staff.track.index, staff: bar.staff.index, bar: bar.index } };
 }
 
+/** All the room some ink takes up: a chord diagram is one thing, between its strings too. */
+function boxOver(ink: readonly Shape[]): Shape[] {
+  if (ink.length < 2) return [...ink];
+  const [xs, ys] = [ink.flatMap(({ points }) => points.map(({ x }) => x)), ink.flatMap(({ points }) => points.map(({ y }) => y))];
+  const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return [
+    {
+      outline: "box",
+      points: [
+        { x: left, y: top },
+        { x: right, y: top },
+        { x: right, y: bottom },
+        { x: left, y: bottom },
+      ],
+    },
+  ];
+}
+
 /** What a worker says of a system as it paints it (alphaTab.worker.ts), beside alphaTab's own messages. */
 export interface InkMessage {
   cmd: "studio.ink";
@@ -381,10 +407,14 @@ export function inkOf(system: StaffSystem, { layout: { systems }, canvas: drawn 
 
   /** Paint with `run` in place of a method of an object, until it is put back. */
   function instead<K extends string>(object: { [Key in K]?: Paint }, method: K, run: (paint: () => void, args: unknown[]) => void): void {
+    const isOwn = Object.hasOwn(object, method);
     const original = object[method]!;
     object[method] = (...args) => run(() => original.apply(object, args), args);
-    // Its own, over the one of its class.
-    undo.push(() => delete object[method]);
+    // The one of its class again, or one it had of its own (a chord diagram's, alphaTabModel.ts).
+    undo.push(() => {
+      if (isOwn) object[method] = original;
+      else delete object[method];
+    });
   }
 
   const keep = (staff: number, mark: Mark, ink: Shape[]) => {
@@ -429,6 +459,21 @@ export function inkOf(system: StaffSystem, { layout: { systems }, canvas: drawn 
         const to: number = next ? (xOf(each) + xOf(next)) / 2 : Infinity;
         keep(staff, markOf(kind, each.beat), between(ink, from, to));
         [each, from] = [next, to];
+      }
+    });
+  }
+
+  /** Take the ink of each line of a beat's lyrics as that of its verse: one painted at a time. */
+  function claimVerses(staff: number, glyph: LyricsGlyph, beat: AtBeat): void {
+    instead(glyph, "paint", (paint) => {
+      const lines = glyph._lines;
+      try {
+        lines.forEach((_, verse) => {
+          glyph._lines = lines.map((syllable, line) => (line === verse ? syllable : ""));
+          keep(staff, markOf(VERSES[verse]!, beat), canvas.inkOf(paint));
+        });
+      } finally {
+        glyph._lines = lines;
       }
     });
   }
@@ -500,6 +545,8 @@ export function inkOf(system: StaffSystem, { layout: { systems }, canvas: drawn 
         if (beat === null) continue;
         // One row for three marks of a beat, of which alphaTab draws the first.
         if (info.effectId === "EffectTap") claim(staff, glyph, markOf(beat.slap ? "slap" : beat.pop ? "pop" : "tap", beat));
+        else if (info.effectId === "EffectLyrics") claimVerses(staff, glyph as LyricsGlyph, beat);
+        else if (kind === "chord") instead(glyph, "paint", (paint) => keep(staff, markOf(kind, beat), boxOver(canvas.inkOf(paint))));
         else if (kind === "harmonic") claimBeats(staff, glyph, kind);
         else if (kind !== undefined) claim(staff, glyph, kind === "tempo" || kind === "section" || kind === "voltas" ? markOfBar(kind, bar) : markOf(kind, beat));
       }

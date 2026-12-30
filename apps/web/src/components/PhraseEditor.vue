@@ -50,10 +50,13 @@ import { useScorePointer } from "../scorePointer";
 import { type SoundUpdates, soundUpdates } from "../sound";
 import { strings } from "../strings";
 import { exposeForTests } from "../testHook";
+import ChordDialog from "./ChordDialog.vue";
+import ChordEntry from "./ChordEntry.vue";
 import DrawFailed from "./DrawFailed.vue";
 import DrumPads from "./DrumPads.vue";
 import InlineTextEntry from "./InlineTextEntry.vue";
 import LyricEntry from "./LyricEntry.vue";
+import LyricsDialog from "./LyricsDialog.vue";
 import NoteToolbar from "./NoteToolbar.vue";
 import PalettePanel from "./PalettePanel.vue";
 import PartPanel from "./PartPanel.vue";
@@ -101,11 +104,13 @@ const end = ref<HTMLElement>();
 const score = shallowRef<ScoreJSON | null>(null);
 const reserved = shallowRef<Rect[]>([]);
 /** What the session tells, and what the toolbar, the panels and the keys do with it. */
-const { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents } = useEditorState({
+const { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents, wordDialogs } = useEditorState({
   session: () => session,
   score,
   platform: keyPlatform(),
+  tell: say,
 });
+const { chordEditing, lyricsPlacing, lyricsDraft, lyricsVerse } = wordDialogs;
 /** A press in the note toolbar, on the drum pads or on a button of the palette or the properties. */
 const { runTool, onToolClick, onPanelClick } = useToolFocus(run, focus);
 /** The palette, the properties and the drum pads, and in place of the properties the panel of the part's tuning or clefs. */
@@ -120,8 +125,9 @@ const { side, propertiesOpen, paletteOpen, drumPadsOpen, onDrums, toggleProperti
 });
 const partsOpen = computed(() => side.value === "parts");
 /** The cursor and the selection over the phrase, and the boxes typed in over it. */
-const overlay = useEditorOverlay({ session: () => session, renderer: () => engine?.renderer, reserved: () => reserved.value, scroller, tell: say, focusScore: focus });
-const { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, onPropertiesFocus, closeText, lyrics } = overlay;
+const overlay = useEditorOverlay({ session: () => session, renderer: () => engine?.renderer, reserved: () => reserved.value, scroller, tell: say, reveal: (box) => revealEntry(box), focusScore: focus });
+const { cursorRect, staffRect, selectionRects, markRects, structureRects, textEntry, onPropertiesFocus, closeText, chords, lyrics } = overlay;
+const { request: chordRequest, turn: chordTurn, rect: chordRect } = chords;
 const { request: lyricRequest, turn: lyricTurn, rect: lyricRect } = lyrics;
 /** The mouse on the phrase: a click selects, or in input mode writes the note shown under the pointer. */
 const { preview, onPointerdown, onDblclick, onPointermove, hidePreview, updatePreview } = useScorePointer({
@@ -149,7 +155,7 @@ const hideFromTests = exposeForTests({
 });
 
 // Typing plays from the start of the cursor's bar; a device that only plays, from where playback is.
-const { playerState, stopped, playingBar, playheadRect, isFollowing, showPlayback, togglePlay, stop, retrySound, cursorMoved, stopFollowing, scrollTo, onScroll, reveal, attach } =
+const { playerState, stopped, playingBar, playheadRect, isFollowing, showPlayback, togglePlay, stop, retrySound, cursorMoved, stopFollowing, scrollTo, onScroll, reveal, revealEntry, attach } =
   useScorePlayback({
     scroller,
     reserved: () => reserved.value,
@@ -297,6 +303,7 @@ function startEditing(json: ScoreJSON): void {
   });
   session.onHint((hint) => say(strings.score.hints[hint]));
   session.onEditText(overlay.openText);
+  session.onEditChord(chords.open);
   session.onEditLyric(lyrics.open);
   placeCursor();
   scroller.value?.focus();
@@ -456,14 +463,16 @@ defineExpose({ focus, openParts });
             <ScoreCursor :rect="cursorRect" :staff-rect="staffRect" :marks="markRects" :kind="mark?.kind" :preview="preview" />
           </svg>
           <InlineTextEntry v-if="textEntry" :rect="textEntry.rect" :initial="textEntry.request.text" :max-length="MAX_BEAT_TEXT" :label="strings.score.beatText" @close="closeText" />
+          <ChordEntry v-if="chordRequest && chordRect" :rect="chordRect" :initial="chordRequest.name" :turn="chordTurn" @key="chords.onKey" @close="chords.close" />
           <LyricEntry
             v-if="lyricRequest && lyricRect"
             :rect="lyricRect"
             :initial="lyricRequest.lyric"
             :turn="lyricTurn"
             :max-length="MAX_LYRIC"
-            :label="strings.score.lyrics"
+            :label="strings.score.lyrics(lyricRequest.field)"
             @key="lyrics.onKey"
+            @paste="lyrics.onPaste"
             @close="lyrics.close"
           />
         </div>
@@ -499,6 +508,10 @@ defineExpose({ focus, openParts });
       <slot name="aside" />
     </div>
     <DrumPads v-if="drumPadsOpen" editable :key-of="keyOf" @run="runTool" @click="onToolClick" @close="closeDrumPads" />
+    <template v-if="editable">
+      <ChordDialog :editing="chordEditing" @save="wordDialogs.setChord" @remove="wordDialogs.setChord(null)" @close="wordDialogs.close" />
+      <LyricsDialog v-model:words="lyricsDraft" v-model:verse="lyricsVerse" :placing="lyricsPlacing" @spread="wordDialogs.spreadLyrics" @close="wordDialogs.close" />
+    </template>
     <slot />
   </main>
 </template>

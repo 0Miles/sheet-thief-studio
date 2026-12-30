@@ -18,8 +18,10 @@ import {
   hairpinToggle,
   makeTupletAt,
   partsOf,
+  setChord,
   setDynamic,
   setFret,
+  setLyric,
   setText,
   slurToggle,
   techniqueToggle,
@@ -79,7 +81,9 @@ describe("at the cursor", () => {
   test("the rest keeps what its beat held, fields this version does not know among it, but the grace chord and the slur, which are for notes", () => {
     const { doc, at, stored } = quarters();
     doc.transact(() => {
-      setText(doc, at("0"), "Am");
+      setText(doc, at("0"), "Solo");
+      setChord(doc, at("0"), { name: "Am" });
+      setLyric(doc, at("0"), "la", "lyric2");
       stored().get("0")!.set("future", 1);
       changeBeatAt(doc, at("0"), setDynamic("f"));
       changeBeatAt(doc, at("0"), fermataToggle);
@@ -89,7 +93,7 @@ describe("at the cursor", () => {
     });
     expect(beatsOf(doc, at("0"))[0]).toMatchObject({ slur: true, grace: { type: "acciaccatura" } });
     deleteAt(doc, at("0"));
-    expect(beatsOf(doc, at("0"))[0]).toEqual({ at: "0", value: 4, dots: 0, text: "Am", dynamic: "f", fermata: true, hairpin: "crescendo", notes: {} });
+    expect(beatsOf(doc, at("0"))[0]).toEqual({ at: "0", value: 4, dots: 0, text: "Solo", chord: { name: "Am" }, lyric2: "la", dynamic: "f", fermata: true, hairpin: "crescendo", notes: {} });
     expect(stored().get("0")!.get("future")).toBe(1);
   });
 

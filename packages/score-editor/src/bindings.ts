@@ -29,19 +29,27 @@ export type TextEntryEffect = "saveEntry" | "cancelEntry";
 /**
  * What a key does in the box of lyrics mode (keymap.md, 6.2), besides Enter and Esc of every text
  * box: the syllable typed is saved and the box goes on to the next sung beat, as it is (Space) or
- * with a `-` at its end (the word goes on); in an empty box Delete takes the beat's lyric away.
+ * with a `-` at its end (the word goes on), or to the verse below or above on the same beat (↓, ↑);
+ * in an empty box Delete takes the beat's lyric away.
  */
-export type LyricEntryEffect = "nextSyllable" | "joinSyllable" | "removeSyllable";
+export type LyricEntryEffect = "nextSyllable" | "joinSyllable" | "removeSyllable" | "nextVerse" | "previousVerse";
+
+/**
+ * What a key does in the box of chord symbols (keymap.md, 6.3), besides Enter and Esc of every text
+ * box: the name typed is saved and the box goes to the next or the previous beat.
+ */
+export type ChordEntryEffect = "nextChord" | "previousChord";
 
 /**
  * Where a key works: on the score whatever the kind of the part, on parts of one kind only, in
- * a text box of the score (`textEntryEffectOf`), or in the box of lyrics mode, which has a text
- * box's keys too (`lyricEntryEffectOf`). No key of the score works in either box.
+ * a text box of the score (`textEntryEffectOf`), or in the box of lyrics mode or of chord symbols,
+ * which have a text box's keys too (`lyricEntryEffectOf`, `chordEntryEffectOf`). No key of the
+ * score works in any of these boxes.
  */
 export type KeyContext = "score" | PartKind | EntryContext;
 
 /** The contexts of the boxes typed in over the score. */
-export type EntryContext = "textEntry" | "lyricEntry";
+export type EntryContext = "textEntry" | "lyricEntry" | "chordEntry";
 
 interface BindingKeys {
   /** The keys, on every platform unless `mac` says otherwise; the first is the one shown (`formatChord`). */
@@ -109,7 +117,13 @@ export interface LyricEntryBinding extends BindingKeys, Omit<NoOther, "entry"> {
   context: "lyricEntry";
 }
 
-export type KeyBinding = SessionBinding | NativeBinding | PageBinding | TextEntryBinding | LyricEntryBinding;
+/** A key of the box of chord symbols: the page hands it to `EditorSession.pressChord`. */
+export interface ChordEntryBinding extends BindingKeys, Omit<NoOther, "entry"> {
+  entry: ChordEntryEffect;
+  context: "chordEntry";
+}
+
+export type KeyBinding = SessionBinding | NativeBinding | PageBinding | TextEntryBinding | LyricEntryBinding | ChordEntryBinding;
 
 const DIGITS = [..."0123456789"];
 const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
@@ -167,6 +181,16 @@ const lengthKeys = (context: "pitched" | "percussion"): SessionBinding[] => [
 const arrowKeys = (context: PartKind): SessionBinding[] => [
   { action: { effect: "up" }, context, repeat: true, ...plainly("ArrowUp") },
   { action: { effect: "down" }, context, repeat: true, ...plainly("ArrowDown") },
+];
+
+/** Chord symbols and lyrics, in boxes the page opens (`EditorSession.onEditChord`, `onEditLyric`): not on drums (`takesWords`). */
+const wordKeys = (context: "pitched" | "fretted"): SessionBinding[] => [
+  { action: { effect: "chord" }, context, ...plainly("KeyK") },
+  // The browser's search box.
+  { action: { effect: "chord" }, context, untried: true, ...held("Mod", "KeyK") },
+  { action: { effect: "lyrics" }, context, ...plainly("Shift+Enter") },
+  // The browser's address bar.
+  { action: { effect: "lyrics" }, context, untried: true, ...held("Mod", "KeyL") },
 ];
 
 export const KEY_BINDINGS: readonly KeyBinding[] = [
@@ -238,8 +262,6 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { action: { effect: "nextDynamic" }, context: "score", untried: true, ...held("Mod", "KeyD") },
   // The text of a beat, in a box the page opens (`EditorSession.onEditText`).
   { action: { effect: "text" }, context: "score", ...plainly("Enter", "NumpadEnter") },
-  // The browser's search box.
-  { action: { effect: "text" }, context: "score", untried: true, ...held("Mod", "KeyK") },
   { action: { effect: "undo" }, context: "score", ...held("Mod", "KeyZ") },
   // Not Cmd+Y on a Mac: it is the history of Safari and Chrome.
   { action: { effect: "redo" }, context: "score", keys: ["Mod+KeyY", "Mod+Shift+KeyZ"], mac: ["Mod+Shift+KeyZ"], keymap: { other: ["Ctrl+KeyY", "Ctrl+Shift+KeyZ"], mac: ["Cmd+Shift+KeyZ"] } },
@@ -276,10 +298,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { action: { effect: "respell" }, context: "pitched", ...plainly("KeyJ") },
   // Drums have no tenuto, and on a TAB it is the key of the harmonics.
   { action: { effect: "articulation", articulation: "tenuto" }, context: "pitched", ...plainly("Shift+KeyN") },
-  // Lyrics mode, in a box the page opens (`EditorSession.onEditLyric`).
-  { action: { effect: "lyrics" }, context: "pitched", ...plainly("Shift+Enter") },
-  // The browser's address bar.
-  { action: { effect: "lyrics" }, context: "pitched", untried: true, ...held("Mod", "KeyL") },
+  ...wordKeys("pitched"),
 
   // Section 3.3: a TAB. The row of digits types frets, so the durations are on it with Shift, and on the keypad without.
   ...DIGITS.map((digit): SessionBinding => ({ action: { effect: "fretDigit", digit: Number(digit) }, context: "fretted", ...plainly(`Digit${digit}`) })),
@@ -299,6 +318,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { action: { effect: "harmonic" }, context: "fretted", ...plainly("Shift+KeyN") },
   { action: { effect: "stroke" }, context: "fretted", ...plainly("Shift+KeyU") },
   { action: { effect: "slapPop" }, context: "fretted", ...plainly("Shift+KeyJ") },
+  ...wordKeys("fretted"),
 
   // Section 3.4: drums.
   ...lengthKeys("percussion"),
@@ -319,6 +339,11 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { entry: "nextSyllable", context: "lyricEntry", ...plainly("Space") },
   { entry: "joinSyllable", context: "lyricEntry", ...plainly("Minus", "NumpadSubtract") },
   { entry: "removeSyllable", context: "lyricEntry", ...plainly("Delete") },
+  { entry: "nextVerse", context: "lyricEntry", ...plainly("ArrowDown") },
+  { entry: "previousVerse", context: "lyricEntry", ...plainly("ArrowUp") },
+  // Section 6.3 there: in the box of chord symbols, with Enter and Esc as well.
+  { entry: "nextChord", context: "chordEntry", ...plainly("Space") },
+  { entry: "previousChord", context: "chordEntry", ...plainly("Shift+Space") },
 ];
 
 /**

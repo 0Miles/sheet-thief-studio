@@ -37,11 +37,11 @@ test("what members wrote is drawn as written, never as markup, its digits all th
     title: hostile("title"),
     artist: hostile("artist"),
     bars: [{ ...first!, section: hostile("section") }, ...bars],
-    parts: [{ ...part!, name: hostile("part"), content: { ...part!.content, b0: { "0:0": [{ ...beats[0]!, text: hostile("text"), lyric: hostile("lyric") }, ...beats.slice(1)] } } }, ...parts],
+    parts: [{ ...part!, name: hostile("part"), content: { ...part!.content, b0: { "0:0": [{ ...beats[0]!, text: hostile("text"), lyric: hostile("lyric"), chord: { name: hostile("chord") } }, ...beats.slice(1)] } } }, ...parts],
   };
   const markup = (await drawPreview(score, OPTIONS))!;
   // The artist is not drawn at all.
-  expect([...markup.matchAll(/(\w+)&lt;\/text&gt;/g)].map(([, name]) => name).sort()).toEqual(["lyric", "part", "section", "text", "title"]);
+  expect([...markup.matchAll(/(\w+)&lt;\/text&gt;/g)].map(([, name]) => name).sort()).toEqual(["chord", "lyric", "part", "section", "text", "title"]);
   expect(markup).toContain("3.14159");
   // Nothing but what alphaTab draws with, and no attribute that runs anything.
   expect(new Set([...markup.matchAll(/<\/?([^\s/>]*)/g)].map(([, tag]) => tag))).toEqual(new Set(["svg", "g", "text", "rect", "path"]));

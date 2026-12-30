@@ -103,7 +103,7 @@ test("every kind of mark is selected by a click on its ink, at scale 1 and anoth
         if (new Set(boxes.map((each) => Math.round(each.y / 100))).size > 1) broken.add(kind);
       }
     });
-    expect(seen).toBe(33);
+    expect(seen).toBe(37);
     expect([...broken]).toEqual(expect.arrayContaining(over));
   }
   // Only selected: nothing changed.

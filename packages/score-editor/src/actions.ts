@@ -71,9 +71,13 @@ export type PlainEffect =
   | "nextDynamic"
   | "fermata"
   | "slur"
-  // Texts.
+  // Words.
+  /** Ask for the box of the chord symbol, of the text or of the lyric of a beat. */
+  | "chord"
   | "text"
   | "lyrics"
+  /** The chord diagrams shown, or taken away. */
+  | "chordDiagrams"
   // Bars.
   | "insertBarBefore"
   | "insertBarAfter"
@@ -104,6 +108,8 @@ export type EditorAction =
   | { effect: "dynamic"; dynamic: Dynamic | null }
   | { effect: "hairpin"; hairpin: Hairpin }
   | { effect: "grace"; grace: GraceType }
+  /** The chord symbols a semitone up or down. */
+  | { effect: "moveChords"; by: 1 | -1 }
   /** Marks of notes set to a value at once, not gone through: the palette and the properties panel; null takes the mark away. */
   | { effect: "setSlideOut"; slide: NonNullable<NoteJSON["slideOut"]> | null }
   | { effect: "setSlideIn"; slide: NonNullable<NoteJSON["slideIn"]> | null }

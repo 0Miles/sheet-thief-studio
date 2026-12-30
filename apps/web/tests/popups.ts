@@ -43,4 +43,16 @@ export function stubPopups(): void {
   document.addEventListener("keydown", onKey);
 }
 
+/** Dialogs, which jsdom does not open: what is in one that is not open takes no focus. */
+export function stubDialogs(): void {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+    close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
+}
+
 export const isShown = (popover: Element): boolean => popover.hasAttribute(OPEN);

@@ -5,6 +5,7 @@ import { effectScope, nextTick } from "vue";
 
 import { pageKeys, useEditorState, useToolFocus } from "../src/editorState";
 import { marksOf } from "../src/marks";
+import { strings } from "../src/strings";
 import { at, editing, key } from "./editing";
 
 const scopes: { stop(): void }[] = [];
@@ -15,9 +16,10 @@ afterEach(() => {
 
 function state(cursor: Parameters<typeof editing>[0]) {
   const made = editing(cursor);
-  const shown = useEditorState({ session: () => made.session, score: made.score, platform: "other" });
+  const tell = vi.fn();
+  const shown = useEditorState({ session: () => made.session, score: made.score, platform: "other", tell });
   shown.follow(made.session);
-  return { ...made, ...shown };
+  return { ...made, ...shown, tell };
 }
 
 test("the mode, the voice, the part and whether there is something to undo follow the session", () => {
@@ -63,7 +65,7 @@ test("once a note is typed, what is shown is that note, which a mark or a text o
   run(mf().press);
   expect([mf().pressed, typed()[0]!.dynamic]).toEqual([false, undefined]);
   propertiesEvents.text("Am7");
-  propertiesEvents.lyric("la");
+  propertiesEvents.lyric("la", "lyric");
   expect([typed().length, typed()[0]!.text, typed()[0]!.lyric]).toEqual([1, "Am7", "la"]);
   session.moveTo(at("pno", "b2", "1/2", 4));
   expect(selected.value.notes).toBeNull();
@@ -103,7 +105,7 @@ test("in a score with no cursor nothing is of any part, and nothing the panels t
   const before = score.value;
   paletteEvents.clef("treble-8vb");
   propertiesEvents.text("輕");
-  propertiesEvents.lyric("la");
+  propertiesEvents.lyric("la", "lyric");
   expect([cursorKind.value, voice.value, selected.value.kind, score.value]).toEqual([null, 0, null, before]);
 });
 
@@ -203,7 +205,7 @@ test("a text and a lyric go on the one beat selected, wherever the cursor is, an
   voice.session.moveTo(at("pno", "b2", "0", 4, "0:1"), { bar: true });
   expect(voice.selected.value.beats?.count).toBe(1);
   voice.propertiesEvents.text("Dm");
-  voice.propertiesEvents.lyric("la");
+  voice.propertiesEvents.lyric("la", "lyric");
   expect(voice.score.value!.parts[1]!.content.b2).toMatchObject({ "0:0": [{ at: "0", text: "Dm", lyric: "la" }] });
   expect(voice.score.value!.parts[1]!.content.b2!["0:1"] ?? []).toEqual([]);
 });
@@ -218,4 +220,186 @@ test("in input mode what is shown says what the next note gets, too", () => {
   expect(selected.value).toMatchObject({ beats: { value: 4, dots: 0 }, next: { value: 8, dots: 1 } });
   const pressed = (group: "values" | "dots") => marksOf(group, selected.value).filter((mark) => mark.pressed).map(({ id }) => id);
   expect([pressed("values"), pressed("dots")]).toEqual([["note-8"], ["dot"]]);
+});
+
+test("a box the press opened over the score keeps the keyboard: it would close, left at once", async () => {
+  const focusScore = vi.fn();
+  const scope = effectScope();
+  scopes.push(scope);
+  const box = document.createElement("input");
+  box.className = "score-entry";
+  const run = () => {
+    document.body.append(box);
+    box.focus();
+  };
+  const { runTool, onPanelClick } = scope.run(() => useToolFocus(run, focusScore))!;
+  document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  runTool({ effect: "chord" });
+  await nextTick();
+  const tile = document.body.appendChild(document.createElement("button"));
+  tile.addEventListener("click", onPanelClick);
+  tile.click();
+  await nextTick();
+  expect([focusScore.mock.calls.length, document.activeElement]).toEqual([0, box]);
+  // Closed, it is no reason any more.
+  box.remove();
+  tile.click();
+  await nextTick();
+  expect(focusScore).toHaveBeenCalledOnce();
+});
+
+test("the properties name the chord of the one beat, and put a syllable in the verse it was typed in", () => {
+  const { score, propertiesEvents } = state(at("gtr", "b3", "0", 2));
+  const beat = () => score.value!.parts[0]!.content.b3!["0:0"]![0]!;
+  propertiesEvents.chord("am7");
+  propertiesEvents.lyric("la", "lyric2");
+  expect(beat()).toMatchObject({ chord: { name: "Am7" }, lyric2: "la" });
+  propertiesEvents.chord("");
+  expect(beat().chord).toBeUndefined();
+});
+
+test("a button of the chords or the lyrics that finds none to work on says so, and says nothing when it did its work", () => {
+  const { session, run, tell, propertiesEvents } = state(at("gtr", "b3", "0", 2));
+  const { nothingThere } = strings.score;
+  const said = (action: Parameters<typeof run>[0]) => {
+    tell.mockClear();
+    run(action);
+    return tell.mock.calls.flat();
+  };
+  expect(said({ effect: "moveChords", by: 1 })).toEqual([nothingThere.moveChords]);
+  expect(said({ effect: "chordDiagrams" })).toEqual([nothingThere.chordDiagrams]);
+  // A name that is no chord has nowhere to go, and no shape.
+  propertiesEvents.chord("N.C.");
+  expect([...said({ effect: "moveChords", by: 1 }), ...said({ effect: "chordDiagrams" })]).toEqual([nothingThere.moveChords, nothingThere.chordDiagrams]);
+  propertiesEvents.chord("C");
+  expect([...said({ effect: "moveChords", by: 1 }), ...said({ effect: "chordDiagrams" }), ...said({ effect: "chord" }), ...said({ effect: "lyrics" }), ...said({ effect: "undo" })]).toEqual([]);
+  session.moveTo(at("gtr", "b3", "1/4", 2));
+  expect(said({ effect: "lyrics" })).toEqual([nothingThere.lyrics]);
+  session.moveTo(at("drm", "b2"));
+  expect([...said({ effect: "chord" }), ...said({ effect: "lyrics" }), ...said({ effect: "text" })]).toEqual([nothingThere.chord, nothingThere.lyrics]);
+  // A second voice with nothing in it has no beat, for a text neither.
+  session.moveTo(at("pno", "b2", "0", 4, "0:1"));
+  expect([...said({ effect: "chord" }), ...said({ effect: "text" })]).toEqual([nothingThere.chord, nothingThere.text]);
+});
+
+test("the dialog of a chord is of the beat it was opened on, wherever the cursor goes meanwhile", () => {
+  const { session, score, wordDialogs, tell } = state(at("gtr", "b3", "0", 2));
+  const { chordEditing, openChord, setChord } = wordDialogs;
+  const chord = () => score.value!.parts[0]!.content.b3!["0:0"]![0]!.chord;
+  openChord();
+  expect(chordEditing.value).toMatchObject({ chord: undefined, tuning: [64, 59, 55, 50, 45, 40], cursor: { barId: "b3", at: "0" } });
+  session.moveTo(at("gtr", "b1"));
+  const saved = { name: "C", diagram: { frets: [0, 1, 0, 2, 3, -1], firstFret: 1 } };
+  setChord(saved);
+  expect([chordEditing.value, chord()]).toEqual([null, saved]);
+  session.moveTo(at("gtr", "b3", "0", 2));
+  openChord();
+  expect(chordEditing.value?.chord).toEqual(saved);
+  setChord(null);
+  expect([chord(), tell.mock.calls]).toEqual([undefined, []]);
+  // Its bar went while it was open.
+  openChord();
+  session.moveTo(at("gtr", "b3"), { bar: true });
+  session.run({ effect: "deleteBars" });
+  setChord(saved);
+  expect(tell.mock.calls).toEqual([[strings.score.chordGone]]);
+  // Drums have none; the score set aside, neither dialog is left.
+  session.moveTo(at("drm", "b2"));
+  openChord();
+  expect([chordEditing.value, tell.mock.calls.at(-1)]).toEqual([null, [strings.score.nothingThere.chord]]);
+  session.moveTo(at("pno", "b2", "0", 4));
+  openChord();
+  // A staff shows the diagrams of a guitar.
+  expect(chordEditing.value?.tuning).toHaveLength(6);
+  wordDialogs.close();
+  expect(chordEditing.value).toBeNull();
+});
+
+test("over several beats the dialog of a chord is of the first of them with one, else of the first, not of the beat the selection ends on", () => {
+  const { session, score, wordDialogs, propertiesEvents } = state(at("gtr", "b2"));
+  const { chordEditing, openChord, setChord } = wordDialogs;
+  const names = () => ["b1", "b2", "b3"].map((bar) => score.value!.parts[0]!.content[bar]?.["0:0"]?.map(({ chord }) => chord?.name));
+  propertiesEvents.chord("Am7");
+  session.moveTo(at("gtr", "b1"));
+  session.moveTo(at("gtr", "b3"), { extend: true });
+  openChord();
+  expect(chordEditing.value).toMatchObject({ chord: { name: "Am7" }, cursor: { barId: "b2", at: "0" } });
+  setChord({ name: "G" });
+  expect(names()).toEqual([[undefined], ["G"], [undefined]]);
+  openChord();
+  setChord(null);
+  openChord();
+  expect(chordEditing.value).toMatchObject({ chord: undefined, cursor: { barId: "b1", at: "0" } });
+  setChord({ name: "D" });
+  expect(names()[0]).toEqual(["D"]);
+  // From the drums up to the staff over them, the staff's: drums have no chords.
+  session.moveTo(at("drm", "b2"));
+  session.moveTo(at("pno", "b2", "0", 4, "1:0"), { extend: true });
+  openChord();
+  expect(chordEditing.value).toMatchObject({ cursor: { partId: "pno", barId: "b2" } });
+});
+
+test("a whole text goes under the notes from where its dialog was opened, in the verse chosen, and what is left over is told", () => {
+  const { session, score, wordDialogs, tell } = state(at("gtr", "b1"));
+  const { lyricsPlacing, lyricsVerse, openLyrics, spreadLyrics } = wordDialogs;
+  const sung = (bar: string) => score.value!.parts[0]!.content[bar]!["0:0"]![0]!;
+  openLyrics();
+  expect(lyricsPlacing.value).toMatchObject({ notes: 2, start: { part: "吉他", bar: 1, staff: null, voice: null } });
+  expect(lyricsVerse.value).toBe("lyric");
+  session.moveTo(at("gtr", "b3", "0", 2));
+  spreadLyrics({ text: "月亮", field: "lyric2" });
+  expect([lyricsPlacing.value, sung("b1").lyric2, sung("b3").lyric2, tell.mock.calls]).toEqual([null, "月", "亮", []]);
+  // The verse of the lyric selected is the one it begins with.
+  session.selectMark({ partId: "gtr", barId: "b3", voice: "0:0", at: "0", kind: "lyric2" });
+  openLyrics();
+  expect([lyricsPlacing.value?.notes, lyricsVerse.value]).toEqual([1, "lyric2"]);
+  spreadLyrics({ text: "代表我", field: "lyric2" });
+  expect(tell.mock.calls).toEqual([[strings.score.lyricsLeftKept(2)]]);
+  session.moveTo(at("drm", "b2"));
+  openLyrics();
+  expect([lyricsPlacing.value, tell.mock.calls.at(-1)]).toEqual([null, [strings.score.nothingThere.lyrics]]);
+});
+
+test("the words typed in the dialog of lyrics are kept until they are under the notes: closed, or once those notes are gone, which it says itself", () => {
+  const { session, score, wordDialogs, tell } = state(at("gtr", "b3", "0", 2));
+  const { lyricsPlacing, lyricsDraft, lyricsVerse, openLyrics, spreadLyrics, close } = wordDialogs;
+  openLyrics();
+  lyricsDraft.value = "月亮";
+  lyricsVerse.value = "lyric2";
+  close();
+  openLyrics();
+  // In the verse they were typed for: in another they would take the place of what is sung there.
+  expect([lyricsDraft.value, lyricsVerse.value, lyricsPlacing.value?.notes]).toEqual(["月亮", "lyric2", 1]);
+  // Another member takes the bar away.
+  session.moveTo(at("gtr", "b3"), { bar: true });
+  session.run({ effect: "deleteBars" });
+  spreadLyrics({ text: "月亮", field: "lyric2" });
+  expect(lyricsPlacing.value).toMatchObject({ notes: 0, start: null, gone: true });
+  expect([lyricsDraft.value, lyricsVerse.value, tell.mock.calls]).toEqual(["月亮", "lyric2", []]);
+  close();
+  session.moveTo(at("gtr", "b1"));
+  openLyrics();
+  expect(lyricsPlacing.value).not.toHaveProperty("gone");
+  // One note for two syllables: the words stay, with the one that found none among them.
+  spreadLyrics({ text: lyricsDraft.value, field: "lyric2" });
+  expect([lyricsPlacing.value, lyricsDraft.value, score.value!.parts[0]!.content.b1!["0:0"]![0]!.lyric2]).toEqual([null, "月亮", "月"]);
+  expect(tell.mock.calls).toEqual([[strings.score.lyricsLeftKept(1)]]);
+  openLyrics();
+  expect([lyricsDraft.value, lyricsVerse.value]).toEqual(["月亮", "lyric2"]);
+  lyricsDraft.value = "星";
+  spreadLyrics({ text: "星", field: "lyric2" });
+  expect([lyricsPlacing.value, lyricsDraft.value]).toEqual([null, ""]);
+  // Nothing is kept any more, nor its verse.
+  openLyrics();
+  expect(lyricsVerse.value).toBe("lyric");
+});
+
+test("the dialog of lyrics is told which staff of several, and that it is the second voice", () => {
+  const { session, press, run, wordDialogs } = state(at("pno", "b2", "0", 4, "1:1"));
+  run({ effect: "input" });
+  press(key("KeyC"));
+  run({ effect: "escape" });
+  session.moveTo(at("pno", "b2", "0", 4, "1:1"));
+  wordDialogs.openLyrics();
+  expect(wordDialogs.lyricsPlacing.value?.start).toEqual({ part: "鋼琴", bar: 2, staff: 2, voice: 2 });
 });

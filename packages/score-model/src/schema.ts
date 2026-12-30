@@ -101,6 +101,19 @@ export const MAX_BEAT_TEXT = 64;
 /** The longest syllable of a lyric (docs/spec/schema.md, section 13). */
 export const MAX_LYRIC = 32;
 
+/** The fields of the syllables of a beat, a line each: verse 1 to 4. Each its own field, so that two members typing different verses on one beat both keep theirs. */
+export const LYRIC_FIELDS = ["lyric", "lyric2", "lyric3", "lyric4"] as const;
+export type LyricField = (typeof LYRIC_FIELDS)[number];
+
+/** The longest name of a chord symbol (docs/spec/schema.md, section 13). */
+export const MAX_CHORD_NAME = 32;
+
+/** How many frets a chord diagram shows, from its first one on. */
+export const DIAGRAM_FRETS = 5;
+
+/** The most barres of a chord diagram. */
+const MAX_BARRES = 3;
+
 /** An imported score, serialized as JSON in UTF-8. */
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
@@ -258,8 +271,43 @@ export const noteSchema = z.object({
 export type NoteJSON = z.infer<typeof noteSchema>;
 
 /**
+ * How a chord is held on the neck (docs/spec/schema.md, 6.1). `frets` has one entry a string, the
+ * highest first as a tuning has them: −1 not played, 0 open, else the fret counted from the nut (or
+ * the capo), as a note's. Whether it has as many strings as its part is not checked here: a diagram
+ * that does not fit is kept and not shown (`diagramFor`).
+ */
+export const chordDiagramSchema = z
+  .object({
+    frets: z.array(z.int().min(-1).max(MAX_FRET)).min(STRING_COUNTS.min).max(STRING_COUNTS.max),
+    /** The fret the first row shows. */
+    firstFret: z.int().min(1).max(MAX_FRET),
+    /** The frets one finger holds several strings on, lowest first. */
+    barres: z
+      .array(z.int().min(1).max(MAX_FRET))
+      .max(MAX_BARRES)
+      .refine((barres) => barres.every((fret, index) => index === 0 || fret > (barres[index - 1] as number)), "in increasing order")
+      .optional(),
+  })
+  .refine(({ frets }) => frets.some((fret) => fret >= 0), "a diagram without a string played")
+  .refine(({ frets, firstFret }) => frets.every((fret) => fret <= 0 || (fret >= firstFret && fret < firstFret + DIAGRAM_FRETS)), "a fret the diagram does not show")
+  .refine(({ frets, barres = [] }) => barres.every((barre) => frets.filter((fret) => fret === barre).length >= 2), "a barre that does not hold two strings");
+export type ChordDiagramJSON = z.infer<typeof chordDiagramSchema>;
+
+/** A chord symbol over a beat (CONTEXT.md): its name as the member writes it, understood or not (`parseChordName`), and how to hold it. */
+export const chordSymbolSchema = z.object({
+  name: text(1, MAX_CHORD_NAME),
+  diagram: chordDiagramSchema.optional(),
+});
+export type ChordSymbolJSON = z.infer<typeof chordSymbolSchema>;
+
+/** One syllable; empty continues the syllable before it (melisma). */
+const syllable = text(0, MAX_LYRIC).optional();
+
+/**
  * The fields of a beat as the document stores them, but its notes; where it stands is its key in
- * the voice, not a field. The notes of its grace chord are read one by one (`readNote`), as its own.
+ * the voice, not a field. The notes of its grace chord are read one by one (`readNote`), as its
+ * own, and its chord symbol is read apart (`readBeatFields`): one that cannot be read is no reason
+ * to leave the beat out.
  */
 const beatFieldsSchema = z.object({
   value: noteValueSchema,
@@ -269,10 +317,13 @@ const beatFieldsSchema = z.object({
   slap: z.literal(true).optional(),
   pop: z.literal(true).optional(),
   dynamic: z.enum(DYNAMICS).optional(),
-  /** Free text over the beat, such as a chord name: never read nor transposed. */
+  /** Free text over the beat: never read nor transposed. */
   text: text(1, MAX_BEAT_TEXT).optional(),
-  /** One syllable; empty continues the syllable before it (melisma). */
-  lyric: text(0, MAX_LYRIC).optional(),
+  chord: z.unknown().optional(),
+  lyric: syllable,
+  lyric2: syllable,
+  lyric3: syllable,
+  lyric4: syllable,
   fermata: z.literal(true).optional(),
   /** The beat is under a hairpin: beats in a row under one of the same kind are under the same. */
   hairpin: z.enum(HAIRPINS).optional(),
@@ -293,6 +344,7 @@ export type GraceJSON = z.infer<typeof graceSchema>;
 export const beatSchema = beatFieldsSchema.extend({
   /** Where it starts in its bar. */
   at: positionSchema,
+  chord: chordSymbolSchema.optional(),
   grace: graceSchema.optional(),
   /** Keyed by position: "s3" a string, "p38" a drum piece, "n60" a pitch. Empty is a rest. */
   notes: recordOf(noteSchema),
@@ -320,7 +372,17 @@ const NOTE_FIELD_KINDS: FieldKinds = {
   spell: ["pitched"],
 };
 
-const BEAT_FIELD_KINDS: FieldKinds = { stroke: ["fretted"], slap: ["fretted"], pop: ["fretted"], lyric: ["pitched"] };
+/**
+ * Giving a field to one more kind later is not free: a tab still open with the older schema leaves
+ * out every beat of that kind that has it. So the chord symbol and the lyrics are not here, any
+ * kind may hold them, and `takesWords` says which are offered them.
+ */
+const BEAT_FIELD_KINDS: FieldKinds = { stroke: ["fretted"], slap: ["fretted"], pop: ["fretted"] };
+
+/** Whether the beats of a part of `kind` are offered chord symbols and lyrics (docs/spec/commands.md, 5.5): drums are not. */
+export function takesWords(kind: PartKind): boolean {
+  return kind !== "percussion";
+}
 
 /** Whether a beat of a part of `kind` may hold `field` (docs/spec/schema.md, section 6). */
 export function beatFieldFits(field: string, kind: PartKind): boolean {
@@ -768,11 +830,16 @@ export function staffCountOf(part: YPart): number {
   return staves.success ? staves.data.length : KIND_DEFAULTS[kind].staves.length;
 }
 
-/** How many strings a part has, as reading counts them: those of its tuning; none when its kind or its tuning cannot be read. */
-export function stringCountOf(part: YPart): number {
+/** The tuning of a part as reading reads it, the highest string first; empty when its kind or its tuning cannot be read. */
+export function tuningOf(part: YPart): readonly number[] {
   const kind = partKindOf(part);
   const tuning = kind === undefined ? undefined : parsePlain(partSchemas[kind].shape.tuning, part.get("tuning"));
-  return tuning?.success ? tuning.data.length : 0;
+  return tuning?.success ? tuning.data : [];
+}
+
+/** How many strings a part has, as reading counts them: those of its tuning. */
+export function stringCountOf(part: YPart): number {
+  return tuningOf(part).length;
 }
 
 /**

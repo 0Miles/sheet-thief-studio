@@ -113,7 +113,11 @@ describe.each(ACTIONS)("on a part of kind %s", (instrument, given, actions) => {
 });
 
 test.each([
-  ["setText", (session: EditorSession) => session.setText(session.cursor!, "Am7")],
+  ["setText", (session: EditorSession) => session.setText(session.cursor!, "rit.")],
+  ["setChord", (session: EditorSession) => session.setChord(session.cursor!, { name: "Am7", diagram: { frets: [0, 1, 0, 2, 0, -1], firstFret: 1 } })],
+  ["nameChord", (session: EditorSession) => session.nameChord(session.cursor!, "Am7")],
+  ["setLyric", (session: EditorSession) => session.setLyric(session.cursor!, "la", "lyric2")],
+  ["spreadLyrics", (session: EditorSession) => session.spreadLyrics(session.cursor!, "la la la", "lyric3") !== null],
   ["setTimeSig", (session: EditorSession) => session.setTimeSig({ numerator: 7, denominator: 8 })],
   ["setTempo", (session: EditorSession) => session.setTempo(72)],
   ["setTitle", (session: EditorSession) => session.setTitle("新的標題")],

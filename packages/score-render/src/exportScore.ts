@@ -1,7 +1,7 @@
 // Export (docs/spec/import-export.md, section 3): the projection of a score, written by alphaTab as a
 // Guitar Pro 7 file or a MIDI file. What the projection leaves out cannot be exported.
 import * as alphaTab from "@coderline/alphatab";
-import { COMMON_TIME, type KeySignature, keySigsOf, SCHEMA_VERSION, type ScoreJSON } from "@studio/score-model";
+import { COMMON_TIME, type KeySignature, keySigsOf, LYRIC_FIELDS, SCHEMA_VERSION, type ScoreJSON } from "@studio/score-model";
 
 import { addressOf, beatOf, drawnVoiceKey, fermata, KEY_SIGNATURE_TYPES, type Place, type Projection, projectScore, ticksInto } from "./projection";
 
@@ -19,9 +19,10 @@ function startInFile(projection: Projection, place: Place): number {
 }
 
 /**
- * The projection to export, with what only a file holds: the artist, and the empty syllable of a
+ * The projection to export, with what only a file holds: the artist, and the empty syllables of a
  * melisma, which the drawing leaves out (`[""]` would be a syllable of nothing there) but a file
- * keeps, so that reading it back gives the same lyric. And the fermatas of each bar where the beats
+ * keeps, so that reading it back gives the same lyrics: one in each verse, as a file has no way to
+ * say of some that they go on and of others that they are silent. And the fermatas of each bar where the beats
  * they are written on start in the file (`startInFile`), and nowhere else: alphaTab notes them down where it would play their beats, which is later
  * after a grace chord and off by some ticks after a septuplet. Its Guitar Pro 7 writer leaves out one
  * at a place that is not whole eighths, sixths or fifths of a quarter (in a septuplet, on a 64th).
@@ -51,11 +52,14 @@ function projectForExport(json: ScoreJSON, settings: alphaTab.Settings): Project
     for (const [barId, voices] of Object.entries(part.content)) {
       for (const [voice, beats] of Object.entries(voices)) {
         for (const beat of beats) {
-          if (beat.lyric !== "" && !beat.fermata) continue;
+          const lines = LYRIC_FIELDS.map((field) => beat[field]);
+          while (lines.length > 0 && lines.at(-1) === undefined) lines.pop();
+          const isMelisma = lines.length > 0 && lines.every((line) => !line);
+          if (!isMelisma && !beat.fermata) continue;
           const place = { partId: part.id, barId, voice, at: beat.at };
           const projected = beatOf(projection, place);
           if (projected === null) continue;
-          if (beat.lyric === "") projected.lyrics = [""];
+          if (isMelisma) projected.lyrics = lines.map(() => "");
           if (beat.fermata) projected.voice.bar.masterBar.addFermata(ticksInto(startInFile(projection, place)), fermata());
         }
       }

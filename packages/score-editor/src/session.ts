@@ -5,7 +5,11 @@ import {
   addPresetPart,
   type BarsFragment,
   type BarSide,
+  chordAt,
+  type ChordSymbolJSON,
+  chordTuning,
   clipboardText,
+  countSung,
   type Cursor,
   cursorAt,
   cursorOfMark,
@@ -17,6 +21,7 @@ import {
   dropFragment,
   type DropTarget,
   extendSelection,
+  firstSung,
   type Fragment,
   fragmentOfClipboard,
   fragmentOfNote,
@@ -25,9 +30,12 @@ import {
   isTied,
   type KeySignature,
   LOCAL,
+  LYRIC_FIELDS,
   lyricAt,
+  type LyricField,
   type Mark,
   markNow,
+  moveByBeat,
   movePart,
   onNote,
   type PartPresetId,
@@ -39,12 +47,15 @@ import {
   pasteStart,
   type PitchedClef,
   placeNow,
+  renamedChord,
   type RepeatChange,
   replaceScore,
+  selectAll,
   selectBars,
   type Selection,
   setArtist,
   setCapo,
+  setChord,
   setClef,
   setKeySig,
   setLyric,
@@ -60,22 +71,28 @@ import {
   settleCursor,
   settleSelection,
   setVoltas,
+  splitLyrics,
+  spreadLyrics,
   startLine,
   startOfScore,
+  sungApart,
   sungBeatFrom,
+  textAt,
+  takesWords,
   type TimeSignature,
   toggleAnacrusis,
+  tuningOf,
   withoutHidden,
 } from "@studio/score-model";
 import type * as Y from "yjs";
 
 import type { EditorAction, InputState } from "./actions";
-import { type Command, createCommands, type Here, type LyricRequest, type Outcome, type PlacedNote, type PlaceOptions, type SessionHint, type StepPlace, type TextRequest } from "./commands";
+import { type ChordRequest, type Command, createCommands, type Here, type LyricRequest, type Outcome, type PlacedNote, type PlaceOptions, type SessionHint, type StepPlace, type TextRequest } from "./commands";
 import { createHistory, type HistoryState } from "./history";
-import { type Key, type KeyPlatform, lyricEntryEffectOf, matchKey } from "./keys";
+import { chordEntryEffectOf, type Key, type KeyPlatform, lyricEntryEffectOf, matchKey } from "./keys";
 import { durationAt, focusOf, hasNotes, kindAt, onANote, onStaffOf, samePlace, stillTyped, targetBeats, targetOf, type Typed, typingAt } from "./places";
 
-export type { LyricRequest, PlacedNote, PlaceOptions, SessionHint, TextRequest } from "./commands";
+export type { ChordRequest, LyricRequest, PlacedNote, PlaceOptions, SessionHint, TextRequest } from "./commands";
 export type { HistoryState } from "./history";
 
 /** Two digits typed within this many milliseconds make one two-digit fret. */
@@ -91,11 +108,36 @@ export interface LocalPresence {
 }
 
 /**
- * What a key of the box of lyrics mode did (`pressLyric`): the box goes on to the beat of that
- * request, which is the one it is on when no note follows, lyrics mode ends (`"leave"`), or the box stays as it is (`"stay"`: a syllable too long
- * was refused). Null: the key is the box's own, typed in it.
+ * What a key of the box of lyrics mode did (`pressLyric`): the box goes on to the beat and the verse
+ * of that request, which are those it is on when no note follows, lyrics mode ends (`"leave"`), or
+ * the box stays as it is, with what is typed in it (`"stay"`: a syllable too long was refused;
+ * `"nothing"`: there is no verse above the first nor below the last). `"gone"`: the beat went
+ * meanwhile, by another member, and what is typed with it: the box closes, and the member is told.
+ * Null: the key is the box's own, typed in it.
  */
-export type LyricStep = LyricRequest | "leave" | "stay" | null;
+export type LyricStep = LyricRequest | "leave" | "stay" | "gone" | "nothing" | null;
+
+/**
+ * What a key of the box of chord symbols did (`pressChord`): the box goes on to the beat of that
+ * request, the one it is on when there is none further, it closes (`"leave"`), or it stays as it is
+ * (`"stay"`: a name too long was refused). `"gone"`: the beat went meanwhile, by another member, and
+ * the name typed with it: the box closes, and the member is told. Null: the key is the box's own,
+ * typed in it.
+ */
+export type ChordStep = ChordRequest | "leave" | "stay" | "gone" | null;
+
+/** What a text put under the notes did: how many of its syllables found a note, and how many are left over. */
+export interface SpreadLyrics {
+  written: number;
+  left: number;
+}
+
+/** Where a text goes that is put under the notes at once (`EditorSession.lyricsPlace`), how many notes there are for its syllables, and the first of them: its part, its voice and its bar; null for none. */
+export interface LyricsPlace {
+  from: Cursor | Selection;
+  notes: number;
+  start: Cursor | null;
+}
 
 /**
  * What a paste did (docs/spec/commands.md, 5.6): done, with what to tell the member (the tuning
@@ -224,32 +266,77 @@ export interface EditorSession {
   /**
    * Save the text of a beat, typed in the box `onEditText` asked for, one command: at `cursor`,
    * the cursor of the request, on whatever beat it names; an empty text takes it away. False,
-   * and nothing saved, while read-only (the member is told, as for a key), or for a text longer
-   * than `MAX_BEAT_TEXT`. The cursor and the selection stay.
+   * and nothing saved, while read-only (the member is told, as for a key), for a text longer
+   * than `MAX_BEAT_TEXT`, or where nothing is drawn. The cursor and the selection stay.
    */
   setText(cursor: Cursor, text: string): boolean;
   /**
-   * Set the syllable on the beat of a cursor from the properties panel, outside lyrics mode, one
-   * command: as typed there, empty for a melisma, null for none. False, and nothing saved, while
-   * read-only (the member is told, as for a key), or for one longer than `MAX_LYRIC`. The cursor
-   * and the selection stay.
+   * Called each time K asks for the chord symbol of the cursor's beat, in input mode that of the beat
+   * just written (docs/spec/keymap.md, 6.3); never on drums, in an empty second voice, nor while read-only.
    */
-  setLyric(cursor: Cursor, lyric: string | null): boolean;
+  onEditChord(listener: (request: ChordRequest) => void): () => void;
   /**
-   * Called each time Shift+Enter starts lyrics mode on a pitched part (docs/spec/keymap.md, 6.2):
-   * on the cursor's beat, or, on a rest, on the next sung beat of its voice,
-   * where the cursor goes first; input mode ends. Never when the voice sings no more from there, nor while read-only.
+   * A key of the box of chord symbols, with what is typed in it (`typed`), on the beat of `request`.
+   * Enter saves the name (`nameChord`) and closes the box, Esc closes it without saving; Space and
+   * Shift+Space save it, one command, and the box goes to the next or the previous beat of the voice,
+   * a rest too, the cursor with it: the selection and input mode end then. On the last beat, or
+   * the first, it stays. A name longer than `MAX_CHORD_NAME` is refused: the box stays. A key that
+   * goes to an input method, as any other key, is the box's own (null).
+   */
+  pressChord(request: ChordRequest, typed: string, key: Key): ChordStep;
+  /** The chord symbol of the beat of a cursor, undefined for none; null where nothing is drawn. */
+  chordAt(cursor: Cursor): ChordSymbolJSON | null | undefined;
+  /**
+   * Put a chord symbol on the beat of a cursor from the dialog of its diagram, whole, one command;
+   * null takes it away. False, and nothing saved, while read-only (the member is told, as for a key),
+   * for one the score cannot hold, on drums, or where nothing is drawn. The cursor and the selection stay.
+   */
+  setChord(cursor: Cursor, chord: ChordSymbolJSON | null): boolean;
+  /** The same with a name as typed, from the box and the properties panel: spelled as chords are, the diagram there going along (`renamedChord`); an empty one takes the chord away. */
+  nameChord(cursor: Cursor, typed: string): boolean;
+  /**
+   * Set the syllable of a verse on the beat of a cursor from the properties panel, outside lyrics
+   * mode, one command: as typed there, empty for a melisma, null for none. False, and nothing saved,
+   * while read-only (the member is told, as for a key), for one longer than `MAX_LYRIC`, or on drums.
+   * The cursor and the selection stay.
+   */
+  setLyric(cursor: Cursor, lyric: string | null, field?: LyricField): boolean;
+  /**
+   * Called each time Shift+Enter starts lyrics mode (docs/spec/keymap.md, 6.2): on the cursor's beat,
+   * or, on a rest, on the next sung beat of its voice, where the cursor goes first; in the verse of
+   * the lyric selected, else the first; input mode ends. Never on drums, when the voice sings no more
+   * from there, nor while read-only.
    */
   onEditLyric(listener: (request: LyricRequest) => void): () => void;
   /**
    * A key of the box of lyrics mode, with what is typed in it (`typed`), on the beat of `request`.
+   * With characters sung one by one in it (`sungApart`), each is saved on a note of its own, those past
+   * the last note on that one: one command all the same; but all on its beat when that had several
+   * already, which are only edited. What another member sang there since the box opened stays when
+   * nothing was changed in it.
    * Space saves the syllable, `-` saves it with a `-` at its end, Delete in an empty box takes the
    * beat's lyric away: each one command, and the box goes on to the next sung beat of the voice,
-   * the cursor with it (on past the last, lyrics mode ends). Enter saves and ends lyrics mode, Esc
+   * the cursor with it; on the last it stays. ↓ and ↑ save as Enter does, and the box goes to the next
+   * or the previous verse on the same beat. Enter saves and ends lyrics mode, Esc
    * ends it without saving. A syllable longer than `MAX_LYRIC` is refused: the box stays. A key
    * that goes to an input method, as any other key, is the box's own (null). The selection ends.
    */
   pressLyric(request: LyricRequest, typed: string, key: Key): LyricStep;
+  /**
+   * A text pasted in the box of lyrics mode: of several syllables, they go on the notes from the
+   * box's beat on, in its verse, one command (docs/spec/commands.md, 5.5), and the box goes to the
+   * note after them, or stays on the last, the cursor with it. Null, and nothing done, for one
+   * syllable or none: the box takes that as any other text field. `"gone"` as for `pressLyric`.
+   */
+  pasteLyrics(request: LyricRequest, text: string): (SpreadLyrics & { next: LyricRequest }) | "gone" | null;
+  /**
+   * Where a whole text goes from the dialog of lyrics: over the selection, else from `target` on, and
+   * how many notes there are for it. Of a selection it is the voice that starts in; of everything
+   * (Ctrl+A) the one the cursor is in. Null without a cursor, and on drums.
+   */
+  lyricsPlace(): LyricsPlace | null;
+  /** Put a whole text under the notes from there (`lyricsPlace`), in a verse, one command. The cursor and the selection stay. Null, and nothing done, while read-only (the member is told, as for a key). */
+  spreadLyrics(from: Cursor | Selection, text: string, field: LyricField): SpreadLyrics | null;
   /*
    * The clipboard (docs/spec/commands.md, 5.6; docs/spec/phrases.md, section 2): the shell calls
    * these from the DOM's copy, cut and paste events and writes or reads their `text/plain`.
@@ -403,6 +490,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
   const refused = listeners<[]>();
   const hinted = listeners<[SessionHint]>();
   const textAsked = listeners<[TextRequest]>();
+  const chordAsked = listeners<[ChordRequest]>();
   const lyricAsked = listeners<[LyricRequest]>();
   const presenceChanged = listeners<[LocalPresence]>();
   const inputChanged = listeners<[InputState]>();
@@ -416,7 +504,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     refused.tell();
   }
 
-  const commands = createCommands({ doc, lines, hidden: () => hidden, readOnly, hint: hinted.tell, askText: textAsked.tell, askLyric: lyricAsked.tell, step: history.step, join: history.join });
+  const commands = createCommands({ doc, lines, hidden: () => hidden, readOnly, hint: hinted.tell, askText: textAsked.tell, askChord: chordAsked.tell, askLyric: lyricAsked.tell, step: history.step, join: history.join });
 
   /**
    * The cursor was lost: its part or bar went, and the score had no place left to put it (no
@@ -610,6 +698,66 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     );
   }
 
+  /** What a box or a panel saves on beats it names, one command: the cursor, the selection and the mark stay. False when it is refused. */
+  function save(write: () => boolean): boolean {
+    if (readOnly) {
+      refuse();
+      return false;
+    }
+    // Not a key: a digit typed before it waits for no second one.
+    lastDigit = null;
+    if (!write()) return false;
+    putAt({ cursor, selection: selection && settleSelection(doc, selection), mark });
+    return true;
+  }
+
+  /** The chord symbol a name typed makes of the one on a beat (`renamedChord`), written there. */
+  function nameChord(at: Cursor, typedName: string): boolean {
+    const part = partsOf(doc).get(at.partId);
+    const kind = partKindOf(part);
+    if (part === undefined || kind === undefined) return false;
+    return setChord(doc, at, renamedChord(chordAt(doc, at) ?? undefined, typedName, chordTuning({ kind, tuning: tuningOf(part) })));
+  }
+
+  /** The next beat of a voice, or the previous one, where a chord symbol can stand: a rest too, in bars where the voice is drawn. Null when there is none. */
+  function chordPlaceBeside(from: Cursor, by: 1 | -1): Cursor | null {
+    for (let at = from; ; ) {
+      const next = moveByBeat(doc, at, by);
+      if (samePlace(next, at)) return null;
+      if (chordAt(doc, next) !== null) return next;
+      at = next;
+    }
+  }
+
+  /** The box of lyrics mode on a beat, in a verse, with what is there. */
+  const lyricRequest = (at: Cursor, field: LyricField): LyricRequest => ({ cursor: at, field, lyric: lyricAt(doc, at, field) ?? "" });
+
+  /**
+   * Save what is typed in the box of lyrics mode, one command: on its beat, or, when it has characters
+   * sung one by one, on a note each, what is over on the last. Where the beat has several of them
+   * already (from a file, or past the last note) they stay together: the member only edits them, and
+   * the lyrics of the notes after are not theirs to give way. The next beat sung, null when there is
+   * none; false, and nothing saved, for one too long.
+   */
+  function sing({ cursor: at, field, lyric }: LyricRequest, typedLyric: string | null, joined: boolean): Cursor | null | false {
+    const whole = typedLyric !== null && joined ? `${typedLyric}-` : typedLyric;
+    const syllables = whole === null || typedLyric === lyric || sungApart(lyric).length > 1 ? [] : sungApart(whole);
+    const notes = syllables.length > 1 ? countSung(doc, at, true) : 0;
+    if (notes === 0) return setLyric(doc, at, whole, field) && sungBeatFrom(doc, at, "next");
+    const placed = syllables.length > notes ? [...syllables.slice(0, notes - 1), syllables.slice(notes - 1).join("")] : syllables;
+    const { written, last, next } = spreadLyrics(doc, at, placed, field, true);
+    return written > 0 && (next ?? last);
+  }
+
+  /** What the dialog of lyrics puts its text on: the selection, but of everything selected, which starts in the first part whichever one the cursor is in, what the cursor's voice has. */
+  function sungSelection(): Selection | null {
+    if (selection === null || cursor === null || !same(selection, selectAll(doc, hidden))) return selection;
+    const kind = kindAt(doc, cursor);
+    if (kind === undefined || !takesWords(kind)) return selection;
+    const { partId, voice } = cursor;
+    return { ...selection, anchorPartId: partId, anchorVoice: voice, focusPartId: partId, focusVoice: voice };
+  }
+
   /** What a copy takes: the selection, else the note Delete would take (`targetOf`); not a mark by itself, which has no place in a score without its beat. */
   function taken(): Fragment | undefined {
     if (mark !== null) return undefined;
@@ -697,30 +845,29 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     onRefused: refused.add,
     onHint: hinted.add,
     onEditText: textAsked.add,
-    setText(at, text) {
-      if (readOnly) {
-        refuse();
-        return false;
-      }
-      // Not a key: a digit typed before it waits for no second one.
-      lastDigit = null;
-      if (!setText(doc, at, text)) return false;
-      putAt({ cursor, selection: selection && settleSelection(doc, selection), mark });
-      return true;
+    setText: (at, text) => save(() => textAt(doc, at) !== null && setText(doc, at, text)),
+    onEditChord: chordAsked.add,
+    pressChord(request, typedName, key) {
+      const effect = chordEntryEffectOf(key, platform);
+      if (effect === null) return null;
+      if (effect === "cancelEntry") return "leave";
+      // A name left as it was is not written: another member's since stays.
+      const isLeft = typedName.trim() === request.name;
+      // The beat went meanwhile, by another member: there is nothing to save on.
+      if (chordAt(doc, request.cursor) === null) return isLeft ? "leave" : "gone";
+      if (!save(() => isLeft || nameChord(request.cursor, typedName))) return readOnly ? "leave" : "stay";
+      if (effect === "saveEntry") return "leave";
+      const next = onNote(doc, chordPlaceBeside(request.cursor, effect === "nextChord" ? 1 : -1) ?? request.cursor);
+      putAt({ cursor: next, selection: null, typed: null, input: { mode: "normal" } });
+      return { cursor: next, name: chordAt(doc, next)?.name ?? "" };
     },
-    setLyric(at, lyric) {
-      if (readOnly) {
-        refuse();
-        return false;
-      }
-      // Not a key: a digit typed before it waits for no second one.
-      lastDigit = null;
-      if (!setLyric(doc, at, lyric)) return false;
-      putAt({ cursor, selection: selection && settleSelection(doc, selection), mark });
-      return true;
-    },
+    chordAt: (at) => chordAt(doc, at),
+    setChord: (at, chord) => save(() => setChord(doc, at, chord)),
+    nameChord: (at, typedName) => save(() => nameChord(at, typedName)),
+    setLyric: (at, lyric, field) => save(() => setLyric(doc, at, lyric, field)),
     onEditLyric: lyricAsked.add,
     pressLyric(request, typed, key) {
+      const { field } = request;
       const effect = lyricEntryEffectOf(key, platform);
       if (effect === null) return null;
       if (effect === "cancelEntry") return "leave";
@@ -730,19 +877,57 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
         refuse();
         return "leave";
       }
-      // Nothing was typed, and nothing taken away: a melisma is what Space puts there.
-      if (effect === "saveEntry" && typed === "" && !lyricAt(doc, request.cursor)) return "leave";
+      const there = lyricAt(doc, request.cursor, field);
+      // The beat went meanwhile, by another member: there is nothing to save on, nor to go on from.
+      if (there === null) return typed === request.lyric ? "leave" : "gone";
+      const by = effect === "nextVerse" ? 1 : effect === "previousVerse" ? -1 : 0;
+      const verse = LYRIC_FIELDS[LYRIC_FIELDS.indexOf(field) + by];
+      if (verse === undefined) return "nothing";
       // Not a key of the score: a digit typed before it waits for no second one.
       lastDigit = null;
-      const lyric = effect === "removeSyllable" ? null : effect === "joinSyllable" ? `${typed}-` : typed;
-      if (!setLyric(doc, request.cursor, lyric)) return "stay";
-      const sung = effect === "saveEntry" ? null : sungBeatFrom(doc, request.cursor, "next");
-      const next = sung && onNote(doc, sung);
+      const goesOn = by === 0 && effect !== "saveEntry";
+      // Left as it was, it is not written: another member's since stays.
+      const isLeft = typed === request.lyric && there !== request.lyric && (effect === "nextSyllable" || !goesOn);
+      let sung: Cursor | null = null;
+      // Nothing was typed, and nothing taken away: a melisma is what Space puts there.
+      if (!isLeft && (goesOn || typed !== "" || there)) {
+        const saved = sing(request, effect === "removeSyllable" ? null : typed, effect === "joinSyllable");
+        if (saved === false) return "stay";
+        sung = saved;
+      } else if (goesOn) sung = sungBeatFrom(doc, request.cursor, "next");
+      const next = goesOn && sung ? onNote(doc, sung) : null;
       putAt({ cursor: next ?? cursor, selection: null });
-      if (effect === "saveEntry") return "leave";
       // On the last note the box stays, as in MuseScore: words typed on would be notes and commands of the score.
-      const on = next ?? request.cursor;
-      return { cursor: on, lyric: lyricAt(doc, on) ?? "" };
+      if (goesOn) return lyricRequest(next ?? request.cursor, field);
+      return by === 0 ? "leave" : lyricRequest(request.cursor, verse);
+    },
+    pasteLyrics({ cursor: from, field }, text) {
+      const syllables = splitLyrics(text);
+      if (syllables.length < 2) return null;
+      if (readOnly) {
+        refuse();
+        return null;
+      }
+      if (lyricAt(doc, from, field) === null) return "gone";
+      lastDigit = null;
+      const { written, left, last, next } = spreadLyrics(doc, from, syllables, field, true);
+      const on = onNote(doc, next ?? last ?? from);
+      putAt({ cursor: on, selection: null });
+      return { next: lyricRequest(on, field), written, left };
+    },
+    lyricsPlace() {
+      const from = sungSelection() ?? targetNow();
+      const kind = from && kindAt(doc, { partId: "kind" in from ? from.anchorPartId : from.partId });
+      return from == null || kind == null || !takesWords(kind) ? null : { from, notes: countSung(doc, from), start: firstSung(doc, from) };
+    },
+    spreadLyrics(from, text, field) {
+      let spread: SpreadLyrics | null = null;
+      save(() => {
+        const { written, left } = spreadLyrics(doc, from, splitLyrics(text), field);
+        spread = { written, left };
+        return true;
+      });
+      return spread;
     },
     copy() {
       const fragment = taken();
@@ -878,7 +1063,7 @@ export function createEditorSession(doc: Y.Doc, { platform, cursor: from = null,
     destroy() {
       doc.off("afterTransaction", settle);
       doc.off("beforeTransaction", endWait);
-      for (const each of [refused, hinted, textAsked, lyricAsked, presenceChanged, inputChanged]) each.clear();
+      for (const each of [refused, hinted, textAsked, chordAsked, lyricAsked, presenceChanged, inputChanged]) each.clear();
       history.destroy();
     },
   };

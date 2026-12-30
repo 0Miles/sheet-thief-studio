@@ -62,7 +62,8 @@ test("a beat that cannot be read is left out and flagged; the beats after it are
 test("beats without notes, beats that are not maps, and beats with a field of another kind of part cannot be read", () => {
   const { doc, beat, voice } = band();
   beat("0").delete("notes");
-  beat("1/2").set("lyric", "la");
+  voice("drm", "b2").get("0")!.set("stroke", "down");
+  beat("1/2").set("value", "2");
   voice("gtr", "b1").set("1/8", { value: 8, dots: 0, notes: {} } as unknown as YBeat);
   const { score: json, invalid } = readScore(doc);
   expect(places(json)).toEqual(["1/4"]);
@@ -70,7 +71,38 @@ test("beats without notes, beats that are not maps, and beats with a field of an
     ["1/8", "beat"],
     ["0", "beat"],
     ["1/2", "beat"],
+    ["0", "beat"],
   ]);
+  expect(places(json, 1, "b2")).toEqual([]);
+});
+
+test("a chord symbol that cannot be read is flagged and its beat read without it, or with its name alone when only its diagram cannot be", () => {
+  const { doc, beat, voice } = band();
+  const diagram = { frets: [0, 1, 0, 2, 3, -1], firstFret: 1 };
+  beat("0").set("chord", { name: "C", diagram: { ...diagram, firstFret: 2 }, future: 1 });
+  beat("1/4").set("chord", { name: "", diagram });
+  beat("1/2").set("chord", new Y.Map());
+  voice("gtr", "b2").get("0")!.set("chord", { name: "C", diagram, future: 1 });
+  const { score: json, invalid } = readScore(doc);
+  expect(json.parts[0]!.content.b1!["0:0"]!.map((item) => ["chord" in item, item.chord ?? null])).toEqual([
+    [true, { name: "C" }],
+    [false, null],
+    [false, null],
+  ]);
+  expect(json.parts[0]!.content.b2!["0:0"]![0]!.chord).toEqual({ name: "C", diagram });
+  expect(invalid).toEqual(["0", "1/4", "1/2"].map((at) => ({ kind: "invalidContent", partId: "gtr", barId: "b1", voice: "0:0", at, what: "beat.chord" })));
+  // What reading leaves out stays in the document as it is.
+  expect(beat("1/4").get("chord")).toEqual({ name: "", diagram });
+});
+
+test("a chord symbol and lyrics are read on every kind of part, and a diagram for other strings than the part has is as it is", () => {
+  const { doc, voice } = band();
+  const words = { chord: { name: "Am", diagram: { frets: [0, 1, 2, 2], firstFret: 1 } }, lyric: "la", lyric4: "" };
+  const beats = [voice("gtr", "b2").get("0")!, voice("drm", "b2").get("0")!];
+  for (const each of beats) for (const [field, value] of Object.entries(words)) each.set(field, value);
+  const { score: json, invalid } = readScore(doc);
+  expect(invalid).toEqual([]);
+  for (const part of json.parts) expect(part.content.b2!["0:0"]![0]).toMatchObject(words);
 });
 
 test("a beat stored at a key that is no position is left out and flagged with that key; the others are read", () => {
@@ -312,7 +344,7 @@ const anything = fc.oneof(
   fc.jsonValue(),
   fc.constantFrom("ymap", "yarray").map((kind) => () => (kind === "ymap" ? new Y.Map() : new Y.Array())),
 );
-const names = fc.constantFrom("order", "timeSig", "tempo", "voltas", "kind", "tuning", "staves", "name", "content", "0:0", "0:1", "1:0", "0", "1/4", "x1", "value", "dots", "tuplet", "notes", "grace", "hairpin", "slap", "pop", "s1", "s6", "p36", "n60", "title", "artist", "schemaVersion", "b1", "gtr");
+const names = fc.constantFrom("order", "timeSig", "tempo", "voltas", "kind", "tuning", "staves", "name", "content", "0:0", "0:1", "1:0", "0", "1/4", "x1", "value", "dots", "tuplet", "notes", "grace", "chord", "lyric", "lyric2", "hairpin", "slap", "pop", "s1", "s6", "p36", "n60", "title", "artist", "schemaVersion", "b1", "gtr");
 const corruption = fc.record({ node: fc.nat(), name: names, value: fc.option(anything, { nil: undefined }) });
 
 test("whatever is written anywhere in a document, reading does not throw and gives a legal score", () => {

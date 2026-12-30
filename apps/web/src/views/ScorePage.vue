@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // A score's page, member's or guest's: the score itself (ScoreView), closed when what the member
 // may do with it changed while it was open (docs/spec/collab.md, section 7). It is then opened
-// anew, as a new ScoreView with a new document, the old one and what was typed in it dropped; or
-// the 404 page takes its place; or /login, the session over.
+// anew, as a new ScoreView with a new document, the old one and what was typed in it dropped, but
+// for a text of lyrics not under the notes yet (docs/spec/views.md, 3.2); or the 404 page takes its place; or /login, the session over.
 // A member's versions page (`/scores/:id/versions`) is a page of this one: the score stays open
 // under it, hidden, with its document, connection and undo, and a version is restored in that
 // document; back on the score, Ctrl+Z undoes the restore (docs/spec/collab.md, 8.5).
@@ -14,6 +14,7 @@ import { loadViewing, saveViewing } from "../display";
 import type { RestoreTarget } from "../restore";
 import { strings } from "../strings";
 import { useSessionStore } from "../stores/session";
+import { noLyricsKept } from "../wordDialogs";
 import NotFoundView from "./NotFoundView.vue";
 import ScoreView from "./ScoreView.vue";
 
@@ -30,11 +31,14 @@ const notice = ref<string | undefined>();
 const readOnly = ref<ReadOnlyReason | undefined>();
 /** The member chose to only look and listen here (docs/spec/views.md, section 1); a guest never does anything else. */
 const viewing = ref(props.id !== undefined && loadViewing(props.id));
+/** What was typed in the dialog of lyrics and is not all under the notes yet: of this score, however often it is opened anew. */
+const lyricsKept = shallowRef(noLyricsKept());
 // Another score on the same page (found with the search in its header).
 watch(
   () => props.id,
   (id) => {
     viewing.value = id !== undefined && loadViewing(id);
+    lyricsKept.value = noLyricsKept();
   },
 );
 const removed = ref(false);
@@ -98,7 +102,7 @@ async function onClosed(closing: Closing): Promise<void> {
   <NotFoundView v-if="removed" :notice="strings.score.removed" />
   <template v-else>
     <div :class="{ 'score-page__behind': aside }" :inert="aside || undefined" :aria-hidden="aside || undefined">
-      <ScoreView :key="`${id ?? token}:${opened}`" ref="scoreView" :id="id" :token="token" :notice="notice" :read-only="readOnly" :viewing="viewing" @closed="onClosed" @stopped="onStopped" />
+      <ScoreView :key="`${id ?? token}:${opened}`" ref="scoreView" :id="id" :token="token" :notice="notice" :read-only="readOnly" :viewing="viewing" :lyrics-kept="lyricsKept" @closed="onClosed" @stopped="onStopped" />
     </div>
     <RouterView v-slot="{ Component }">
       <!-- The score's own child route draws nothing: the score above is the page. -->

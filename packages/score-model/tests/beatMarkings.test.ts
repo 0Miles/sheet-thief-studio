@@ -1,6 +1,7 @@
 // The markings of a beat a key sets (docs/spec/commands.md, 5.4 and 5.5): stroke, slap or pop,
 // dynamic, text and lyric, at the cursor and over a selection. The lines and signs a stretch of
-// beats has (slur, hairpin, fermata, grace chord) are in linesAndGraces.test.ts.
+// beats has (slur, hairpin, fermata, grace chord) are in linesAndGraces.test.ts; chord symbols and
+// lyrics spread over many beats in chordsAndLyrics.test.ts.
 import { describe, expect, test } from "vitest";
 import type * as Y from "yjs";
 
@@ -11,6 +12,7 @@ import {
   type Cursor,
   dynamicCycle,
   fermataToggle,
+  LYRIC_FIELDS,
   lyricAt,
   type PartKind,
   readScore,
@@ -264,13 +266,26 @@ describe("a syllable", () => {
     expect(all("lyric")).toEqual(["Hel-", null, null]);
   });
 
-  test("goes on a pitched part's beats only", () => {
-    const { doc, on } = part("fretted");
+  test("goes on a beat of a guitar too, not on one of drums: refused, and nothing written", () => {
+    const { doc: guitar, on: onGuitar, all } = part("fretted");
+    expect(setLyric(guitar, onGuitar(0), "la")).toBe(true);
+    expect(all("lyric")).toEqual(["la", null, null]);
+    const { doc, on } = part("percussion");
     const transactions = transactionsOf(doc);
-    expect(setLyric(doc, on(0), "la")).toBe(true);
+    expect(setLyric(doc, on(0), "la")).toBe(false);
     expect(transactions.count).toBe(0);
     expect(lyricAt(doc, on(0))).toBe("");
     expect(lyricAt(doc, { ...on(0), barId: "gone" })).toBeNull();
+  });
+
+  test("each verse has its own, told apart by its field", () => {
+    const { doc, on, beats } = part("pitched");
+    expect(setLyric(doc, on(0), "one")).toBe(true);
+    expect(setLyric(doc, on(0), "two", "lyric2")).toBe(true);
+    expect(setLyric(doc, on(0), "four", "lyric4")).toBe(true);
+    expect(LYRIC_FIELDS.map((field) => lyricAt(doc, on(0), field))).toEqual(["one", "two", "", "four"]);
+    setLyric(doc, on(0), null, "lyric2");
+    expect(beats()[0]).toEqual({ at: "0", value: 4, dots: 0, notes: { n60: {} }, lyric: "one", lyric4: "four" });
   });
 
   test("lyrics mode goes on to the next sung beat of the voice, past rests, written or not, and on into later bars; none after the last", () => {

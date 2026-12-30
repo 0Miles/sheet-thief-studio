@@ -1,14 +1,15 @@
 <script setup lang="ts">
 // A box over the score to type a short text in, at a place the page gives (docs/spec/keymap.md,
-// section 6), such as the text of a beat. Enter saves what is
-// typed, Esc leaves without saving, and so does leaving the box; a key with which an input method
-// ends a composition (a word chosen with Enter) does neither. Every other key is the box's own:
-// none of them reaches the score's keys.
+// section 6), such as the text of a beat. Enter saves what is typed, Esc leaves without saving, and
+// so does leaving the box, but not leaving the window; a key with which an input method ends a
+// composition (a word chosen with Enter) does neither. Every other key is the box's own: none of
+// them reaches the score's keys.
 import { textEntryEffectOf } from "@studio/score-editor";
 import type { Rect } from "@studio/score-render";
 import { onMounted, ref } from "vue";
 
 import { keyPlatform } from "../device";
+import { windowLeft } from "../popups";
 
 const props = defineProps<{
   /** Where the box is, on the page of the score. */
@@ -41,6 +42,10 @@ function onKey(event: KeyboardEvent): void {
   close(effect === "saveEntry" ? value.value : null);
 }
 
+function onBlur(event: FocusEvent): void {
+  if (!windowLeft(event)) close(null, event.relatedTarget !== null);
+}
+
 onMounted(() => {
   input.value?.focus({ preventScroll: true });
   input.value?.select();
@@ -56,9 +61,10 @@ onMounted(() => {
     type="text"
     :maxlength="maxLength"
     :aria-label="label"
+    :placeholder="label"
     :style="{ left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` }"
     @keydown="onKey"
     @pointerdown.stop
-    @blur="close(null, $event.relatedTarget !== null)"
+    @blur="onBlur"
   />
 </template>

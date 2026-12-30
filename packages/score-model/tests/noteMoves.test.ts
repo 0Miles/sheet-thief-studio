@@ -10,6 +10,7 @@ import {
   flagsOf,
   moveNotesOnSelection,
   moveNotesAt,
+  setChord,
   setKeySig,
   addNotes,
   writeBeat,
@@ -43,6 +44,13 @@ describe("a step of the scale", () => {
     const sharps = staff(["n71 B"], 4, 2);
     moveAt(sharps.doc, sharps.cursor, { move: "step", by: 1 });
     expect(sharps.notes()).toEqual(["n73 C#"]);
+  });
+
+  test("leaves the chord symbol over it as it is: that moves by itself (moveChords)", () => {
+    const { doc, at, cursor, notes } = staff(["n71 B"], 4);
+    setChord(doc, at("0"), { name: "G" });
+    moveAt(doc, cursor, { move: "semitone", by: 1 });
+    expect([notes(), beatsOf(doc, at("0"))[0]!.chord]).toEqual([["n72 C"], { name: "G" }]);
   });
 
   test("from a note out of the key goes to the key's note on the next position", () => {

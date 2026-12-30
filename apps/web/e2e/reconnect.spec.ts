@@ -6,7 +6,7 @@
 import { expect, type Page, test } from "./test";
 
 import { strings } from "../src/strings";
-import { accountsFor, beatsIn, cursorOf, drawn, loggedIn, openScore, pageErrors, type Refusal, scoreOf, seedScore, soundReady, typeBeats } from "./pages";
+import { accountsFor, beatsIn, cursorOf, drawn, loggedIn, openScore, pageErrors, type Refusal, scoreOf, seedScore, soundReady, synced, typeBeats } from "./pages";
 
 const text = strings.score;
 
@@ -111,6 +111,36 @@ test("closing a page with changes the server has not confirmed asks first", asyn
   // Dismissed: the page stays, with what was typed.
   expect(owner.isClosed()).toBe(false);
   expect(await fretsOf(owner)).toEqual([2, 4]);
+});
+
+test("an Editor made a Viewer with the dialog of a chord, or that of lyrics, open: it closes as the score becomes read-only, nothing saved", async ({ browser }, testInfo) => {
+  const { run, account } = accountsFor(testInfo);
+  const owning = account("dialog-own", "對話框的擁有者");
+  const editing = account("dialog-edit", "開著對話框的編輯者");
+  const id = seedScore({ title: `對話框降級 ${run}`, owner: owning.username, members: [{ username: editing.username, role: "editor" }] });
+  const owner = await loggedIn(browser, owning);
+  const editor = await loggedIn(browser, editing);
+  const errors = [pageErrors(owner), pageErrors(editor)];
+  await openScore(owner, id);
+  await openScore(editor, id);
+  await typeBeats(editor, [5]);
+  await synced(editor);
+  const memberId = await accountIdOf(owner, id, editing.username);
+  for (const [opener, title] of [["[data-open-chord-dialog]", strings.chordDialog.title], ["[data-open-lyrics-dialog]", strings.lyricsDialog.title]] as const) {
+    await expect(editor.locator('[data-view="editable"]')).toBeVisible({ timeout: 15_000 });
+    await drawn(editor);
+    await editor.locator(opener).click();
+    await expect(editor.getByRole("dialog", { name: title })).toBeVisible();
+    await editor.keyboard.type("Am");
+    await api(owner, "PATCH", `/api/scores/${id}/members/${memberId}`, { role: "viewer" });
+    await expect(editor.locator('[data-view="readOnlyEdit"]')).toBeVisible({ timeout: 15_000 });
+    await expect(editor.locator("dialog[open]")).toHaveCount(0);
+    await drawn(editor);
+    const [beat] = beatsIn(await scoreOf(editor), 0, 0);
+    expect([beat?.chord, beat?.lyric]).toEqual([undefined, undefined]);
+    await api(owner, "PATCH", `/api/scores/${id}/members/${memberId}`, { role: "editor" });
+  }
+  expect(errors).toEqual([[], []]);
 });
 
 test("an Editor made a Viewer while the score is open gets it anew, read-only, without what was typed after", async ({ browser }, testInfo) => {

@@ -184,16 +184,17 @@ test("a range goes only where all of it can: enough staves below, each of its ki
 test("a range holds the marks of its beats, but no tie from before it and no slur past its end", () => {
   const score = editing({ bars: 3 });
   const { doc, at } = score;
+  const diagram = { frets: [0, 1, 2, 2, 0, -1], firstFret: 1 };
   writeBeat(doc, at("3/4"), HALF, fret(5), { dynamic: "ff" });
-  writeBeat(doc, at("1/4", { bar: 1 }), QUARTER, fret(6), { slur: true, text: "Am" });
+  writeBeat(doc, at("1/4", { bar: 1 }), QUARTER, fret(6), { slur: true, text: "Solo", chord: { name: "Am", diagram }, lyric: "la" });
   writeBeat(doc, at("1/2", { bar: 1 }), QUARTER, fret(6));
-  expect(copied(score, over(at("0", { bar: 1 }), at("1/4", { bar: 1 })))).toEqual(guitarRange("1/2", [quarter(fret(5)), { ...quarter(fret(6)), text: "Am" }]));
+  expect(copied(score, over(at("0", { bar: 1 }), at("1/4", { bar: 1 })))).toEqual(guitarRange("1/2", [quarter(fret(5)), { ...quarter(fret(6)), text: "Solo", chord: { name: "Am", diagram }, lyric: "la" }]));
   const whole = copied(score, over(at("3/4"), at("1/2", { bar: 1 })));
   expect(whole).toEqual(
     guitarRange("1", [
       { ...quarter(fret(5)), dynamic: "ff" },
       quarter({ s1: { fret: 5, tie: true } }),
-      { ...quarter(fret(6)), slur: true, text: "Am" },
+      { ...quarter(fret(6)), slur: true, text: "Solo", chord: { name: "Am", diagram }, lyric: "la" },
       quarter(fret(6)),
     ]),
   );

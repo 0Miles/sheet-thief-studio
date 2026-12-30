@@ -6,7 +6,7 @@
 import XIcon from "@master/icons-vue/native/16/soft/x";
 import { AppSelectField, AppTextField } from "@karyl-chan/ui";
 import { type EditorAction, type KeyPlatform, pageEffectOf, textEntryEffectOf } from "@studio/score-editor";
-import { type KeySignature, keySigSchema, type PartKind, PITCHED_CLEFS, type PitchedClef, type RepeatChange, type TimeSignature } from "@studio/score-model";
+import { type KeySignature, keySigSchema, type PartKind, PITCHED_CLEFS, type PitchedClef, type RepeatChange, takesWords, type TimeSignature } from "@studio/score-model";
 import { computed, ref, useTemplateRef } from "vue";
 
 import { actionName, actionTitle } from "../actionLabels";
@@ -39,6 +39,9 @@ const emit = defineEmits<{
   clef: [clef: PitchedClef];
   repeat: [change: RepeatChange];
   voltas: [passes: number[]];
+  /** The dialog of a chord and its diagram, and that of a whole text of lyrics. */
+  chordDialog: [];
+  lyricsDialog: [];
   close: [];
 }>();
 const text = strings.palette;
@@ -106,6 +109,10 @@ const marks = (...groups: MarkGroup[]): PaletteTile[] =>
     })),
   );
 
+/** A tile that opens a dialog, on the beats selected; none on drums. */
+const opening = (tile: Pick<PaletteTile, "id" | "label" | "icon" | "words" | "press">): PaletteTile[] =>
+  props.kind === null || takesWords(props.kind) ? [{ title: tile.label, off: props.selected.beats === null || !props.editable, ...tile }] : [];
+
 /** A tile the page's own call is behind. */
 const ofBars = (tile: Pick<PaletteTile, "id" | "label" | "words" | "press"> & Partial<PaletteTile>): PaletteTile => ({ title: tile.label, off: nowhere.value || !props.editable, ...tile });
 
@@ -117,6 +124,15 @@ const sections = computed<Section[]>(() => [
   { id: "articulations", tiles: marks("articulations", "fermata") },
   { id: "lines", tiles: marks("lines") },
   { id: "graces", tiles: marks("graces") },
+  {
+    id: "texts",
+    tiles: [
+      ...marks("chord"),
+      ...opening({ id: "chordDialog", label: text.chordDialog, icon: "chordDiagram", words: "chord diagram", press: () => emit("chordDialog") }),
+      ...marks("chords", "texts"),
+      ...opening({ id: "lyricsDialog", label: text.lyricsDialog, icon: "lyricsText", words: "lyrics", press: () => emit("lyricsDialog") }),
+    ],
+  },
   // Ghost notes on drums have their key and the properties panel: this section is the strings' own.
   { id: "techniques", tiles: props.kind === "fretted" ? marks("techniques", "slideOuts", "slideIns", "bends", "harmonics", "strokes") : [] },
   {

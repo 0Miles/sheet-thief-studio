@@ -132,6 +132,23 @@ test("a double click on a text opens its box, one on another mark or beside it d
   expect([asked, session.mark]).toEqual([["Am"], TEXT]);
 });
 
+test("a double click on a chord opens the chord's box, on a lyric of any verse the box of lyrics in that verse", () => {
+  const { session, onPointerdown, onDblclick, event, hit, under } = page(at("gtr", "b3", "0", 2));
+  session.nameChord(at("gtr", "b3", "0", 2), "Am");
+  session.setLyric(at("gtr", "b3", "0", 2), "la", "lyric3");
+  const asked: unknown[] = [];
+  session.onEditChord(({ name }) => asked.push(name));
+  session.onEditLyric(({ field, lyric }) => asked.push([field, lyric]));
+  hit(at("gtr", "b3", "0", 2));
+  for (const kind of ["chord", "lyric3"] as const) {
+    under.mark = { ...TEXT, kind };
+    onPointerdown(event());
+    onPointerdown(event());
+    onDblclick(event());
+  }
+  expect(asked).toEqual(["Am", ["lyric3", "la"]]);
+});
+
 test("a click on the page where no bar is ends the selection of a mark, not that of notes, and leaves the cursor", () => {
   const { session, onPointerdown, event, hit, under } = page(at("gtr", "b3", "0", 2));
   session.setText(at("gtr", "b3", "0", 2), "Am");

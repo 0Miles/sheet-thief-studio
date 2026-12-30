@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 
 import { type EditorAction, type TextRequest, textEntryEffectOf } from "../src/index";
 import { band, DRUMS, KEYS, KEYS_LOWER, KEYS_SECOND } from "./band";
-import { type Instrument, INSTRUMENTS, keyOf, member, PLATFORMS, undoEach } from "./support";
+import { another, type Instrument, INSTRUMENTS, keyOf, member, PLATFORMS, undoEach } from "./support";
 
 const NOTE: Record<Instrument, string> = { pitched: "C5", grand: "C5", fretted: "s1=5", percussion: "kick" };
 
@@ -144,20 +144,29 @@ describe("the text of a beat", () => {
     return requests;
   };
 
-  test.each(PLATFORMS)("on %s, Enter and Ctrl+K ask for it on every kind of part, with what it holds, and it is saved in one undo step", (platform) => {
+  test("where nothing is drawn there is none to ask for, and a button is told so", () => {
+    const mine = member({ parts: ["pitched"], given: "E5/1" });
+    const requests = asked(mine);
+    mine.session.moveTo(mine.at("0", { voice: "0:1" }));
+    expect(mine.session.run({ effect: "text" })).toBe(false);
+    mine.session.moveTo(mine.at("0"));
+    expect([mine.session.run({ effect: "text" }), requests.length]).toEqual([true, 1]);
+  });
+
+  test.each(PLATFORMS)("on %s, Enter asks for it on every kind of part, with what it holds, and it is saved in one undo step", (platform) => {
     const mine = band({ platform });
     const { type, session, shown, press, at } = mine;
     const requests = asked(mine);
     type("Enter");
     expect(requests).toEqual([{ cursor: session.cursor, text: "" }]);
-    expect(session.setText(requests[0]!.cursor, "Am7")).toBe(true);
-    expect(shown()).toMatch(/^s1=5\/2\{text=Am7\} /);
+    expect(session.setText(requests[0]!.cursor, "rit.")).toBe(true);
+    expect(shown()).toMatch(/^s1=5\/2\{text=rit\.\} /);
     // On the numeric keypad's Enter as well.
     expect(press("NumpadEnter")).toBe(true);
-    type("Ctrl+K");
-    expect(requests.slice(1).map(({ text }) => text)).toEqual(["Am7", "Am7"]);
+    type("Enter");
+    expect(requests.slice(1).map(({ text }) => text)).toEqual(["rit.", "rit."]);
     session.setText(requests[1]!.cursor, "");
-    undoEach(session, () => shown().split(" ")[0], ["s1=5/2{text=Am7}", "s1=5/2"]);
+    undoEach(session, () => shown().split(" ")[0], ["s1=5/2{text=rit.}", "s1=5/2"]);
     session.moveTo(at("0", KEYS_LOWER));
     type("Enter");
     session.moveTo(at("0", { ...DRUMS, bar: 2 }));
@@ -168,20 +177,20 @@ describe("the text of a beat", () => {
     expect(shown(DRUMS)).toMatch(/snare\/4\{text=fill\}/);
   });
 
-  test("a rest nobody wrote is one to hang a chord name on: it is written once the text is saved, not when it is asked", () => {
+  test("a rest nobody wrote is one to hang a text on: it is written once the text is saved, not when it is asked", () => {
     const mine = member({ given: "s1=5/4" });
     const requests = asked(mine);
     mine.type("→ Enter");
     expect(mine.shown()).toBe("s1=5/4 _/4 _/2 | ");
     expect(requests).toMatchObject([{ cursor: { at: "1/4" }, text: "" }]);
-    mine.session.setText(requests[0]!.cursor, "N.C.");
-    expect(mine.shown()).toBe("s1=5/4 r/4{text=N.C.} _/2 | ");
+    mine.session.setText(requests[0]!.cursor, "tacet");
+    expect(mine.shown()).toBe("s1=5/4 r/4{text=tacet} _/2 | ");
   });
 
   test("in input mode it is that of the beat just written, and typing goes on", () => {
     const mine = member({ parts: ["pitched"] });
     const requests = asked(mine);
-    mine.type("N C Ctrl+K");
+    mine.type("N C Enter");
     mine.session.setText(requests[0]!.cursor, "C");
     mine.type("D");
     expect(mine.shown()).toBe("C5/4{text=C} D5/4 _/2 | ");
@@ -199,11 +208,21 @@ describe("the text of a beat", () => {
     expect(mine.selected()).toBe(selected);
   });
 
+  test("when another member took the bar away meanwhile it is not saved", () => {
+    const mine = member({ parts: ["pitched"], given: "C5/4" });
+    const requests = asked(mine);
+    mine.type("Enter");
+    const theirs = another(mine);
+    theirs.session.deleteBars();
+    theirs.send();
+    expect(mine.session.setText(requests[0]!.cursor, "Solo")).toBe(false);
+  });
+
   test("read-only it is not asked for, and not saved, the member told once", () => {
     const mine = band({ readOnly: true });
     const requests = asked(mine);
     const before = mine.json();
-    mine.type("Enter Ctrl+K");
+    mine.type("Enter NumpadEnter");
     expect(requests).toEqual([]);
     expect(mine.session.setText(mine.session.cursor!, "C")).toBe(false);
     expect(mine.json()).toEqual(before);

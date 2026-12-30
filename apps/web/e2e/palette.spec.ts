@@ -251,3 +251,95 @@ test("the properties of a beat of a staff: its length and dots, text and lyric, 
   await synced(page);
   expect(errors).toEqual([]);
 });
+
+test("the properties of a beat of a TAB: its chord with its diagram, a verse of lyrics and the next one, each a change of the beat selected", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  await openScore(page, seedScore({ title: "和弦與歌詞的屬性", owner: ADMIN.username, bars: 4 }));
+  await press(page, "3", "ArrowRight", "5", "Escape", "Home");
+  const first = async () => beatsIn(await scoreOf(page), 0, 0)[0]!;
+  const field = (name: string) => properties(page).locator(`input[name="${name}"]`);
+
+  await field("beatChord").fill("am7");
+  await field("beatChord").press("Enter");
+  expect((await first()).chord).toEqual({ name: "Am7" });
+  await expect(field("beatChord")).toHaveValue("Am7");
+  // Another spelling of the same name is no change: undo below takes the chord, not this.
+  await field("beatChord").fill("am7");
+  await field("beatChord").press("Enter");
+  await expect(field("beatChord")).toHaveValue("Am7");
+  await scroller(page).focus();
+  await press(page, "Control+z");
+  expect((await first()).chord).toBeUndefined();
+  await press(page, "Control+Shift+z");
+
+  // The diagram has its dialog, and its picture is on the button then.
+  const opener = properties(page).locator("[data-open-chord-dialog]");
+  await expect(opener.locator("svg")).toHaveCount(0);
+  await opener.click();
+  const dialog = page.getByRole("dialog", { name: strings.chordDialog.title });
+  await expect(dialog.locator("[name=chord]")).toHaveValue("Am7");
+  await dialog.getByRole("button", { name: strings.chordDialog.save }).click();
+  await expect(dialog).toBeHidden();
+  await expect(scroller(page)).toBeFocused();
+  expect((await first()).chord).toEqual({ name: "Am7", diagram: { frets: [0, 1, 0, 2, 0, -1], firstFret: 1 } });
+  await expect(opener.getByRole("img")).toHaveAccessibleName(strings.chordDiagram.label(["不彈", "空弦", "2", "空弦", "1", "空弦"], []));
+
+  // One field for each verse there is, and the next.
+  await expect(field("beatLyric")).toBeVisible();
+  await expect(field("beatLyric2")).toHaveCount(0);
+  await field("beatLyric").fill("la");
+  await field("beatLyric").press("Enter");
+  await expect(field("beatLyric2")).toBeVisible();
+  await field("beatLyric2").fill("lu");
+  await field("beatLyric2").press("Enter");
+  await expect(field("beatLyric3")).toBeVisible();
+  expect(await first()).toMatchObject({ lyric: "la", lyric2: "lu" });
+  await expect(field("beatLyric2")).toHaveAccessibleName(strings.properties.lyrics("lyric2"));
+  await field("beatLyric2").fill("");
+  await field("beatLyric2").press("Enter");
+  expect(await first()).not.toHaveProperty("lyric2");
+  await expect(field("beatLyric3")).toHaveCount(0);
+
+  // The other beat has neither.
+  await scroller(page).focus();
+  await press(page, "ArrowRight");
+  await expect(field("beatChord")).toHaveValue("");
+  await expect(field("beatLyric")).toHaveValue("");
+  await properties(page).locator("[data-open-lyrics-dialog]").click();
+  await expect(page.getByRole("dialog", { name: strings.lyricsDialog.title })).toContainText(strings.lyricsDialog.waiting(1));
+  await press(page, "Escape");
+  await expect(scroller(page)).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test("on drums there are no chords and no lyrics: their buttons are greyed out and say why, their tiles and fields are not there, their keys do nothing, and the text of a beat is as elsewhere", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  await openScore(page, seedScore({ title: "鼓的文字", owner: ADMIN.username, bars: 4, parts: [{ name: "鼓", kind: "percussion" }] }));
+  const tool = (id: string) => page.locator(`[data-note-toolbar] [data-roving="${id}"]`);
+  await page.locator("[data-toggle-palette]").click();
+  await scroller(page).focus();
+  for (const id of ["chord", "lyrics", "text"]) await expect(tool(id)).not.toHaveAttribute("aria-disabled");
+  await press(page, "Alt+ArrowDown", "b", "Escape", "Home");
+  const before = await scoreOf(page);
+  for (const id of ["chord", "lyrics"]) {
+    await expect(tool(id)).toHaveAttribute("aria-disabled", "true");
+    await expect(tool(id)).toHaveAttribute("title", new RegExp(strings.noteToolbar.why.noWords));
+    // Greyed out it still takes a press, and does nothing: Playwright has to be told.
+    await tool(id).click({ force: true });
+  }
+  await expect(palette(page).locator('[data-palette-section="texts"] [data-tile]')).toHaveCount(1);
+  for (const row of ["[data-properties-chord]", "[data-properties-lyric]", "[data-open-lyrics-dialog]"]) await expect(properties(page).locator(row)).toHaveCount(0);
+  await scroller(page).focus();
+  await press(page, "k", "Shift+Enter", "Control+k", "Control+l");
+  await expect(page.locator(".score-entry")).toHaveCount(0);
+  expect(await scoreOf(page)).toEqual(before);
+
+  await tile(page, "text").click();
+  await expect(page.locator("[data-text-entry]")).toBeFocused();
+  await page.keyboard.type("fill");
+  await press(page, "Enter");
+  expect(beatsIn(await scoreOf(page), 1, 0)[0]).toMatchObject({ text: "fill" });
+  expect(errors).toEqual([]);
+});

@@ -96,7 +96,7 @@ for (const platform of ["other", "mac"] satisfies KeyPlatform[]) {
     await divide([2, 4, 8]);
     await tryKey(`${mod}+KeyD`);
     expect(await first(1)).toMatchObject({ dynamic: "pp" });
-    const box = page.locator("[data-text-entry], [data-lyric-entry]");
+    const box = page.locator("[data-chord-entry], [data-text-entry], [data-lyric-entry]");
     for (const key of [`${mod}+KeyK`, `${mod}+KeyL`]) {
       await tryKey(key);
       await expect(box, key).toBeFocused();
@@ -120,7 +120,7 @@ for (const platform of ["other", "mac"] satisfies KeyPlatform[]) {
 
     // All of them: a key marked in the bindings since has to be tried here too.
     const marked = KEY_BINDINGS.filter(({ untried }) => untried).flatMap(({ keymap }) => keymap[platform]);
-    expect([...new Set(tried)].sort()).toEqual([...marked].sort());
+    expect([...new Set(tried)].sort()).toEqual([...new Set(marked)].sort());
     expect(errors).toEqual([]);
   });
 }

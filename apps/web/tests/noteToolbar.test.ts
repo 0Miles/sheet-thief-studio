@@ -14,10 +14,13 @@ type Given = InstanceType<typeof NoteToolbar>["$props"];
 type Props = { -readonly [Prop in keyof Given]: Given[Prop] };
 
 const NORMAL: InputState = { mode: "normal", value: 4, dots: 0, accidental: null };
-const NO_BEAT_FIELDS: SelectedBeats["fields"] = { stroke: undefined, dynamic: undefined, slap: undefined, pop: undefined, text: undefined, lyric: undefined, fermata: undefined, hairpin: undefined, slur: undefined, grace: undefined };
+const NO_BEAT_FIELDS: SelectedBeats["fields"] = {
+  ...{ stroke: undefined, dynamic: undefined, slap: undefined, pop: undefined, fermata: undefined, hairpin: undefined, slur: undefined, grace: undefined },
+  ...{ chord: undefined, diagrams: undefined, text: undefined, lyric: undefined, lyric2: undefined, lyric3: undefined, lyric4: undefined },
+};
 const NOTHING: SelectedNow = { kind: "pitched", partId: "part", voice: 0, barCount: 0, beats: null, notes: null, tied: false, next: null };
 
-const beats = (given: Partial<SelectedBeats>): SelectedBeats => ({ count: 1, place: undefined, value: 4, dots: 0, tuplet: undefined, rest: false, fields: NO_BEAT_FIELDS, ...given });
+const beats = (given: Partial<SelectedBeats>): SelectedBeats => ({ count: 1, place: undefined, chordPlace: undefined, value: 4, dots: 0, tuplet: undefined, rest: false, fields: NO_BEAT_FIELDS, ...given });
 
 const unmount: (() => void)[] = [];
 
@@ -49,7 +52,7 @@ afterEach(() => {
   for (const each of unmount.splice(0)) each();
 });
 
-test("the buttons stand in the order of MuseScore: the pencil, the durations from the shortest, dots, rest, tie, accidentals, tuplets, voices, undo and redo", () => {
+test("the buttons stand in the order of MuseScore: the pencil, the durations from the shortest, dots, rest, tie, accidentals, tuplets, voices, then the words, undo and redo", () => {
   expect(mounted().ids()).toEqual([
     "input",
     ...["duration-64", "duration-32", "duration-16", "duration-8", "duration-4", "duration-2", "duration-1"],
@@ -57,6 +60,7 @@ test("the buttons stand in the order of MuseScore: the pencil, the durations fro
     ...["sharp", "flat", "natural"],
     "tuplets",
     ...["voice-1", "voice-2"],
+    ...["chord", "lyrics", "text"],
     ...["undo", "redo"],
   ]);
 });
@@ -74,6 +78,7 @@ test("a button runs the action of its key", () => {
     ...["sharp", "flat", "natural"].map((accidental) => ({ effect: "accidental", accidental })),
     { effect: "voice", voice: 0 },
     { effect: "voice", voice: 1 },
+    ...["chord", "lyrics", "text"].map((effect) => ({ effect })),
     { effect: "undo" },
     { effect: "redo" },
   ]);
@@ -109,9 +114,10 @@ test("with nothing selected it shows the length the next note would get", () => 
 
 test("what a kind of part has not is greyed out in its place, says why, and runs nothing", () => {
   const drums = mounted({ kind: "percussion" });
-  expect(drums.ids("[aria-disabled=true]")).toEqual(["sharp", "flat", "natural"]);
+  expect(drums.ids("[aria-disabled=true]")).toEqual(["sharp", "flat", "natural", "chord", "lyrics"]);
   expect(drums.button("sharp").title).toMatch(/：只有五線譜聲部能用$/);
-  drums.button("sharp").click();
+  for (const id of ["chord", "lyrics"]) expect(drums.button(id).title).toMatch(/：鼓聲部沒有和弦與歌詞$/);
+  for (const id of ["sharp", "chord", "lyrics"]) drums.button(id).click();
   expect(drums.ran).toEqual([]);
   drums.button("tie").click();
   expect(drums.ran).toEqual([{ effect: "tie" }]);
