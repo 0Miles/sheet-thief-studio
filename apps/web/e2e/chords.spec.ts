@@ -388,6 +388,9 @@ test("over several beats the dialog is of the first chord among them, wherever t
   expect(errors).toEqual([]);
 });
 
+/** All of it in sight: the browser works the ratio out in fractions of a pixel, and may stop just short of 1. */
+const IN_SIGHT = 0.99;
+
 test("pressed far down the page, the buttons of the toolbar open their box in sight, over the beat it is of", async ({ browser }) => {
   const page = await loggedIn(browser, ADMIN);
   const errors = pageErrors(page);
@@ -399,8 +402,8 @@ test("pressed far down the page, the buttons of the toolbar open their box in si
     await expect(page.locator("[data-cursor]")).not.toBeInViewport();
     await tool(page, button).click();
     await expect(page.locator(entry)).toBeFocused();
-    await expect(page.locator(entry), button).toBeInViewport({ ratio: 1 });
-    await expect(page.locator("[data-cursor]"), button).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(entry), button).toBeInViewport({ ratio: IN_SIGHT });
+    await expect(page.locator("[data-cursor]"), button).toBeInViewport({ ratio: IN_SIGHT });
     await press(page, "Escape");
   }
   expect(errors).toEqual([]);
