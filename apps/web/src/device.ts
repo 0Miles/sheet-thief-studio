@@ -16,11 +16,12 @@ export function canType(): boolean {
 }
 
 /**
- * The window is narrower than 768 px: the Read view shows one part at a time there, its player
- * at the bottom (docs/spec/views.md, section 7). Measured once, as `canType` is.
+ * The window is narrower than 768 px: the Read view shows the first part unless told more, its player
+ * at the bottom (docs/spec/views.md, section 7). Measured once, as `canType` is; a device that could
+ * be typed on then was wider, whatever its window is by the time the member chooses the Read view.
  */
 export function isNarrow(): boolean {
-  narrowWindow ??= window.innerWidth < 768;
+  narrowWindow ??= !canType() && window.innerWidth < 768;
   return narrowWindow;
 }
 

@@ -6,7 +6,7 @@ import { computed, nextTick, onScopeDispose, type Ref, ref, shallowRef } from "v
 
 import { type BeatPlace, selectedSummary } from "./selected";
 import { strings } from "./strings";
-import { useWordDialogs } from "./wordDialogs";
+import { type LyricsKept, useWordDialogs } from "./wordDialogs";
 
 export interface EditorStateOptions {
   session: () => EditorSession | undefined;
@@ -15,13 +15,15 @@ export interface EditorStateOptions {
   platform: KeyPlatform;
   /** Tell the member something, above the score. */
   tell: (notice: string) => void;
+  /** What was typed in the dialog of lyrics, where the page keeps it longer than this view of the score. */
+  lyricsKept?: LyricsKept;
 }
 
 /** What works on words that may not be there, or on notes to sing. */
 const { nothingThere } = strings.score;
 const worksOnWords = (effect: string): effect is keyof typeof nothingThere => Object.hasOwn(nothingThere, effect);
 
-export function useEditorState({ session, score, platform, tell }: EditorStateOptions) {
+export function useEditorState({ session, score, platform, tell, lyricsKept }: EditorStateOptions) {
   /** The cursor and the selection as of the session's last word. */
   const presence = shallowRef<LocalPresence>({ cursor: null, selection: null });
   /** The mode, and what the next note gets. */
@@ -97,7 +99,7 @@ export function useEditorState({ session, score, platform, tell }: EditorStateOp
   /** The beat the dialog of a chord is of: over several, the first with a chord, not the one the selection ends on. */
   const beatOfChord = () => beatOf(selected.value.beats?.chordPlace);
   /** The dialog of a chord and its diagram, and that of a whole text of lyrics. */
-  const wordDialogs = useWordDialogs({ session, score, beat: beatOfChord, tell });
+  const wordDialogs = useWordDialogs({ session, score, beat: beatOfChord, tell, lyricsKept });
   const dialogEvents = { chordDialog: wordDialogs.openChord, lyricsDialog: wordDialogs.openLyrics };
   /** For `v-on` of PalettePanel.vue. */
   const paletteEvents = {

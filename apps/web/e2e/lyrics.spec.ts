@@ -377,6 +377,55 @@ test("the words kept by the dialog keep their verse: closed by a press beside it
   expect(errors).toEqual([]);
 });
 
+test("the words kept by the dialog and their verse outlive view mode, entered and left; another score begins with none", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  const text = strings.lyricsDialog;
+  const other = seedScore({ title: "另一份沒有草稿的譜", owner: ADMIN.username, bars: 2 });
+  await onTab(page, "歌詞草稿與檢視模式");
+  const tile = page.locator('[data-palette-section="texts"] [data-tile="lyricsDialog"]');
+  const dialog = lyricsDialog(page);
+  const words = dialog.locator("textarea[name=lyrics]");
+  const verse = dialog.locator("select[data-lyrics-verse] option:checked");
+  await page.locator("[data-toggle-palette]").click();
+  await tile.click();
+  await dialog.locator("select[data-lyrics-verse]").selectOption({ label: text.verseOf("lyric2") });
+  await words.click();
+  await page.keyboard.type("uno dos");
+  await press(page, "Escape");
+  await expect(dialog).toBeHidden();
+  for (const view of ["read", "editable"]) {
+    await page.locator("[data-view-mode]").click();
+    await expect(page.locator("main")).toHaveAttribute("data-view", view);
+    await drawn(page);
+  }
+  const palette = page.locator("[data-toggle-palette]");
+  if ((await tile.count()) === 0) await palette.click();
+  await tile.click();
+  await expect(words).toHaveValue("uno dos");
+  await expect(verse).toHaveText(text.verseOf("lyric2"));
+  await dialog.getByRole("button", { name: text.spread }).click();
+  await expect(dialog).toBeHidden();
+  expect((await verseOf(page, "lyric2")).slice(0, 2)).toEqual(["uno", "dos"]);
+  await tile.click();
+  await words.click();
+  await page.keyboard.type("tres");
+  await press(page, "Escape");
+  await expect(dialog).toBeHidden();
+  // On the same page, which a link to it would load anew.
+  await page.evaluate((path) => {
+    history.pushState(history.state, "", path);
+    window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  }, `/scores/${other}`);
+  await expect(page.locator("[data-title]")).toHaveText("另一份沒有草稿的譜");
+  await drawn(page);
+  await expect(page.locator("main")).toHaveAttribute("data-view", "editable");
+  if ((await tile.count()) === 0) await palette.click();
+  await tile.click();
+  await expect(words).toHaveValue("");
+  expect(errors).toEqual([]);
+});
+
 test("some of the notes another member deletes under the open dialog: the words are all kept, those that found no note among them", async ({ browser }) => {
   const mine = await loggedIn(browser, ADMIN);
   const errors = pageErrors(mine);

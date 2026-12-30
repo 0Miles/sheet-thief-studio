@@ -10,11 +10,12 @@
 type Role = "owner" | "editor" | "viewer";
 type View = "editable" | "readOnlyEdit" | "read";
 
-function decideView(input: { role: Role | null; isGuest: boolean; canType: boolean }): View;
+function decideView(input: { role: Role | null; isGuest: boolean; canType: boolean; viewing: boolean }): View;
 ```
 
 - `isGuest` 為真時，`role` 是 `null`。
 - `canType`（能打譜）：`matchMedia("(pointer: fine)").matches` 而且視窗寬度至少 1024 px。
+- `viewing`（檢視模式）：成員自己選擇只看譜與播放，見下面。
 - **補充**：只在載入頁面時判定一次；之後改變視窗大小不切換視圖（避免打到一半失去選取），只有重新整理才會重新判定。
 - 判定不看瀏覽器：桌面 Safari 和 Chrome、Edge、Firefox 一樣可以打譜（[`testing.md`](testing.md) 第 3 節）。
 - 同一個 `canType` 也決定樂句編輯器與審核頁能不能修改（[`phrases.md`](phrases.md) 第 5、7 節）。
@@ -23,16 +24,26 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 |---|---|---|
 | **可編輯視圖** | 在能打譜的裝置上的 Owner、Editor | 不用 worker |
 | **唯讀編輯視圖** | 在能打譜的裝置上的 Viewer | 不用 worker |
-| **Read view（看譜檢視）** | 訪客；以及在不能打譜的裝置上的任何角色 | 用 worker（`spike-report.md:334`） |
+| **Read view（看譜檢視）** | 訪客；在不能打譜的裝置上的任何角色；選了檢視模式的成員 | 用 worker（`spike-report.md:334`） |
 
 窮舉表（`decideView` 的測試照這張表寫）：
 
-| `isGuest` | `role` | `canType` | 結果 |
-|---|---|---|---|
-| 是 | `null` | 是／否 | `read` |
-| 否 | `owner`、`editor` | 是 | `editable` |
-| 否 | `viewer` | 是 | `readOnlyEdit` |
-| 否 | 任何 | 否 | `read` |
+| `isGuest` | `role` | `canType` | `viewing` | 結果 |
+|---|---|---|---|---|
+| 是 | `null` | 是／否 | 是／否 | `read` |
+| 否 | `owner`、`editor` | 是 | 否 | `editable` |
+| 否 | `viewer` | 是 | 否 | `readOnlyEdit` |
+| 否 | 任何 | 否 | 是／否 | `read` |
+| 否 | 任何 | 是 | 是 | `read` |
+
+### 1.1 檢視模式
+
+「檢視模式」是 Read view 在介面上的名稱。能打譜的裝置上，成員（任何角色）用標題列的「檢視模式」按鈕（`data-view-mode`，`aria-pressed`）進出；沒有編輯工具，任何鍵都不改變樂譜，也不能還原版本（要先離開檢視模式）。這一點和不能打譜的裝置上的 Read view 不同：那裡沒有別的視圖可以換，所以 Owner、Editor 仍能還原版本並復原（第 5 節）。不能打譜的裝置與訪客本來就只有 Read view，所以沒有這個按鈕。
+
+- 選擇以分頁為單位，各樂譜分開：存在 sessionStorage（鍵 `studio.view.<scoreId>`），重新整理後仍在，另開一個分頁則照角色與裝置判定。實作在 `ScorePage.vue` 與 `display.ts`。
+- 切換是換一個新的 `ScoreView`（新的 `Y.Doc` 與 provider，和 [`collab.md`](collab.md) 第 7 節的「重新載入」相同），因為兩種視圖的引擎設定不同（worker 與點譜面的行為）。復原紀錄與捲動位置不保留；歌詞對話框裡還沒放進樂譜的字留著（3.2）。樂譜在這個頁面被鎖成唯讀的原因保留。
+- 本機的修改還沒全部送到伺服器時，等送到了才切換；離線時任何角色都不切換（新的 `ScoreView` 載入不了樂譜），提示「離線中，現在不能切換檢視模式。恢復連線後再試一次。」。改標題的表單開著時，按鈕停用。
+- 檢視模式是介面上的選擇，不是權限：Owner、Editor 隨時可以切回來。伺服器照舊依角色決定誰能寫。
 
 ## 2. 兩種編輯視圖共通
 
@@ -110,7 +121,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
   - 屬性面板的拍點：和弦的名稱，旁邊的按鈕開指法圖的對話框、上面有目前的圖；歌詞一段一欄，有字的每一段加上下一個空的（休止上只有已經有字的，好拿掉）；以及貼上整段歌詞…。
   - 對話框（`ChordDialog.vue`、`LyricsDialog.vue`；接線在 `wordDialogs.ts`）記住打開時的拍點，之後游標移到哪裡都存在那裡。樂譜變成不能修改、或版本記錄蓋上來時關閉，不儲存。
     - 和弦：選取幾拍時是其中第一個有和弦的拍點，都沒有時是第一個可以放的，不是選取結束的那一拍（`selected.ts` 的 `chordPlace`）。打開時選取整個名稱，直接打字就是取代，和 `K` 的框相同。指法圖自己畫過以後，按到對話框外面不關閉，免得畫的不見；`Esc`、取消與關閉照樣關，不留草稿。
-    - 歌詞：從選取或游標的拍點開始（全選時是游標的那條聲線），段數先選目前選著的那一段；說明裡寫出從哪個聲部的第幾小節開始放，有幾個譜表或是第 2 聲線時也寫。打的字和選的那一段在全部放進樂譜之前一直留著（`lyricsDraft`、`lyricsVerse`）：按到對話框外面、`Esc`、取消，再打開時都還在，而且還是那一段，到離開或重新載入樂譜為止。按「放進樂譜」時那些音已經被別人拿掉，對話框留著、在裡面說，字也留著；只放得下一部分時對話框關閉，提示剩幾個音節，整段字仍然留著。
+    - 歌詞：從選取或游標的拍點開始（全選時是游標的那條聲線），段數先選目前選著的那一段；說明裡寫出從哪個聲部的第幾小節開始放，有幾個譜表或是第 2 聲線時也寫。打的字和選的那一段在全部放進樂譜之前一直留著（`lyricsDraft`、`lyricsVerse`）：按到對話框外面、`Esc`、取消，再打開時都還在，而且還是那一段；進出檢視模式、角色改變後重新開啟樂譜（1.1、[`collab.md`](collab.md) 第 7 節）也留著，到離開這份樂譜或重新整理頁面為止（`ScorePage.vue` 的 `lyricsKept`）。按「放進樂譜」時那些音已經被別人拿掉，對話框留著、在裡面說，字也留著；只放得下一部分時對話框關閉，提示剩幾個音節，整段字仍然留著。
   - 按鈕找不到可以作用的和弦、音或拍點，歌詞放不完，存和弦、歌詞或拍點文字的時候拍點已經不在，都在譜面上方說一句（和鍵的提示同一個地方）。
 - **第一次打開**：視窗寬度至少 1280 px 時屬性面板開著，至少 1440 px 時記號面板也開著。之後照成員上次的選擇，存在 localStorage（`studio.panels`），所有樂譜與樂句共用；聲部、混音、樂句側欄不記。寫法在 `apps/web/src/editorPanels.ts`（`useEditorPanels`）。
 - **旁邊另有一欄時**：審核頁（[`phrases.md`](phrases.md) 第 7 節）的原圖佔 448 px，先從視窗寬度扣掉，所以第一次打開時屬性面板要視窗至少 1728 px、記號面板至少 1888 px 才自己開著（`useEditorPanels` 的 `beside`）。
@@ -132,7 +143,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 ## 5. Read view（看譜檢視）
 
 - 點譜面就跳到那裡播放。**補充**：點擊只移動播放位置；正在播放就從那裡接著播，暫停中則停在新位置，等按播放才開始（避免一點譜面就突然出聲；iOS 也要在使用者的手勢裡啟動音訊）。在這個視圖裡 `enableSeekToClick` 是 `true`（補充：真正跳過去的是引擎，見第 2 節 #32 的補充）。
-- 沒有 Selection、沒有 Cursor。**補充**（#68）：Owner、Editor 的 Read view 有一個沒有游標的 `EditorSession`（`cursorless`），只為了還原版本（[`collab.md`](collab.md) 8.5）：只有復原與重做鍵有作用，不產生游標。
+- 沒有 Selection、沒有 Cursor。**補充**（#68）：Owner、Editor 在不能打譜的裝置上的 Read view 有一個沒有游標的 `EditorSession`（`cursorless`），只為了還原版本（[`collab.md`](collab.md) 8.5）：只有復原與重做鍵有作用，不產生游標。
 - 播放時一直自動跟隨。**補充**（#32）：手動捲動不會停止跟隨；正在播的 system 沒有整個在畫面上時，照 [`playback.md`](playback.md) 4.1 的規則捲回去。
 - **補充**（#32）：播放的起點是目前的播放位置；工具列一直顯示播放位置所在的小節（一開始是第 1 小節），疊層畫出播放位置。停止回到開頭，仍然顯示第 1 小節。`Space` 一樣是播放／暫停。
 - **補充**（#32）：其他成員的修改照 [`playback.md`](playback.md) 第 3 節的 (a) 重新產生聲音，和編輯視圖相同。
@@ -140,6 +151,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
   - 只能看：不能改、不能複製，也不送出 presence。沒有 Cursor，所以沒有 `[`、`]`。
   - 名稱在譜面捲動區外面，從不疊在譜面上；窄螢幕時在播放列上方。它在一個一直都在的 `role="status"` 裡，螢幕閱讀器會唸，同一個記號再點一次也會再唸。
   - 點別的地方、`Esc`、記號被別的成員拿掉、別人把它那一段重新分了小節（[`commands.md`](commands.md) 6.1），或它的聲部不再顯示時結束。重新排版、縮放、轉向之後，框跟到記號的新位置；那個 system 還沒畫出來時暫時沒有框，名稱留著。
+- 工具列有「一起播放」：和其他人用同樣的進度播放（[`playback.md`](playback.md) 第 8 節）。加入之後，點譜面是移動所有人的播放位置；訪客點譜面只得到一句說明。
 - 用 worker 排版。
 - 成員在 Read view 裡：Presence 的 `mode` 是 `"read"`、`cursor` 是 `null`，出現在成員列表上。
 - 訪客在 Read view 裡：不出現在 Presence，也看不到 Presence；沒有匯出按鈕。這只是介面上的限制，**不是安全邊界**：訪客的瀏覽器裡已經有完整的內容。
@@ -153,6 +165,7 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
   - 縮放。
 - 兩者存在 localStorage，以樂譜 id 區分（補充：鍵是 `studio.display.<scoreId>`）。
   - **補充**（#32）：值是 `{ hidden: string[]; scale: number }`。存的是**隱藏**的聲部，所以之後新增的聲部預設顯示；全部被隱藏時（例如隱藏的聲部之外的都被刪掉）顯示全部。縮放只有 50%、75%、100%、125%、150%、200%，讀不懂的值當成 100%。最後一個顯示中的聲部不能隱藏。實作在 `apps/web/src/display.ts`，介面是工具列的「顯示聲部」選單與「縮放」。
+  - 「顯示聲部」選單（`PartChooser.vue`）每個聲部有一個勾選框，以及「只看」：按一下就只顯示那個聲部，並關上選單。選擇只影響自己的畫面，不影響聲音（要改聲音用混音），也不影響其他人。
   - **補充**（#32）：在編輯視圖隱藏了游標所在的聲部時，游標移到第一個顯示中的聲部的同一個小節。
   - **看不到的不會被改到**：隱藏的聲部夾在選取的兩端之間時，不算在選取裡，作用在選取上的動作（刪除、記號、時值、剪下、複製、`R`…）都不碰它；貼上跳過它，寫到下一個顯示中的聲部；`Ctrl+A` 選取的是顯示中的聲部；`Alt+↑/↓`、`Shift+↑/↓` 與 `Ctrl+Home` 不會停在它上面。選取的一端所在的聲部被隱藏時，選取結束。結構操作（小節）照舊影響所有聲部，隱藏的也是：小節是共用的，介面以虛線框標示。殼用 `EditorSession.hide(partIds)` 告訴 session 哪些聲部沒有顯示。
   - **補充**（#32）：排版進行中改了顯示的聲部或縮放，等這次排版完成後整份重新排版（`ScoreRenderer.showParts`、`setScale`）。
@@ -169,10 +182,10 @@ function decideView(input: { role: Role | null; isGuest: boolean; canType: boole
 
 窄螢幕的 Read view（寬度小於 768 px）：
 
-- 預設一次只顯示一個聲部，用聲部切換器換。各樂譜上次選的聲部存在 localStorage（補充：鍵是 `studio.narrowPart.<scoreId>`）；沒有紀錄時用第一個聲部。
+- 預設只顯示第一個聲部。上方的「顯示聲部」選單和寬版相同，可以勾選幾個聲部，按鈕上寫出顯示中的是哪些。各樂譜上次選的聲部存在 localStorage（鍵是 `studio.narrowPart.<scoreId>`），和寬版的選擇分開；值是聲部 id 的陣列，以前存的單一 id 仍然讀得懂。選的聲部都被刪掉時用第一個聲部。
 - 用 Page 版面，每行小節數交給 alphaTab 依寬度決定。
 - 播放列固定在底部，混音面板收在抽屜裡。
-  - **補充**（#32）：播放列是頁面版面的最後一列，譜面捲動區在它上面結束，所以播放列從不疊在譜面上；抽屜打開時在播放列上方，把譜面往上推，也不疊在譜面上。抽屜裡是縮放與混音（#33）；抽屜最高 45vh，放不下就在抽屜裡捲動。聲部切換器在上方的工具列。
+  - **補充**（#32）：播放列是頁面版面的最後一列，譜面捲動區在它上面結束，所以播放列從不疊在譜面上；抽屜打開時在播放列上方，把譜面往上推，也不疊在譜面上。抽屜裡是縮放與混音（#33）；抽屜最高 45vh，放不下就在抽屜裡捲動。「顯示聲部」與「一起播放」在上方的工具列。
   - **補充**（#32）：窄螢幕與否和視圖一樣，只在載入頁面時判定一次。
 - 捲動到頂端時，底部的播放列不能蓋住 alphaTab 的標記（見第 9 節）。
 

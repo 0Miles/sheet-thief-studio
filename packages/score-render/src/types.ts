@@ -109,7 +109,7 @@ export interface ScoreRenderer {
    */
   noteHeadsOf(cursor: Cursor): NoteHead[];
   /**
-   * Where playback is on the page at a tick (`ScorePlayer.position`): the beat played then, as
+   * Where playback is on the page at a tick (`ScorePlayer.heard`): the beat played then, as
    * tall as its system, so that the page can keep it on screen. At the start of a bar it is
    * the bar's first beat, a rest too. Null before the sound is made, or when
    * that place is not drawn.
@@ -196,6 +196,16 @@ export interface PlayedBar {
   index: number;
 }
 
+/**
+ * A place in the music that means the same in every browser, whatever its sound was made of: a bar
+ * by its id, which time it is played (0 the first), and how many ticks into it.
+ */
+export interface PlayPlace {
+  barId: string;
+  pass: number;
+  offset: number;
+}
+
 export interface PlayerPosition {
   /** 960 ticks in a quarter note, from the start of the score. */
   tick: number;
@@ -242,12 +252,31 @@ export interface ScorePlayer {
   pause(): void;
   stop(): void;
   readonly state: PlayerState;
+  /** Where playback is, by what was given to the audio system: what playing is controlled by. */
   readonly position: PlayerPosition;
+  /**
+   * Where playback is by what is heard: `position` of a moment ago while playing, as long as the
+   * sound takes to come out (what the browser says, or `setLatencyCorrection` makes of it); the same otherwise. What is drawn (docs/spec/playback.md, section 9).
+   */
+  readonly heard: PlayerPosition;
   seek(tick: number): void;
   /** The tick a bar starts at, the first time it is played; null for a bar not in the score drawn. */
   tickOf(barId: string): number | null;
   /** The bar played at a tick; null before the sound is made. */
   barAt(tick: number): PlayedBar | null;
+  /** The place in the music played at a tick; null before the sound is made. */
+  placeAt(tick: number): PlayPlace | null;
+  /**
+   * The tick of a place in the music in the sound in place: the last pass of a bar played fewer
+   * times, no further into it than it lasts. Null before the sound is made, or for a bar it does not have.
+   */
+  tickAt(place: PlayPlace): number | null;
+  /**
+   * How long playback takes from the start to a tick, in milliseconds at the tempo of the score
+   * (speed 1), and the tick it is at after so long: neither past the end. Null before the sound is made.
+   */
+  timeAt(tick: number): number | null;
+  tickAtTime(milliseconds: number): number | null;
   /**
    * The ticks a selection is played over, the first time it is: from the start of its first beat
    * or bar to the end of its last, over all the staves it covers (docs/spec/playback.md, section 4). Null before the sound is made, or for what is not in the
@@ -274,10 +303,20 @@ export interface ScorePlayer {
   setMetronome(on: boolean): void;
   /** One bar of clicks before playing starts; off at first. */
   setCountIn(on: boolean): void;
+  /**
+   * What to take for the time the sound takes to come out, in milliseconds, given what the browser
+   * says (0 while it says nothing): for `heard`. Asked again with each position while playing.
+   */
+  setLatencyCorrection(correct: (reported: number) => number): void;
   /** The settings it plays with now, as the engine holds them. Diagnostic: the e2e tests read it. */
   settings(): PlayerSettings;
   onState(listener: (state: PlayerState) => void): Unsubscribe;
   onPosition(listener: (position: PlayerPosition) => void): Unsubscribe;
+  /**
+   * Called with each position as it is heard, and as playing pauses or ends, before `onState`.
+   * A stop, or a new sound, moves `heard` at once and tells no one: alphaTab reports from there soon.
+   */
+  onHeard(listener: (position: PlayerPosition) => void): Unsubscribe;
   /** Called when playback reaches the end of the score and stops there; not at the end of a loop. */
   onFinished(listener: () => void): Unsubscribe;
 }

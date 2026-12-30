@@ -4,9 +4,11 @@
 // worker's reports, in alphaTab 1.9's order (`newSound`), and the stand-in's cached state and
 // position change only with them, as alphaTab's do. Everything else is alphaTab's own: the
 // settings, the model, the projection, and the tick lookup made with the sound.
+import { readFile } from "node:fs/promises";
+
 import * as alphaTab from "@coderline/alphatab";
 import { addPart, createScore, type Cursor, docToJson, extendSelection, insertBars, type Mark, type PartKind, type ScoreJSON, selectBars, UNITS } from "@studio/score-model";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 
 import type { InkMessage } from "../src/ink";
@@ -289,6 +291,8 @@ let fonts: StandInFonts;
  * none of it, and clearing it (`resetChannelStates`) clears the mutes and the solos, not the volumes.
  */
 class StandInPlayer {
+  /** What alphaTab plays through; its audio context is left out of its types. */
+  readonly output: { context: { outputLatency?: number; sampleRate?: number } | null; _audioNode?: { bufferSize: number } } = { context: null };
   readonly midiLoadFailed = new Event<Error>();
   /** The sound font could not be had: the download failed, the server refused it, or its bytes were not one. */
   readonly soundFontLoadFailed = new Event<Error>();
@@ -449,7 +453,7 @@ function besideEngine(): { made: ScoreEngine; stand: StandIn } {
 }
 
 /** An engine drawing an 8-bar score, its worker up: alphaTab makes the first sound itself. */
-function open(options: { seekOnClick?: boolean } = {}): void {
+function open(options: Pick<EngineOptions, "seekOnClick"> = {}): void {
   browserWith();
   ({ made: engine, stand: api } = makeEngine({ useWorkers: false, ...options }));
   score = scoreOf(8);
@@ -469,7 +473,7 @@ function listen(): void {
 }
 
 /** An engine drawing an 8-bar score, its first sound in place, paused at the start; clicks seek with `seekOnClick`. */
-function start(options: { seekOnClick?: boolean } = {}): void {
+function start(options: Pick<EngineOptions, "seekOnClick"> = {}): void {
   open(options);
   // The sound font is in, and so the player with the first sound.
   newSound();
@@ -938,6 +942,25 @@ test("with seekOnClick and a loop, a click outside the loop sends playback to it
   api.beatMouseUp.emit(beatIn(6));
   api.beatMouseUp.emit(beatIn(3));
   expect(asked()).toEqual([`seek:${2 * BAR}`, `seek:${4 * BAR}`, `seek:${3 * BAR}`]);
+});
+
+test("with seekOnClick a function, a click on a beat tells it the tick, and playback stays where it is", () => {
+  const clicked: number[] = [];
+  start({ seekOnClick: (tick) => clicked.push(tick) });
+  api.beatMouseUp.emit(beatIn(2));
+  api.beatMouseUp.emit(null);
+  expect(clicked).toEqual([2 * BAR]);
+  expect(asked()).toEqual([]);
+});
+
+test("a place in the music is told by its bar's id, and found again after bars are added before it", () => {
+  const place = engine.player.placeAt(2 * BAR + 100)!;
+  expect(place).toEqual({ barId: score.bars[2]!.id, pass: 0, offset: 100 });
+  expect(engine.player.tickAt(place)).toBe(2 * BAR + 100);
+  expect(engine.player.tickAt({ ...place, barId: "gone" })).toBeNull();
+  // A bar of 4/4 at 120 quarter notes a minute lasts 2 s.
+  expect(engine.player.timeAt(2 * BAR)).toBe(4000);
+  expect(engine.player.tickAtTime(4000)).toBe(2 * BAR);
 });
 
 test("without seekOnClick, a click on a beat leaves playback where it is", () => {
@@ -2036,4 +2059,237 @@ test("two engines sharing a font, both back online while it came: when it fails 
   expect(told).toEqual([true, false]);
   expect([engine.renderer.failed, other.renderer.failed]).toEqual([false, false]);
   expect(standIns.map((each) => each.destroyed)).toEqual([true, true, false, false]);
+});
+
+describe("what is heard (docs/spec/playback.md, section 9)", () => {
+  /** The ticks heard, in order. */
+  let heard: number[];
+
+  /** The browser says how long its output takes, in seconds; undefined where it says nothing. */
+  const outputTakes = (outputLatency: number | undefined) => {
+    api.player.output.context = { outputLatency };
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    // Made anew, on this clock.
+    start();
+    heard = [];
+    engine.player.onHeard(({ tick }) => heard.push(tick));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  test("while playing, each position is heard as much later as the output takes; the player is controlled by the one reported", () => {
+    outputTakes(0.2);
+    playingAt(100);
+    at(200);
+    expect(positions).toEqual([200]);
+    expect([engine.player.position.tick, engine.player.heard.tick, heard]).toEqual([200, 0, []]);
+    vi.advanceTimersByTime(150);
+    at(300);
+    vi.advanceTimersByTime(50);
+    expect([engine.player.position.tick, engine.player.heard.tick, heard]).toEqual([300, 200, [100, 200]]);
+    vi.advanceTimersByTime(150);
+    expect([engine.player.heard.tick, heard]).toEqual([300, [100, 200, 300]]);
+  });
+
+  test.each([undefined, 0, -0.1, Number.NaN, Infinity, 3])("a browser that says %s: heard as it is reported", (told) => {
+    outputTakes(told);
+    playingAt(100);
+    expect([heard, engine.player.heard.tick]).toEqual([[100], 100]);
+  });
+
+  test("no audio context yet: heard as it is reported", () => {
+    playingAt(100);
+    expect(heard).toEqual([100]);
+  });
+
+  test("the page may correct what the browser says, also while playing", () => {
+    outputTakes(0.05);
+    const told: number[] = [];
+    let more = 200;
+    engine.player.setLatencyCorrection((reported) => {
+      told.push(reported);
+      return reported + more;
+    });
+    playingAt(100);
+    vi.advanceTimersByTime(249);
+    expect(heard).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(heard).toEqual([100]);
+    more = 0;
+    at(200);
+    vi.advanceTimersByTime(50);
+    expect([heard, new Set(told)]).toEqual([[100, 200], new Set([50])]);
+  });
+
+  test("where the browser says nothing, the page is given 0, and what it makes of it holds", () => {
+    engine.player.setLatencyCorrection((reported) => reported + 200);
+    playingAt(100);
+    vi.advanceTimersByTime(199);
+    expect(heard).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(heard).toEqual([100]);
+  });
+
+  test("at another speed, where playback was that long ago: the latency is one of time, not of music", () => {
+    outputTakes(0.2);
+    engine.player.setSpeed(0.5);
+    playingAt(0);
+    // Half speed at 120 quarter notes a minute: 0.96 ticks a millisecond.
+    for (let ms = 10; ms <= 1000; ms += 10) {
+      vi.advanceTimersByTime(10);
+      at(Math.round(ms * 0.96));
+    }
+    expect(engine.player.position.tick).toBe(960);
+    expect(engine.player.heard.tick).toBe(Math.round(800 * 0.96));
+  });
+
+  test("the output changes while playing: asked again within a second, and nothing heard goes back", () => {
+    outputTakes(0.3);
+    playingAt(0);
+    let tick = 0;
+    const play = (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 10) {
+        vi.advanceTimersByTime(10);
+        at((tick += 10));
+      }
+    };
+    play(500);
+    expect(engine.player.position.tick - engine.player.heard.tick).toBe(300);
+    outputTakes(0.02);
+    play(1000);
+    expect(engine.player.position.tick - engine.player.heard.tick).toBe(20);
+    outputTakes(0.3);
+    play(1500);
+    expect(engine.player.position.tick - engine.player.heard.tick).toBe(300);
+    // One it says nothing of any more is taken to be as it was.
+    outputTakes(0);
+    play(1500);
+    expect(engine.player.position.tick - engine.player.heard.tick).toBe(300);
+    expect(heard).toEqual([...heard].sort((a, b) => a - b));
+  });
+
+  test("told only once it has played for a moment, as Chromium does: from then on", () => {
+    outputTakes(0);
+    playingAt(100);
+    outputTakes(0.2);
+    at(110);
+    expect(heard).toEqual([100]);
+    vi.advanceTimersByTime(200);
+    expect(heard).toEqual([100, 110]);
+  });
+
+  test("a loop goes back, and playback is sent elsewhere, when it is heard", () => {
+    outputTakes(0.2);
+    engine.player.setLoop({ startTick: BAR, endTick: 2 * BAR });
+    asked();
+    playingAt(2 * BAR - 10);
+    at(2 * BAR);
+    at(BAR + 5);
+    vi.advanceTimersByTime(199);
+    expect(heard).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(heard).toEqual([2 * BAR - 10, 2 * BAR - 1, BAR + 5]);
+    engine.player.seek(BAR + 500);
+    at(BAR + 500);
+    expect(engine.player.heard.tick).toBe(BAR + 5);
+    vi.advanceTimersByTime(200);
+    expect(engine.player.heard.tick).toBe(BAR + 500);
+  });
+
+  test("paused, it is shown where it goes on from at once, and nothing given out before comes after", () => {
+    outputTakes(0.2);
+    playingAt(100);
+    at(200);
+    const told: number[] = [];
+    engine.player.onState(() => told.push(engine.player.heard.tick));
+    engine.player.pause();
+    now("paused");
+    expect([told, heard]).toEqual([[200], [200]]);
+    // As alphaTab goes back to the start of the beat: nothing sounds, so it is not waited for.
+    at(0);
+    expect([engine.player.heard.tick, heard]).toEqual([0, [200, 0]]);
+    vi.advanceTimersByTime(1000);
+    expect(heard).toEqual([200, 0]);
+  });
+
+  test("at the end alphaTab reports the start, then that it paused: the page is told the start while it still plays, and scrolls there", () => {
+    outputTakes(0.2);
+    playingAt(8 * BAR - 100);
+    const told: string[] = [];
+    engine.player.onHeard(({ tick }) => told.push(`heard ${tick}`));
+    engine.player.onState((state) => told.push(state));
+    at(0);
+    now("paused");
+    vi.advanceTimersByTime(1000);
+    expect(told).toEqual(["heard 0", "paused"]);
+  });
+
+  test("on a page that is not secure, what waits in the script processor is not heard yet either", () => {
+    outputTakes(0.1);
+    api.player.output.context!.sampleRate = 40_960;
+    api.player.output._audioNode = { bufferSize: 4096 };
+    playingAt(100);
+    vi.advanceTimersByTime(299);
+    expect(heard).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(heard).toEqual([100]);
+  });
+
+  test("another score while it plays: heard in the same music at once, and nothing in the ticks of the old one", () => {
+    outputTakes(0.2);
+    playingAt(4 * BAR + 100);
+    at(4 * BAR + 300);
+    engine.renderer.setScore(twoBarsBefore(score));
+    expect(engine.player.heard.tick).toBe(6 * BAR + 300);
+    vi.advanceTimersByTime(1000);
+    expect(heard).toEqual([]);
+  });
+
+  test("stopped, it is at the start at once", () => {
+    outputTakes(0.2);
+    playingAt(5 * BAR);
+    engine.player.stop();
+    expect(engine.player.heard.tick).toBe(0);
+    vi.advanceTimersByTime(1000);
+    expect(heard).toEqual([]);
+  });
+
+  test("a new sound: no position in the ticks of the old one is heard any more", async () => {
+    outputTakes(0.2);
+    playingAt(3 * BAR);
+    at(3 * BAR + 100);
+    changeInPlace();
+    const loaded = engine.player.load();
+    expect(engine.player.heard.tick).toBe(3 * BAR + 100);
+    vi.advanceTimersByTime(1000);
+    expect(heard).toEqual([]);
+    newSound();
+    await loaded;
+    now("playing");
+    at(3 * BAR + 110);
+    expect(engine.player.heard.tick).toBe(3 * BAR + 100);
+    vi.advanceTimersByTime(200);
+    expect(heard).toEqual([3 * BAR + 110]);
+  });
+
+  test("destroyed, nothing on its way out is told", () => {
+    outputTakes(0.2);
+    playingAt(100);
+    engine.destroy();
+    vi.advanceTimersByTime(1000);
+    expect(heard).toEqual([]);
+  });
+});
+
+test("alphaTab still has its audio context where the engine reads it", async () => {
+  // Not in its types: should an update of alphaTab rename it, the latency would silently be none.
+  const source = await readFile(new URL("../node_modules/@coderline/alphatab/dist/alphaTab.core.mjs", import.meta.url), "utf8");
+  const output = source.slice(source.indexOf("class AlphaSynthWebAudioOutputBase"));
+  expect(output.slice(0, 1500)).toMatch(/^\tcontext = null;$/m);
+  expect(output).toContain("this.context = WebAudioHelper.createAudioContext();");
+  expect(source.slice(source.indexOf("class AlphaSynthScriptProcessorOutput"))).toMatch(/^\t\tthis\._audioNode = ctx\.createScriptProcessor\(/m);
+  // What the engine reaches it through, on alphaTab's side of its worker.
+  expect(source).toMatch(/class AlphaSynthWebWorkerApi[\s\S]{0,600}get output\(\) \{\s*return this\._output;/);
 });

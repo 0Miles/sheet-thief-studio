@@ -12,13 +12,13 @@ M1a–M5 的規格細節。詞彙見 [`CONTEXT.md`](../../CONTEXT.md)，設計�
 | [`commands.md`](commands.md) | 兩種模式、覆蓋式節奏、Cursor 與位置、移動、Selection、每個 Command 的語意（內容操作、結構操作、設定）、放置與貼上、復原、同時修改、聲部預設表 |
 | [`keymap.md`](keymap.md) | 鍵位：總規則、`code` 比對、Windows／Linux 與 macOS 的禁用組合、平台層（抽象組合、平台判定）、共通鍵與 macOS 欄、記號與技巧、三種聲部的輸入鍵、面板與文字模式的鍵、待實測的鍵 |
 | [`flags.md`](flags.md) | Flag 的種類、條件、形狀、計算方式與顯示 |
-| [`views.md`](views.md) | 三種視圖與判定函式、滑鼠、版面與面板、各視圖能做什麼、顯示選項、Presence 的形狀與顏色、寬度界線與手機版面、`reservedRects` |
+| [`views.md`](views.md) | 三種視圖與判定函式、檢視模式、滑鼠、版面與面板、各視圖能做什麼、顯示選項、Presence 的形狀與顏色、寬度界線與手機版面、`reservedRects` |
 | [`accounts.md`](accounts.md) | 帳號與帳號名稱規則、admin 的權限、角色與完整權限表、加入成員、轉移擁有權、離開、唯讀連結、軟刪除、主動斷線的時機 |
 | [`library.md`](library.md) | 樂譜庫：側邊欄與各頁、縮圖與列表檢視、首頁的建議、資料夾、垃圾筒 |
 | [`collab.md`](collab.md) | 樂譜與 Hocuspocus document 的對應、持久化、掛鉤、collab ticket、awareness、斷線與離線、版本的建立、保留、儲存與還原 |
 | [`security.md`](security.md) | Cookie、session、Origin、密碼、速率限制、大小上限、回應標頭、CSP、404 規則、log 與部署 |
 | [`routes.md`](routes.md) | SPA 路由表、伺服器路由（含 `/auth/karyl`）、依領域分組的 API 大綱、錯誤代碼 |
-| [`playback.md`](playback.md) | Mixer、節拍器與預備拍、播放中修改的 (a)／(b)、播放的起點與跟隨、MIDI 聲道分配 |
+| [`playback.md`](playback.md) | Mixer、節拍器與預備拍、播放中修改的 (a)／(b)、播放的起點與跟隨、MIDI 聲道分配、一起播放、譜面進度與輸出延遲 |
 | [`phrases.md`](phrases.md) | Phrase fragment 的兩種形狀、剪貼簿格式、樂句庫、樂句編輯器的儲存（`baseRevision`、409、413）、樂句側欄、審核頁 |
 | [`recognizer.md`](recognizer.md) | 辨識服務：範圍、要複製的模組、授權聲明、HTTP 介面、限制與逾時、契約大綱、#27 的規則與案例、server 這一側與轉換 |
 | [`import-export.md`](import-export.md) | 匯入（alphaTab 模型 → `ScoreJSON`）的對照與報告、匯出（GP7、MIDI）、round-trip 測試 |

@@ -19,10 +19,12 @@ export interface ViewInput {
    * and a window at least 1024 px wide). The browser does not matter.
    */
   canType: boolean;
+  /** The member chose to only look and listen, on a device that could be typed on. */
+  viewing: boolean;
 }
 
-export function decideView({ role, isGuest, canType }: ViewInput): View {
-  if (isGuest || !canType) return "read";
+export function decideView({ role, isGuest, canType, viewing }: ViewInput): View {
+  if (isGuest || !canType || viewing) return "read";
   if (role === "owner" || role === "editor") return "editable";
   if (role === "viewer") return "readOnlyEdit";
   // Not a member: nothing to edit with. The server does not open the score to them anyway.

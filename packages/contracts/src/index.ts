@@ -20,6 +20,8 @@ import {
 } from "@studio/score-model";
 import { z } from "zod";
 
+import { clockNotice, sharedPlaybackNotice } from "./sharedPlayback";
+
 // The score is defined once, in score-model (docs/adr/0002, addendum): only re-exported here.
 export {
   type BarJSON,
@@ -51,6 +53,9 @@ export * from "./recognitions";
 
 // The presence of the members on a score (docs/spec/views.md, section 8).
 export * from "./presence";
+
+// Playing a score together (docs/spec/playback.md, section 8; docs/spec/collab.md, section 2.3).
+export * from "./sharedPlayback";
 
 export const health = z.object({ status: z.literal("ok") });
 export type Health = z.infer<typeof health>;
@@ -384,7 +389,7 @@ export type ReadOnlyNotice = z.infer<typeof readOnlyNotice>;
 export const closedNotice = z.object({ type: z.literal("closed"), reason: z.enum(["tooDeep"]) });
 export type ClosedNotice = z.infer<typeof closedNotice>;
 
-export const collabNotice = z.discriminatedUnion("type", [readOnlyNotice, closedNotice]);
+export const collabNotice = z.discriminatedUnion("type", [readOnlyNotice, closedNotice, clockNotice, sharedPlaybackNotice]);
 export type CollabNotice = z.infer<typeof collabNotice>;
 
 // Read-only links (docs/spec/routes.md, 3.5; docs/spec/accounts.md, section 7).

@@ -595,6 +595,26 @@ export const strings = {
       stop: "停止",
       bar: barLabel,
     },
+    // The Read view, chosen by a member whose device could be typed on (docs/spec/views.md, section 1).
+    viewMode: {
+      name: "檢視模式",
+      enter: "改用檢視模式：只看譜與播放，不能修改",
+      leave: "離開檢視模式",
+      offline: "離線中，現在不能切換檢視模式。恢復連線後再試一次。",
+    },
+    // Playback shared with the others on the score (docs/spec/playback.md, section 8).
+    together: {
+      name: "一起播放",
+      startTitle: "開始一起播放：加入的人會用同樣的進度播放",
+      joinTitle: "加入一起播放",
+      leaveTitle: "離開一起播放",
+      playing: (count: number) => `一起播放（${count}）`,
+      others: (count: number) => `有 ${count} 人正在一起播放這份樂譜。`,
+      join: "加入",
+      // A click on the score, or a key, of who only plays along.
+      guestCannot: "一起播放時，播放位置由樂譜的成員控制。離開一起播放就可以自己播放。",
+      offline: "離線中，暫時不能控制一起播放。",
+    },
     // Each member's own playback settings (docs/spec/playback.md, sections 1 and 3).
     mixer: {
       open: "混音",
@@ -622,6 +642,36 @@ export const strings = {
       } satisfies Record<WhilePlaying, string>,
       // Behaviour (b), while what plays is the score before a change (docs/spec/views.md, section 10).
       behind: "播放的是修改前的內容",
+    },
+    // How long the sound takes to be heard on this device (docs/spec/playback.md, section 10).
+    calibration: {
+      open: "校正聲音延遲…",
+      openTitle: "用藍牙耳機或喇叭時，譜面可能比聲音早。校正之後，播放位置會和聽到的聲音一致",
+      apply: (delay: number) => `套用校正（聲音晚 ${delay} ms）`,
+      outdated: "瀏覽器回報的延遲和校正時差很多，可能換了耳機或喇叭，所以暫時不套用。請重新校正。",
+      title: "校正聲音延遲",
+      close: "關閉",
+      cancel: "取消",
+      steps: { flash: "第 1 段，共 2 段：跟著閃光打拍子", click: "第 2 段，共 2 段：跟著喀聲打拍子", adjust: "微調" },
+      hints: {
+        flash: "先接好平常聽的耳機或喇叭。開始後，燈每閃一次就按一次，也可以按空白鍵。這一段沒有聲音。",
+        click: "開始後，每聽到一聲喀就按一次。跟著聽到的聲音按就好，這一段沒有閃光。",
+        adjust: "閃光和喀聲應該同時出現。閃光比較早就往右拉，比較晚就往左拉。",
+      },
+      start: "開始",
+      tap: "跟著拍子按",
+      rest: "收到了",
+      counted: (count: number, of: number) => `${count} / ${of}`,
+      few: "沒有收到足夠的拍子，請再試一次。聽不到喀聲的話，先檢查音量和輸出裝置。",
+      unsteady: "拍子不夠穩，算不出延遲。請再試一次，或直接用拉桿調整。",
+      bySlider: "直接用拉桿調整",
+      byTaps: "重新打拍子",
+      delay: "聲音比畫面晚",
+      ms: (delay: number) => `${delay} ms`,
+      play: "播放喀聲與閃光",
+      stop: "停止",
+      save: "套用",
+      playing: "樂譜正在播放。請先暫停，或離開一起播放，再校正。",
     },
     // What is wrong in the score, pointed out only (docs/spec/flags.md): how many, the next one, and what each kind is.
     flags: {
@@ -668,10 +718,13 @@ export const strings = {
     // Each member's own display options (docs/spec/views.md, section 6).
     display: {
       parts: "顯示聲部",
+      only: "只看",
+      onlyPart: (name: string) => `只看「${name}」`,
+      // The narrow Read view, on the button: which parts are shown.
+      shownParts: (first: string, shown: number, all: number) => (shown === 1 ? first : shown === all ? "全部聲部" : `${first}等 ${shown} 個聲部`),
       zoom: "縮放",
       scale: (scale: number) => `${Math.round(scale * 100)}%`,
-      // The narrow Read view: one part at a time, the rest of the options in a drawer.
-      part: "聲部",
+      // The narrow Read view: the rest of the options in a drawer.
       options: "選項",
       closeOptions: "收起選項",
     },
@@ -1008,7 +1061,7 @@ export const strings = {
       message: (when: string, undoKey: string | null) =>
         `這會以 ${when} 的版本取代你這個分頁目前看到的內容；伺服器上目前的內容會先存成一個版本（「${BEFORE_RESTORE}」）。其他人在同一時間所做、還沒同步到這裡的修改會保留下來；和這個版本改到同一個地方時，只會留下其中一個。還原之後，可以在樂譜頁${undoKey === null ? "" : `按 ${undoKey} `}復原這次還原。`,
       confirm: "還原",
-      notOpen: "樂譜還在載入，或你目前不能修改它，請稍候再試。",
+      notOpen: "樂譜還在載入，或你目前不能修改它。請稍候再試；如果在檢視模式，請先離開。",
       notWritten: "這個版本沒辦法還原到目前的樂譜。目前的內容已經存成一個版本。",
     },
   },

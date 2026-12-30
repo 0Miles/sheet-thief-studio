@@ -10,6 +10,16 @@ import { type Ref, ref, shallowRef } from "vue";
 import type { ChordEditing } from "./chordDiagram";
 import { strings } from "./strings";
 
+/** What is typed in the dialog of lyrics, a whole song at times: kept until all of it is under the notes, however the dialog is closed. */
+export interface LyricsKept {
+  words: Ref<string>;
+  /** The verse they are for: in another they would take the place of what is sung there. */
+  verse: Ref<LyricField>;
+}
+
+/** Nothing typed yet. */
+export const noLyricsKept = (): LyricsKept => ({ words: ref(""), verse: ref("lyric") });
+
 export interface WordDialogsOptions {
   session: () => EditorSession | undefined;
   /** The score as drawn last. */
@@ -18,6 +28,8 @@ export interface WordDialogsOptions {
   beat: () => Cursor | null;
   /** Tell the member something, above the score. */
   tell: (notice: string) => void;
+  /** Those of a page that outlive this view of the score; without them, the dialog's own. */
+  lyricsKept?: LyricsKept;
 }
 
 /** Where the first syllable goes, counted from 1: `staff` null in a part of one, `voice` null for the first. */
@@ -37,15 +49,12 @@ export interface LyricsPlacing {
   gone?: true;
 }
 
-export function useWordDialogs({ session, score, beat, tell }: WordDialogsOptions) {
+export function useWordDialogs({ session, score, beat, tell, lyricsKept = noLyricsKept() }: WordDialogsOptions) {
   /** The chord edited, and its beat; null while its dialog is closed. */
   const chordEditing = shallowRef<(ChordEditing & { cursor: Cursor }) | null>(null);
   /** Where the lyrics go; null while their dialog is closed. */
   const lyricsPlacing = shallowRef<(LyricsPlacing & Pick<LyricsPlace, "from">) | null>(null);
-  /** What is typed in the dialog of lyrics, a whole song at times: kept until all of it is under the notes, however the dialog is closed. */
-  const lyricsDraft = ref("");
-  /** The verse it is for, kept with it: in another it would take the place of what is sung there. */
-  const lyricsVerse = ref<LyricField>("lyric");
+  const { words: lyricsDraft, verse: lyricsVerse } = lyricsKept;
 
   function openChord(): void {
     const cursor = beat();

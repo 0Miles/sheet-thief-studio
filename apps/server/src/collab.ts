@@ -23,6 +23,7 @@ import { screenAwareness } from "./presence";
 import { previewOf } from "./previews";
 import { liveScore, membership } from "./scores";
 import type { Sessions } from "./sessions";
+import { SharedPlaybacks } from "./sharedPlayback";
 import { createVersion, type MadeVersion, VERSION_INTERVAL_MS, type VersionToMake } from "./versions";
 
 export const COLLAB_PATH = "/collab";
@@ -226,6 +227,8 @@ export function attachCollab(app: FastifyInstance, { tickets, sessions, migratio
   // By the connection configuration Hocuspocus hands both `onAuthenticate` and `connected`: the
   // same object for one connection.
   const loading = new Map<ConnectionConfiguration, Loading>();
+  // The playback shared on each score, by the connections that play along.
+  const playbacks = new SharedPlaybacks();
   // By the upgrade request each socket was opened with, which the hooks are handed too.
   const socketByRequest = new WeakMap<object, Socket>();
   // The documents in memory this server must not change, by score id: written by a newer schema,
@@ -403,10 +406,19 @@ export function attachCollab(app: FastifyInstance, { tickets, sessions, migratio
         return;
       }
       register.set(connection, entry.holder);
-      connection.onClose(() => register.delete(connection));
+      connection.onClose(() => {
+        register.delete(connection);
+        playbacks.leave(connection);
+      });
       // Told why what it sends is dropped, whatever its role (docs/spec/collab.md, section 2.1).
       const reason = frozen.get(connection.document.name);
       if (reason !== undefined) connection.sendStateless(JSON.stringify({ type: "readOnly", reason } satisfies CollabNotice));
+      playbacks.welcome(connection);
+    },
+    async onStateless({ connection, payload }) {
+      // Playing together changes nothing of the score: a Viewer may, and on a frozen document too.
+      const holder = register.get(connection);
+      if (holder !== undefined) playbacks.receive(connection, holder.kind === "member", payload);
     },
     async beforeHandleMessage({ connection, documentName }) {
       // Every connection of a frozen document is read-only, an Owner's and an Editor's too.

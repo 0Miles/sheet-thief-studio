@@ -1,4 +1,4 @@
-// Playback positions and bars: which bar is played at a tick. It reads the tick lookup alphaTab
+// Playback positions and bars: which bar is played at a tick, and how long after the start. It reads the tick lookup alphaTab
 // builds with the sound of a score, so that a bar played twice (a repeat) is found where it
 // sounds, not where it is written. (The tick a bar starts at is alphaTab's `getMasterBarStart`.)
 import type * as alphaTab from "@coderline/alphatab";
@@ -46,6 +46,70 @@ export function placeAtTick(lookup: MidiTickLookup, tick: number): PlayedPlace |
   const index = lookupAt.masterBar.index;
   const pass = bars.slice(0, played).filter((bar) => bar.masterBar.index === index).length;
   return { index, pass, offset: Math.max(tick - lookupAt.start, 0) };
+}
+
+/** The tempo playback takes from a tick on, in quarter notes a minute, and the time it gets there in, at that tempo. */
+interface TempoFrom {
+  tick: number;
+  tempo: number;
+  milliseconds: number;
+}
+
+const TICKS_IN_QUARTER = 960;
+const lasting = (ticks: number, tempo: number): number => (ticks * 60_000) / (Math.max(tempo, 1) * TICKS_IN_QUARTER);
+
+/** Every tempo of the bars as they are played, in order: at least one for a score with bars. */
+function temposOf(lookup: MidiTickLookup): TempoFrom[] {
+  const tempos: TempoFrom[] = [];
+  for (const bar of lookup.masterBars) {
+    for (const { tick, tempo } of bar.tempoChanges) {
+      const last = tempos.at(-1);
+      if (last?.tempo === tempo) continue;
+      tempos.push({ tick, tempo, milliseconds: last ? last.milliseconds + lasting(tick - last.tick, last.tempo) : 0 });
+    }
+  }
+  return tempos;
+}
+
+/** Tempos and end of a lookup, found once: it is asked for at every position playback reports. */
+const timelines = new WeakMap<MidiTickLookup, { bars: number; tempos: TempoFrom[]; endTick: number }>();
+
+function timelineOf(lookup: MidiTickLookup): { tempos: TempoFrom[]; endTick: number } | null {
+  const last = lookup.masterBars.at(-1);
+  if (last === undefined) return null;
+  const known = timelines.get(lookup);
+  if (known?.bars === lookup.masterBars.length) return known;
+  const made = { bars: lookup.masterBars.length, tempos: temposOf(lookup), endTick: last.end };
+  timelines.set(lookup, made);
+  return made.tempos.length === 0 ? null : made;
+}
+
+/** The last tempo that has started, or the first one. */
+function tempoWhere(tempos: TempoFrom[], started: (from: TempoFrom) => boolean): TempoFrom {
+  let at = tempos.length - 1;
+  while (at > 0 && !started(tempos[at] as TempoFrom)) at--;
+  return tempos[at] as TempoFrom;
+}
+
+/**
+ * How long playback takes from the start of the score to a tick, in milliseconds at the tempo of
+ * the score (speed 1), no further than its end; null for a score with no bars.
+ */
+export function millisecondsAtTick(lookup: MidiTickLookup, tick: number): number | null {
+  const timeline = timelineOf(lookup);
+  if (timeline === null) return null;
+  const within = Math.min(Math.max(tick, 0), timeline.endTick);
+  const from = tempoWhere(timeline.tempos, (tempo) => tempo.tick <= within);
+  return from.milliseconds + lasting(within - from.tick, from.tempo);
+}
+
+/** The tick playback is at so many milliseconds from the start, at the tempo of the score, no further than its end. */
+export function tickAtMilliseconds(lookup: MidiTickLookup, milliseconds: number): number | null {
+  const timeline = timelineOf(lookup);
+  if (timeline === null) return null;
+  const time = Math.max(milliseconds, 0);
+  const from = tempoWhere(timeline.tempos, (tempo) => tempo.milliseconds <= time);
+  return Math.min(from.tick + Math.round((time - from.milliseconds) / lasting(1, from.tempo)), timeline.endTick);
 }
 
 /**

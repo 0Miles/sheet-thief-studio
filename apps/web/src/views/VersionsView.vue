@@ -18,6 +18,7 @@ import { RouterLink, useRouter } from "vue-router";
 
 import { roleCanType } from "../access";
 import { ApiError, get, patchFor, postFor, refusal } from "../api";
+import { correctLatency } from "../calibration";
 import AppHeader from "../components/AppHeader.vue";
 import DrawFailed from "../components/DrawFailed.vue";
 import PlayerControls from "../components/PlayerControls.vue";
@@ -117,10 +118,11 @@ onMounted(async () => {
     drawnVersion.value = drawing;
   });
   watchDrawing(engine.renderer);
+  engine.player.setLatencyCorrection(correctLatency);
   engine.player.onState((state) => {
     playerState.value = state;
   });
-  engine.player.onPosition((position) => {
+  engine.player.onHeard((position) => {
     if (stopped.value || engine === undefined) return;
     const played = engine.player.barAt(position.tick);
     if (played !== null) playingBar.value = played.index + 1;

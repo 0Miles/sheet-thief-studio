@@ -24,5 +24,7 @@ const table: [isGuest: boolean, role: Role | null, canType: boolean, view: View]
 ];
 
 test.each(table)("guest %s, role %s, can type %s: %s", (isGuest, role, canType, view) => {
-  expect(decideView({ role, isGuest, canType })).toBe(view);
+  expect(decideView({ role, isGuest, canType, viewing: false })).toBe(view);
+  // Whoever chose to only look and listen does, whatever they may do.
+  expect(decideView({ role, isGuest, canType, viewing: true })).toBe("read");
 });

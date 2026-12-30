@@ -19,6 +19,7 @@
 | Component | Location | Use when | Instead | Wraps |
 | --- | --- | --- | --- | --- |
 | `AppHeader` | `apps/web/src/components/AppHeader.vue` | The top bar of every page: the app name linking home, the links between the pages, and the account's menu (settings, logout; on a phone the pages too). `framed` in the frame of the library only: the search in place of the links to the pages, the drawer's button in its slot. `search` on the pages of a score: the same search, the links in the account's menu | The pages in the frame (`views/LibraryLayout.vue`: the library, `/phrases`, `/admin`, `/account`) have none of their own, nor a `<main>` | — |
+| `CalibrationDialog` | `apps/web/src/components/CalibrationDialog.vue` | Measuring how long the sound takes to be heard on this device, by tapping or with a slider; the page that has the mixer has it, and pauses as it opens | `MixerControls` turns what was measured on and off | `AppModal` |
 | `ChordDiagram` | `apps/web/src/components/ChordDiagram.vue` | A chord's fretboard diagram as a small picture, with its words for a screen reader | — | — |
 | `ChordDialog` | `apps/web/src/components/ChordDialog.vue` | Naming a chord and choosing or drawing its diagram; opened by `useWordDialogs` (`apps/web/src/wordDialogs.ts`) | `ChordEntry` for the name alone, at its beat | `AppModal` |
 | `ChordEntry` | `apps/web/src/components/ChordEntry.vue` | Typing the names of chords over the staff, beat by beat, on the drawn score | `InlineTextEntry` for a text that is no chord; `ChordDialog` for the diagram | — |
@@ -40,6 +41,7 @@
 | `NoteToolbar` | `apps/web/src/components/NoteToolbar.vue` | The tools of note input over a score that can be edited: input mode, note values, dots, rest, tie, accidentals, tuplets, voices, the chord, lyric and text of a beat, undo and redo | The page's own toolbar for bars, panels and playing | — |
 | `PalettePanel` | `apps/web/src/components/PalettePanel.vue` | The marks to put on the selection, by kind and searchable, at the left of a score; `phrase` leaves out what a phrase does not hold | `PropertiesPanel` to see and change what the selection already holds | — |
 | `PanelSection` | `apps/web/src/components/PanelSection.vue` | A titled part of the palette or of the properties that folds away; a press of the pointer on its title leaves the focus where it is | A plain heading for a part that never folds | — |
+| `PartChooser` | `apps/web/src/components/PartChooser.vue` | Which parts of a score a member sees, for themselves; `named` says on the button which, on a phone | `PartPanel` to change the parts of the score | — |
 | `PartPanel` | `apps/web/src/components/PartPanel.vue` | The parts of a score at its right side: order, add, delete, properties; with `phrase`, only the tuning or the clefs of the one part | — | — |
 | `PasswordForm` | `apps/web/src/components/PasswordForm.vue` | Choosing a new password, typed twice, after the current one when asked for | `AppTextField` for any other single field | — |
 | `PhraseEditor` | `apps/web/src/components/PhraseEditor.vue` | Showing and editing a phrase's notes as a one-part score, with the whole editor of the score page (`NoteToolbar`, `PalettePanel`, `PropertiesPanel`, `DrumPads`); the page's own buttons, banners and side content go in its slots | The score view for a whole score | — |
@@ -47,6 +49,7 @@
 | `PropertiesPanel` | `apps/web/src/components/PropertiesPanel.vue` | What the selected note, beat and bar hold, each value changed there, at the right of a score; `phrase` leaves out what a phrase does not hold | `PalettePanel` to put a mark on many beats at once | — |
 | `ScoreCursor` | `apps/web/src/components/ScoreCursor.vue` | One's own cursor, and the note a click would write, inside the overlay `<svg>` over a drawn score | — | — |
 | `ScorePreview` | `apps/web/src/components/ScorePreview.vue` | The start of a score as a picture, filling the box it is given; what is in its slot shows until it is drawn, and when it cannot be | The score view for a score one reads | — |
+| `TogetherControls` | `apps/web/src/components/TogetherControls.vue` | Joining and leaving the playback shared with the others on a score, in the Read view | `PlayerControls` for play, pause and stop, also of the shared playback | — |
 | `TileButtons` | `apps/web/src/components/TileButtons.vue` | A group of small icon buttons in the palette or the properties, one stop of the Tab key | `<button class="btn">` for a button with a text; `NoteToolbar` has its own buttons | — |
 
 ## Conventions

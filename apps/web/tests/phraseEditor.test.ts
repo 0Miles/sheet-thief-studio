@@ -55,7 +55,7 @@ function fakeEngine(): ScoreEngine {
     onMarksTold: off,
     onFailed: off,
   };
-  const player = { state: "paused", position: { tick: 0 }, load: () => Promise.resolve(), loopOf: () => null, setLoop: () => {}, tickOf: () => 0, onState: off, onPosition: off, onFinished: off };
+  const player = { state: "paused", position: { tick: 0 }, heard: { tick: 0 }, load: () => Promise.resolve(), loopOf: () => null, setLoop: () => {}, setLatencyCorrection: () => {}, tickOf: () => 0, onState: off, onPosition: off, onHeard: off, onFinished: off };
   return { renderer, player, destroy: () => {} } as unknown as ScoreEngine;
 }
 vi.mock("@studio/score-render", async (original) => ({ ...(await original<object>()), createAlphaTabEngine: () => fakeEngine() }));
