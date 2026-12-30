@@ -20,6 +20,7 @@ import {
   changeBeatsOfMark,
   changeLengthTyped,
   changesMark,
+  chordAt,
   cursorOfMark,
   type Cursor,
   DEFAULT_KEY_SIG,
@@ -47,7 +48,9 @@ import {
   type LengthChange,
   lengthTo,
   LOCAL,
+  LYRIC_FIELDS,
   lyricAt,
+  type LyricField,
   makeTupletAt,
   type Mark,
   type MarkRefusal,
@@ -57,6 +60,7 @@ import {
   moveByLine,
   moveByNote,
   moveByStaff,
+  moveChords,
   moveNotesAt,
   moveNotesToVoice,
   moveNotesOnSelection,
@@ -102,9 +106,11 @@ import {
   startOfScore,
   strokeCycle,
   sungBeatFrom,
+  takesWords,
   techniqueToggle,
   textAt,
   tieNotes,
+  toggleDiagrams,
   toggleKeysAt,
   toggleNotesOfMark,
   toggleOnSelection,
@@ -146,12 +152,23 @@ export interface TextRequest {
 }
 
 /**
+ * The chord symbol of a beat (docs/spec/keymap.md, 6.3): the shell keeps a box beside it, filled
+ * with the name it has (empty for none), and hands the box's keys to `pressChord`.
+ */
+export interface ChordRequest {
+  cursor: Cursor;
+  name: string;
+}
+
+/**
  * Lyrics mode on a beat (docs/spec/keymap.md, 6.2): the shell keeps a box beside it, filled with
- * the syllable the beat holds (empty for none or a melisma), and hands the box's keys to
- * `pressLyric`.
+ * the syllable the beat holds in the verse sung (empty for none or a melisma), and hands the box's
+ * keys to `pressLyric`.
  */
 export interface LyricRequest {
   cursor: Cursor;
+  /** The verse. */
+  field: LyricField;
   lyric: string;
 }
 
@@ -221,6 +238,7 @@ export interface Desk {
   readOnly: boolean;
   hint(said: SessionHint): void;
   askText(request: TextRequest): void;
+  askChord(request: ChordRequest): void;
   askLyric(request: LyricRequest): void;
   /** Undo or redo this member's last step. */
   step(effect: "undo" | "redo"): PlacesOf<StepPlace> | null;
@@ -255,7 +273,7 @@ const sameEnd = (a: SelectionRange["from"], b: SelectionRange["from"]): boolean 
 /** What a member worked on at `cursor` where a step left them: the beat just written when that is the one, else what the cursor was on. */
 const workedOn = ({ cursor, typed }: StepPlace, on: Cursor): Cursor => (typed?.stays === false && samePlace(typed.written, on) ? typed.written : cursor);
 
-export function createCommands({ doc, lines, hidden, readOnly, hint, askText, askLyric, step, join }: Desk): Commands {
+export function createCommands({ doc, lines, hidden, readOnly, hint, askText, askChord, askLyric, step, join }: Desk): Commands {
   /** The fret typed last, and the drum piece entered last by key or button: what the mouse puts on a string, or on a line several pieces share. */
   let lastFret = 0;
   let lastPiece: DrumPieceName = "kick";
@@ -377,6 +395,22 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
         (selection) => changeBeatsOnSelection(doc, selection, at, beatChange),
         (cursor) => changeBeatAt(doc, cursor, beatChange),
       );
+    };
+
+    /** A change of the chord symbols there are (docs/spec/commands.md, 5.5); not done where there is none, or only on drums. */
+    const changeChords = <D>(beatChange: BeatChange<D>): Command => {
+      let found = false;
+      const { run } = changeBeats({
+        ...beatChange,
+        decide(seen) {
+          found = seen.some((beat) => beat.markings.chord !== undefined && takesWords(beat.kind));
+          return beatChange.decide(seen);
+        },
+      });
+      return change(() => {
+        const outcome = run();
+        return found ? outcome : stay;
+      });
     };
 
     /**
@@ -729,30 +763,50 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
         return result === null || typeof result === "string" ? stay : { cursor: landed(result), selection: null };
       });
 
+    /** Nothing to ask for here: drums have no chords and no lyrics (`takesWords`), and an empty second voice has no beat. */
+    const nothingToAsk: Command = { changes: false, leadsToChange: true, run: () => stay };
+
     /** Ask the shell for the text of a beat, which a box there then changes (one command, `setText`). */
-    const askForText: Command = {
-      changes: false,
-      leadsToChange: true,
-      run: () => ({ cursor: at, selection: selected, mark }),
-      after: () => {
-        const text = textAt(doc, target);
-        if (text !== null) askText({ cursor: target, text });
-      },
+    const askForText = (): Command => {
+      const text = textAt(doc, target);
+      if (text === null) return nothingToAsk;
+      return {
+        changes: false,
+        leadsToChange: true,
+        run: () => ({ cursor: at, selection: selected, mark }),
+        after: () => askText({ cursor: target, text }),
+      };
+    };
+
+    const worded = kind !== undefined && takesWords(kind);
+
+    /** Ask the shell for the chord symbol of a beat, in a box there (`pressChord`). */
+    const askForChord = (): Command => {
+      const chord = worded ? chordAt(doc, target) : null;
+      if (chord === null) return nothingToAsk;
+      return {
+        changes: false,
+        leadsToChange: true,
+        run: () => ({ cursor: at, selection: selected, mark }),
+        after: () => askChord({ cursor: target, name: chord?.name ?? "" }),
+      };
     };
 
     /**
      * Lyrics mode, from the beat worked on or the next sung one of its voice, where the cursor goes:
-     * typing words is not typing notes, so input mode ends. Nothing when the voice sings no more.
+     * typing words is not typing notes, so input mode ends. In the verse of the lyric selected, else
+     * the first. Nothing when the voice sings no more.
      */
     const askForLyric = (): Command => {
-      const sung = kind === "pitched" ? sungBeatFrom(doc, target, "here") : null;
-      if (sung === null) return { changes: false, leadsToChange: true, run: () => stay };
+      const sung = worded ? sungBeatFrom(doc, target, "here") : null;
+      if (sung === null) return nothingToAsk;
+      const field = LYRIC_FIELDS.find((verse) => verse === mark?.kind) ?? "lyric";
       const cursor = onNote(doc, sung);
       return {
         changes: false,
         leadsToChange: true,
         run: () => ({ cursor, selection: null, input: { mode: "normal" } }),
-        after: () => askLyric({ cursor, lyric: lyricAt(doc, cursor) ?? "" }),
+        after: () => askLyric({ cursor, field, lyric: lyricAt(doc, cursor, field) ?? "" }),
       };
     };
 
@@ -919,8 +973,14 @@ export function createCommands({ doc, lines, hidden, readOnly, hint, askText, as
         return changeBeats(slurToggle);
       case "grace":
         return changeBeats(graceToggle(action.grace));
+      case "chord":
+        return askForChord();
+      case "chordDiagrams":
+        return changeChords(toggleDiagrams());
+      case "moveChords":
+        return changeChords(moveChords(action.by));
       case "text":
-        return askForText;
+        return askForText();
       case "lyrics":
         return askForLyric();
       case "insertBarBefore":

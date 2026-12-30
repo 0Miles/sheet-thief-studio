@@ -63,6 +63,12 @@ export const EVERY_MARK: ScoreJSON = {
           ],
         },
         b8: { "0:0": quarters([{ ...on(7, { tie: true }), ...on(7, { tie: true }, 2) }, { hairpin: "decrescendo" }], [on(7, { vibrato: true })], [on(7, { tie: true })], [{}, { fermata: true }]) },
+        b10: {
+          "0:0": quarters(
+            [on(3), { chord: { name: "C", diagram: { frets: [0, 1, 0, 2, 3, -1], firstFret: 1 } }, lyric: "Twin-", lyric2: "When", lyric3: "Then", lyric4: "As" }],
+            [on(5), { lyric: "kle" }],
+          ),
+        },
       },
     },
     {
@@ -88,7 +94,7 @@ export const EVERY_MARK: ScoreJSON = {
       staves: [{ clef: "treble-8vb" }],
       content: {
         b0: {
-          "0:0": quarters([n(72, { staccato: true }), { lyric: "Hel-", slur: true, text: "one" }], [n(74), { lyric: "lo", slur: true }], [n(76, { tenuto: true }), { lyric: "", slur: true }], [n(77, { accent: true })]),
+          "0:0": quarters([n(72, { staccato: true }), { lyric: "Hel-", slur: true, text: "one" }], [n(74), { lyric: "lo", slur: true }], [n(76, { tenuto: true }), { lyric: "", slur: true }], [n(77, { accent: true }), { chord: { name: "Dm7/G" } }]),
           "0:1": quarters([n(60), { text: "two" }], [n(60)], [n(60)], [n(60)]),
         },
         b1: { "0:0": quarters([{}, { dynamic: "p" }], [{}], [n(72, { marcato: true })], [n(74, { staccato: true, accent: true }), { fermata: true }]) },

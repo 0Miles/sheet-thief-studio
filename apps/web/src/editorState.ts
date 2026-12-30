@@ -1,19 +1,27 @@
 // What a page shows of its editor session, and what its toolbar, panels and keys do with it
 // (docs/spec/views.md, 2.1 and 3.2), for the score's page and the phrase editor alike.
 import { type EditorAction, type EditorSession, type InputState, type Key, keyNameOf, type KeyPlatform, type LocalPresence, type PageEffect, pageEffectOf } from "@studio/score-editor";
-import { type Cursor, type KeySignature, type Mark, type PitchedClef, type RepeatChange, type ScoreJSON, staffAndVoiceOf, type TimeSignature } from "@studio/score-model";
+import { type Cursor, type KeySignature, type LyricField, type Mark, type PitchedClef, type RepeatChange, type ScoreJSON, staffAndVoiceOf, type TimeSignature } from "@studio/score-model";
 import { computed, nextTick, onScopeDispose, type Ref, ref, shallowRef } from "vue";
 
-import { selectedSummary } from "./selected";
+import { type BeatPlace, selectedSummary } from "./selected";
+import { strings } from "./strings";
+import { useWordDialogs } from "./wordDialogs";
 
 export interface EditorStateOptions {
   session: () => EditorSession | undefined;
   /** The score as drawn last. */
   score: Readonly<Ref<ScoreJSON | null>>;
   platform: KeyPlatform;
+  /** Tell the member something, above the score. */
+  tell: (notice: string) => void;
 }
 
-export function useEditorState({ session, score, platform }: EditorStateOptions) {
+/** What works on words that may not be there, or on notes to sing. */
+const { nothingThere } = strings.score;
+const worksOnWords = (effect: string): effect is keyof typeof nothingThere => Object.hasOwn(nothingThere, effect);
+
+export function useEditorState({ session, score, platform, tell }: EditorStateOptions) {
   /** The cursor and the selection as of the session's last word. */
   const presence = shallowRef<LocalPresence>({ cursor: null, selection: null });
   /** The mode, and what the next note gets. */
@@ -57,9 +65,16 @@ export function useEditorState({ session, score, platform }: EditorStateOptions)
     });
   }
 
-  /** What a button of the toolbar, a panel or the drum pads is for. */
+  /**
+   * What a button of the toolbar, a panel or the drum pads is for. One of the chords, the lyrics or
+   * the texts that found none to work on says so: nothing is seen to happen.
+   */
   function run(action: EditorAction): void {
-    session()?.run(action);
+    const before = score.value;
+    const done = session()?.run(action) === true;
+    if (!worksOnWords(action.effect)) return;
+    const asks = action.effect === "chord" || action.effect === "lyrics" || action.effect === "text";
+    if (!done || (!asks && score.value === before)) tell(nothingThere[action.effect]);
   }
 
   /** A key of the score: true when it is one of the session's. */
@@ -72,9 +87,22 @@ export function useEditorState({ session, score, platform }: EditorStateOptions)
     repeat: (change: RepeatChange) => void session()?.setRepeat(change),
     voltas: (passes: number[]) => void session()?.setVoltas(passes),
   };
+  /** The beat of a selection, wherever the cursor is; without one the target. */
+  function beatOf(place: BeatPlace | undefined): Cursor | null {
+    const at = session()?.target ?? null;
+    return at && (session()?.selection ? { ...at, ...place } : at);
+  }
+  /** The beat whose words the properties show: the one selected. */
+  const beatShown = () => beatOf(selected.value.beats?.place);
+  /** The beat the dialog of a chord is of: over several, the first with a chord, not the one the selection ends on. */
+  const beatOfChord = () => beatOf(selected.value.beats?.chordPlace);
+  /** The dialog of a chord and its diagram, and that of a whole text of lyrics. */
+  const wordDialogs = useWordDialogs({ session, score, beat: beatOfChord, tell });
+  const dialogEvents = { chordDialog: wordDialogs.openChord, lyricsDialog: wordDialogs.openLyrics };
   /** For `v-on` of PalettePanel.vue. */
   const paletteEvents = {
     ...barEvents,
+    ...dialogEvents,
     run,
     /** Of the staff the cursor is on. */
     clef(clef: PitchedClef): void {
@@ -82,14 +110,10 @@ export function useEditorState({ session, score, platform }: EditorStateOptions)
       if (at) session()?.setClef(at.partId, staffAndVoiceOf(at.voice)[0], clef);
     },
   };
-  /** The beat whose text and lyric the properties show: the one selected, wherever the cursor is, else the target. */
-  function beatShown(): Cursor | null {
-    const at = session()?.target ?? null;
-    return at && (session()?.selection ? { ...at, ...selected.value.beats?.place } : at);
-  }
   /** For `v-on` of PropertiesPanel.vue. */
   const propertiesEvents = {
     ...barEvents,
+    ...dialogEvents,
     run,
     tempo: (tempo: number | null) => void session()?.setTempo(tempo),
     section: (section: string | null) => void session()?.setSection(section),
@@ -98,13 +122,17 @@ export function useEditorState({ session, score, platform }: EditorStateOptions)
       const at = beatShown();
       if (at) session()?.setText(at, text);
     },
-    lyric(lyric: string | null): void {
+    chord(name: string): void {
       const at = beatShown();
-      if (at) session()?.setLyric(at, lyric);
+      if (at) session()?.nameChord(at, name);
+    },
+    lyric(lyric: string | null, field: LyricField): void {
+      const at = beatShown();
+      if (at) session()?.setLyric(at, lyric, field);
     },
   };
 
-  return { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents };
+  return { presence, target, mark, input, inputting, canUndo, canRedo, voice, selected, cursorKind, keyOf, follow, run, press, paletteEvents, propertiesEvents, wordDialogs };
 }
 
 /** The keys of the page's own that are letters or Space: typed in a panel or on a button they are its own. */
@@ -143,9 +171,12 @@ export function useToolFocus(run: (action: EditorAction) => void, focusScore: ()
     document.removeEventListener("keydown", typed, true);
   });
 
-  /** After what the press did, a menu that closes giving its button the keyboard among it. */
+  /** After what the press did, a menu that closes giving its button the keyboard among it. A box it opened over the score keeps the keyboard: left, it would close. */
   function afterTool(): void {
-    if (byPointer) void nextTick(focusScore);
+    if (!byPointer) return;
+    void nextTick(() => {
+      if (document.activeElement?.classList.contains("score-entry") !== true) focusScore();
+    });
   }
 
   function runTool(action: EditorAction): void {

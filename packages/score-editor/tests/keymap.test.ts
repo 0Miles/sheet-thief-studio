@@ -47,7 +47,7 @@ const MEANINGS: Record<TableContext, [string, Meaning][]> = {
     ...each("Shift+O S /", { effect: "articulation", articulation: "marcato" }, { effect: "slur" }, { effect: "grace", grace: "acciaccatura" }),
     ...each("Shift+, Shift+.", { effect: "hairpin", hairpin: "crescendo" }, { effect: "hairpin", hairpin: "decrescendo" }),
     ...each("Ctrl+D", { effect: "nextDynamic" }),
-    ...all("Ctrl+K Enter", { effect: "text" }),
+    ...each("Enter", { effect: "text" }),
     ...each("Ctrl+Z Ctrl+Y Ctrl+Shift+Z", { effect: "undo" }, { effect: "redo" }, { effect: "redo" }),
     ...each("Ctrl+C Ctrl+X Ctrl+V", "copy", "cut", "paste"),
     ...each("Space F7 F8 F9 F10 Shift+F8 F4", "playPause", "partsPanel", "properties", "palette", "mixer", "nextFlag", "phraseSidebar"),
@@ -60,6 +60,7 @@ const MEANINGS: Record<TableContext, [string, Meaning][]> = {
     ...each("+ - =", { effect: "accidental", accidental: "sharp" }, { effect: "accidental", accidental: "flat" }, { effect: "accidental", accidental: "natural" }),
     ...each("↑ ↓ Alt+Shift+↑ Alt+Shift+↓ Ctrl+↑ Ctrl+↓", { effect: "up" }, { effect: "down" }, { effect: "stepUp" }, { effect: "stepDown" }, { effect: "octaveUp" }, { effect: "octaveDown" }),
     ...each("J Shift+N", { effect: "respell" }, { effect: "articulation", articulation: "tenuto" }),
+    ...all("K Ctrl+K", { effect: "chord" }),
     ...all("Ctrl+L Shift+Enter", { effect: "lyrics" }),
   ],
   fretted: [
@@ -70,6 +71,8 @@ const MEANINGS: Record<TableContext, [string, Meaning][]> = {
     ...all("Alt+B Shift+B", { effect: "bend" }),
     ...each("Shift+X Shift+D Shift+Y Shift+L Shift+E", { effect: "dead" }, { effect: "slideOut" }, { effect: "vibrato" }, { effect: "letRing" }, { effect: "slideIn" }),
     ...each("Shift+P Shift+G Shift+N Shift+K Shift+U Shift+J", { effect: "palmMute" }, { effect: "ghost" }, { effect: "harmonic" }, { effect: "tap" }, { effect: "stroke" }, { effect: "slapPop" }),
+    ...all("K Ctrl+K", { effect: "chord" }),
+    ...all("Ctrl+L Shift+Enter", { effect: "lyrics" }),
   ],
   percussion: [
     ...each("1 2 3 4 5 6 7 0", ...DURATIONS, { effect: "rest" }),

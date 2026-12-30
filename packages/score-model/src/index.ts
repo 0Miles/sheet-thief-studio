@@ -3,6 +3,8 @@
 // The rest of build.ts is the model's own: how the commands put beats in a voice.
 export { jsonToDoc } from "./build";
 export * from "./changes";
+export * from "./chordNames";
+export * from "./chordShapes";
 export * from "./clipboard";
 export * from "./commands";
 // The rest of depth.ts is the model's own: how reading and the commands copy a value.
@@ -13,6 +15,7 @@ export * from "./drums";
 export * from "./excerpt";
 export * from "./flags";
 export { grouped, type Loose, tupletLengths } from "./grouping";
+export * from "./lyrics";
 export * from "./marks";
 export * from "./migrations";
 export * from "./navigation";

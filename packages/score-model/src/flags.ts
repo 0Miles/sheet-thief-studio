@@ -35,7 +35,7 @@ export interface InvalidContentFlag {
   /** The key of the beat in its voice: its position, unless that is what cannot be read. */
   at?: string;
   noteKey?: string;
-  /** What could not be read: "bar.timeSig", "part.kind", "voice", "beat", "beat.grace", "note"… */
+  /** What could not be read: "bar.timeSig", "part.kind", "voice", "beat", "beat.chord", "beat.grace", "note"… */
   what: string;
 }
 

@@ -100,6 +100,12 @@ export function useScorePlayback({ scroller, reserved, startTick, reading, hidde
     else if (box.y + box.height > element.scrollTop + element.clientHeight - REVEAL_MARGIN) scrollTo(box.y + box.height - element.clientHeight + REVEAL_MARGIN);
   }
 
+  /** A box to type in was opened there: it is brought on screen, and the page stays with it while playback goes on. */
+  function revealEntry(box: Rect): void {
+    stopFollowing();
+    reveal(box);
+  }
+
   /** Show where playback is: the bar in the toolbar, the place on the page, kept on screen while following. */
   function showPlayback(tick: number): void {
     if (engine === undefined || stopped.value) return;
@@ -199,5 +205,6 @@ export function useScorePlayback({ scroller, reserved, startTick, reading, hidde
     scrollTo,
     onScroll,
     reveal,
+    revealEntry,
   };
 }

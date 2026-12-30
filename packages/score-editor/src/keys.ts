@@ -3,7 +3,7 @@
 import type { PartKind } from "@studio/score-model";
 
 import type { EditorAction } from "./actions";
-import { KEY_BINDINGS, type KeyBinding, type KeyContext, type LyricEntryEffect, type NativeEffect, type PageEffect, type TextEntryEffect } from "./bindings";
+import { type ChordEntryEffect, KEY_BINDINGS, type KeyBinding, type KeyContext, type LyricEntryEffect, type NativeEffect, type PageEffect, type TextEntryEffect } from "./bindings";
 
 /** The keys of Windows and Linux (`"other"`), or of macOS and iPadOS (`"mac"`). */
 export type KeyPlatform = "mac" | "other";
@@ -240,7 +240,7 @@ function bindingsOn(platform: KeyPlatform): Map<string, KeyBinding[]> {
 
 /**
  * The binding a key runs on this platform, on a part of this kind (none: the part's kind cannot
- * be read), or in a text box of the score (`"textEntry"`), where the keys of the score are not.
+ * be read), or in a box of the score (`"textEntry"` and the others), where the keys of the score are not.
  * The modifiers must be exactly the binding's: one more held, and it is not that key (keymap.md,
  * 1.1). A key that goes to an input method is no binding's: Safari ends a composition with a
  * keydown whose `isComposing` is false and whose `keyCode` is 229.
@@ -248,7 +248,7 @@ function bindingsOn(platform: KeyPlatform): Map<string, KeyBinding[]> {
 export function matchKey(key: Key, platform: KeyPlatform, context: Exclude<KeyContext, "score"> | undefined): KeyBinding | undefined {
   if (key.isComposing === true || key.keyCode === 229 || withAltGr(key)) return undefined;
   const combo: KeyCombo = { code: key.code, ctrlKey: key.ctrlKey === true, altKey: key.altKey === true, shiftKey: key.shiftKey === true, metaKey: key.metaKey === true };
-  const inBox = context === "textEntry" || context === "lyricEntry";
+  const inBox = context === "textEntry" || context === "lyricEntry" || context === "chordEntry";
   return bindingsOn(platform)
     .get(comboName(combo, platform))
     ?.find((binding) => binding.context === context || (binding.context === "score" && !inBox));
@@ -274,7 +274,7 @@ export function textEntryEffectOf(key: Key, platform: KeyPlatform): TextEntryEff
 }
 
 /**
- * What a key does in the box of lyrics mode (keymap.md, 6.2): Space, `-` and Delete there, and
+ * What a key does in the box of lyrics mode (keymap.md, 6.2): Space, `-`, Delete, ↑ and ↓ there, and
  * Enter and Esc as in every text box (`textEntryEffectOf`); null for every other key, which is the
  * box's own. A key that goes to an input method is null too (`matchKey`): the Space with which a
  * word of Zhuyin is chosen saves no syllable.
@@ -282,4 +282,13 @@ export function textEntryEffectOf(key: Key, platform: KeyPlatform): TextEntryEff
 export function lyricEntryEffectOf(key: Key, platform: KeyPlatform): LyricEntryEffect | TextEntryEffect | null {
   const binding = matchKey(key, platform, "lyricEntry");
   return binding?.context === "lyricEntry" ? binding.entry : textEntryEffectOf(key, platform);
+}
+
+/**
+ * What a key does in the box of chord symbols (keymap.md, 6.3): Space and Shift+Space there, and
+ * Enter and Esc as in every text box; null for every other key, as in the box of lyrics mode.
+ */
+export function chordEntryEffectOf(key: Key, platform: KeyPlatform): ChordEntryEffect | TextEntryEffect | null {
+  const binding = matchKey(key, platform, "chordEntry");
+  return binding?.context === "chordEntry" ? binding.entry : textEntryEffectOf(key, platform);
 }

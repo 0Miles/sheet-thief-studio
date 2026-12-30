@@ -2,9 +2,9 @@
 // against (keymap.test.ts, rows.test.ts).
 import keymapDocument from "../../../docs/spec/keymap.md?raw";
 import differencesDocument from "../../../docs/spec/musescore-editing.md?raw";
-import type { KeyContext } from "../src/bindings";
+import type { EntryContext, KeyContext } from "../src/bindings";
 
-export type TableContext = Exclude<KeyContext, "textEntry" | "lyricEntry">;
+export type TableContext = Exclude<KeyContext, EntryContext>;
 
 /** A row of a table: its keys as written there, what they do, the remark, and the keys of a Mac. */
 export interface TableRow {

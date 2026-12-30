@@ -4,8 +4,9 @@
 // the page is read through `window.__studioTest` and the DOM only.
 import { blankFragment, PART_PRESETS } from "@studio/score-model";
 
+import { strings } from "../src/strings";
 import { ADMIN } from "./environment";
-import { allFull, beatsIn, createPhrase, cursorBox, loggedIn, middleOf, openPhrase, pageErrors, PHONE, press, ready, runName, scoreOf, written } from "./pages";
+import { allFull, beatsIn, createPhrase, cursorBox, loggedIn, middleOf, openPhrase, pageErrors, PHONE, press, ready, runName, scoreOf, wordsDrawn, written } from "./pages";
 import { expect, type Page, test } from "./test";
 
 const palette = (page: Page) => page.locator("[data-palette]");
@@ -90,5 +91,73 @@ test("on a phone a phrase has none of the tools", async ({ browser }) => {
   await openPhrase(page, await createPhrase(page, runName("手機看樂句工具"), blankFragment(PART_PRESETS.drums)));
   await expect(page.locator('main[data-view="read"]')).toBeVisible();
   for (const what of ["[data-note-toolbar]", "[data-palette]", "[data-properties]", "[data-drum-pads]", "[data-toggle-panel]", "[data-toggle-palette]", "[data-insert-bar]"]) await expect(page.locator(what), what).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a phrase of a guitar takes chords and lyrics as a score does: both boxes, by key and by button, a double click, and both dialogs", async ({ browser }) => {
+  const page = await loggedIn(browser, ADMIN);
+  const errors = pageErrors(page);
+  const id = await createPhrase(page, runName("樂句的和弦與歌詞"));
+  await openPhrase(page, id);
+  const scroller = page.locator("[data-scroller]");
+  await press(page, "3", "ArrowRight", "5", "ArrowRight", "7", "ArrowRight", "8", "Escape", "Home");
+  const words = async () => beatsIn(await scoreOf(page), 0, 0).map(({ chord, lyric, lyric2 }) => [chord?.name, lyric, lyric2]);
+
+  const chord = page.locator("[data-chord-entry]");
+  await press(page, "k");
+  await expect(chord).toBeFocused();
+  await page.keyboard.type("em");
+  await press(page, "Space");
+  await page.keyboard.type("A7");
+  await press(page, "Enter");
+  await expect(scroller).toBeFocused();
+  await press(page, "ArrowRight");
+  await tool(page, "chord").click();
+  await expect(chord).toBeFocused();
+  await page.keyboard.type("D");
+  await press(page, "Enter", "Home");
+  const lyric = page.locator("[data-lyric-entry]");
+  await tool(page, "lyrics").click();
+  await expect(lyric).toBeFocused();
+  await page.keyboard.type("oh");
+  await press(page, "ArrowDown");
+  await expect(lyric).toHaveAttribute("aria-label", strings.score.lyrics("lyric2"));
+  await page.keyboard.type("ah");
+  await press(page, "Enter");
+  await expect(scroller).toBeFocused();
+  expect(await words()).toEqual([["Em", "oh", "ah"], ["A7", undefined, undefined], ["D", undefined, undefined], [undefined, undefined, undefined]]);
+
+  const at = middleOf((await wordsDrawn(page, "A7").boundingBox())!);
+  await page.mouse.dblclick(at.x, at.y);
+  await expect(chord).toHaveValue("A7");
+  await press(page, "Escape", "Home");
+
+  await press(page, "F9");
+  await tile(page, "chordDialog").click();
+  const chords = page.getByRole("dialog", { name: strings.chordDialog.title });
+  await expect(chords.locator("[name=chord]")).toHaveValue("Em");
+  await chords.getByRole("button", { name: strings.chordDialog.save }).click();
+  await expect(chords).toBeHidden();
+  await expect(scroller).toBeFocused();
+  expect(beatsIn(await scoreOf(page), 0, 0)[0]!.chord).toEqual({ name: "Em", diagram: { frets: [0, 0, 0, 2, 2, 0], firstFret: 1 } });
+  await tile(page, "chordUp").click();
+  expect((await words())[0]![0]).toBe("Fm");
+  await tile(page, "chordDown").click();
+
+  await tile(page, "lyricsDialog").click();
+  const lyrics = page.getByRole("dialog", { name: strings.lyricsDialog.title });
+  await expect(lyrics.locator("textarea")).toBeFocused();
+  await page.keyboard.type("春夏秋冬");
+  await expect(lyrics).toContainText(strings.lyricsDialog.fits(4));
+  await lyrics.getByRole("button", { name: strings.lyricsDialog.spread }).click();
+  await expect(lyrics).toBeHidden();
+  await expect(scroller).toBeFocused();
+  const now = [["Em", "春", "ah"], ["A7", "夏", undefined], ["D", "秋", undefined], [undefined, "冬", undefined]];
+  expect(await words()).toEqual(now);
+
+  await expect(page.locator('[data-save="saved"]')).toBeVisible();
+  await page.reload();
+  await ready(page);
+  expect(await words()).toEqual(now);
   expect(errors).toEqual([]);
 });

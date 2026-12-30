@@ -350,16 +350,16 @@ const COMMON: Case[] = [
   },
   { keys: "Ctrl+D", does: "gives the beat a dynamic", run: ({ open }) => open("X/4").shows("Ctrl+D", "X/4{dynamic=pp} _/4 _/2 | ") },
   {
-    keys: "Ctrl+K Enter",
-    does: "ask for the text of the beat",
+    keys: "Enter",
+    does: "asks for the text of the beat",
     run({ open }) {
       const { session, type, at } = open("X/4 Y/4");
       const asked: string[] = [];
       session.onEditText(({ cursor, text }) => asked.push(`${cursor.at} ${text}`));
-      type("→ Ctrl+K");
-      session.setText(session.cursor!, "Am7");
+      type("→ Enter");
+      session.setText(session.cursor!, "rit.");
       type("Enter");
-      expect(asked).toEqual(["1/4 ", "1/4 Am7"]);
+      expect(asked).toEqual(["1/4 ", "1/4 rit."]);
       expect(at()).toBe("0:1/4");
     },
   },
@@ -432,6 +432,37 @@ const rests = (key: string): Case => ({
     expect(chord.mode()).toBe("normal 4");
   },
 });
+
+/** Chord symbols and lyrics, on a staff and on a TAB. */
+const WORDS: Case[] = [
+  {
+    keys: "K Ctrl+K",
+    does: "ask for the chord symbol of the beat",
+    run({ open }) {
+      const { session, type, at } = open("X/4 Y/4");
+      const asked: string[] = [];
+      session.onEditChord(({ cursor, name }) => asked.push(`${cursor.at} ${name}`));
+      type("→ K");
+      session.nameChord(session.cursor!, "am7");
+      type("Ctrl+K");
+      expect(asked).toEqual(["1/4 ", "1/4 Am7"]);
+      expect(at()).toBe("0:1/4");
+    },
+  },
+  {
+    keys: "Ctrl+L Shift+Enter",
+    does: "start lyrics mode on the beat",
+    run({ open }) {
+      for (const key of ["Ctrl+L", "Shift+Enter"]) {
+        const { session, type } = open("X/4 Y/4");
+        const asked: string[] = [];
+        session.onEditLyric(({ cursor, field, lyric }) => asked.push(`${cursor.at} ${field} ${lyric}`));
+        type(`→ ${key}`);
+        expect(asked).toEqual(["1/4 lyric "]);
+      }
+    },
+  },
+];
 
 /** The notes C5 to B5 or the like from the middle line, B4: what a letter writes there, the nearest of its name. */
 const NEAREST: Record<NoteLetter, string> = { A: "A4", B: "B4", C: "C5", D: "D5", E: "E5", F: "F4", G: "G4" };
@@ -524,19 +555,7 @@ const PITCHED: Case[] = [
     },
   },
   { keys: "Shift+N", does: "turns tenuto on and off", run: ({ open }) => open("X/4").shows("Shift+N", "X{tenuto}/4 _/4 _/2 | ") },
-  {
-    keys: "Ctrl+L Shift+Enter",
-    does: "start lyrics mode on the beat",
-    run({ open }) {
-      for (const key of ["Ctrl+L", "Shift+Enter"]) {
-        const { session, type } = open("X/4 Y/4");
-        const asked: string[] = [];
-        session.onEditLyric(({ cursor, lyric }) => asked.push(`${cursor.at} ${lyric}`));
-        type(`→ ${key}`);
-        expect(asked).toEqual(["1/4 "]);
-      }
-    },
-  },
+  ...WORDS,
 ];
 
 const TECHNIQUES: [keys: string, first: string][] = [
@@ -615,6 +634,7 @@ const FRETTED: Case[] = [
       shows("Shift+J", "X/4{pop} _/4 _/2 | ");
     },
   },
+  ...WORDS,
 ];
 
 const KIT: DrumPieceName[] = ["kick", "snare", "hiHatClosed", "hiHatOpen", "crash", "ride", "tomHigh", "tomFloor"];

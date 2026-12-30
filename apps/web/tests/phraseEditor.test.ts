@@ -8,6 +8,20 @@ import { createApp, h, nextTick } from "vue";
 
 import PhraseEditor from "../src/components/PhraseEditor.vue";
 import { PANELS_KEY } from "../src/editorPanels";
+import { strings } from "../src/strings";
+import { stubPopups } from "./popups";
+
+stubPopups();
+// Which jsdom has not.
+Object.assign(HTMLDialogElement.prototype, {
+  showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  },
+  close(this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  },
+});
 
 const BOX = { x: 10, y: 20, width: 12, height: 10 };
 /** What is under the pointer, as the tests set it. */
@@ -254,6 +268,56 @@ test("at the end of the phrase the box of lyrics stays on its beat, showing the 
   await press("Enter");
   expect(one("[data-lyric-entry]")).toBeNull();
   expect(lyric()).toContain("-");
+});
+
+test("each box opened with a press on the toolbar keeps the keyboard, and gives it back to the score", async () => {
+  const { one, press, scroller, changes } = await mounted(GUITAR);
+  for (const code of ["KeyN", "Digit3", "Escape"]) await press(code);
+  for (const [id, box] of [["chord", "[data-chord-entry]"], ["lyrics", "[data-lyric-entry]"], ["text", "[data-text-entry]"]] as const) {
+    const tool = one<HTMLButtonElement>(`[data-roving="${id}"]`)!;
+    tool.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    tool.click();
+    await nextTick();
+    await nextTick();
+    const opened = one<HTMLInputElement>(box);
+    expect(opened, id).not.toBeNull();
+    expect(document.activeElement, id).toBe(opened);
+    opened!.value = "am";
+    opened!.dispatchEvent(new Event("input", { bubbles: true }));
+    await press("Enter", {}, opened!);
+    expect([one(box), document.activeElement === scroller], id).toEqual([null, true]);
+  }
+  expect(Object.values(changes.at(-1)!.bars[0]!.voices).flat()[0]).toMatchObject({ chord: { name: "Am" }, lyric: "am", text: "am" });
+});
+
+test("the dialogs of a chord and of a whole text open from the palette, and put what they give on the phrase", async () => {
+  const { one, press, changes } = await mounted(GUITAR);
+  for (const code of ["KeyN", "Digit3", "Escape", "F9"]) await press(code);
+  const first = () => Object.values(changes.at(-1)!.bars[0]!.voices).flat()[0]!;
+  const dialog = () => document.querySelector<HTMLElement>("dialog[open]");
+  const open = async (tile: string) => {
+    one(`[data-tile="${tile}"]`)!.click();
+    await nextTick();
+    await nextTick();
+    return dialog()!;
+  };
+  const type = async (field: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+  };
+  const submit = async () => {
+    dialog()!.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await nextTick();
+    await nextTick();
+  };
+  await type((await open("chordDialog")).querySelector("input")!, "C");
+  await submit();
+  expect([first().chord?.name, dialog()]).toEqual(["C", null]);
+  await type((await open("lyricsDialog")).querySelector("textarea")!, "la lo");
+  await submit();
+  expect([first().lyric, dialog()]).toEqual(["la", null]);
+  expect(one("main")!.textContent).toContain(strings.score.lyricsLeft(1));
 });
 
 test("the properties and the palette open with their keys, focused, with what a phrase has only, and give the keyboard back", async () => {

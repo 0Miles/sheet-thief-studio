@@ -1,9 +1,10 @@
 // What a beat holds besides its notes and how long it lasts (docs/spec/commands.md, 5.4 and 5.5;
-// docs/spec/schema.md, section 6): dynamics, text, lyrics, slurs, hairpins… Each command is one
+// docs/spec/schema.md, section 6): dynamics, text, chords, lyrics, slurs, hairpins… Each command is one
 // transaction, one undo step, and writes only the fields it changes: of two members marking a beat
 // at once each keeps their own marking, and on one field the later wins.
 import * as Y from "yjs";
 
+import { chordTuning, movedChord, usualShape } from "./chordShapes";
 import type { Cursor, Selection } from "./cursor";
 import { drumLineOfKey } from "./drums";
 import { type BeatMarkings, storeRest } from "./overwrite";
@@ -12,19 +13,26 @@ import { readBeatFields } from "./read";
 import {
   type BeatDuration,
   beatFieldFits,
+  type ChordSymbolJSON,
+  chordSymbolSchema,
   DYNAMICS,
   type GraceJSON,
   type GraceType,
   type Hairpin,
+  type KeySignature,
   LOCAL,
+  type LyricField,
   MAX_BEAT_TEXT,
   MAX_LYRIC,
   type NoteJSON,
   type PartKind,
+  startLine,
   stringOfNoteKey,
+  takesWords,
   type VoiceAddress,
 } from "./schema";
 import { placedIn, selectedVoices } from "./selected";
+import { noteBefore } from "./ties";
 import { nextOf, writable } from "./values";
 import { type Drawn, isRest, notesAt, pitchOfKey, type Placed, readDrawn } from "./voices";
 
@@ -36,6 +44,10 @@ export interface SeenBeat {
   /** Its notes as read. */
   notes: Readonly<Record<string, NoteJSON>>;
   markings: BeatMarkings;
+  /** The key in force in its bar. */
+  keySig: KeySignature;
+  /** What the chord diagrams of its part are for (`chordTuning`). */
+  chordTuning: readonly number[];
   /**
    * Whether a slur can go on from it: at the cursor, it and what is drawn after it have notes; in a
    * selection, a note is at it or before it and another after it, among what is selected of its voice.
@@ -72,11 +84,21 @@ export interface BeatChange<D> {
 }
 
 /** How a `BeatChange` sees what is drawn at a slot. */
-function seenBeat(placed: Placed, joined: boolean): SeenBeat {
+function seenBeat(drawn: Drawn, placed: Placed, joined: boolean): SeenBeat {
   const { bar, slot } = placed;
-  const { value, dots, tuplet, ...markings } = readBeatFields(bar.reader.kind, bar.reader.strings, slot.beat) ?? slot.duration;
+  const { kind } = bar.reader;
+  const { value, dots, tuplet, ...markings } = readBeatFields(kind, bar.reader.strings, slot.beat) ?? slot.duration;
   const notes = Object.fromEntries(notesAt(placed).map(({ key, seen }) => [key, seen]));
-  return { kind: bar.reader.kind, duration: tuplet === undefined ? { value, dots } : { value, dots, tuplet }, rest: isRest(placed), notes, markings, joined };
+  return {
+    kind,
+    duration: tuplet === undefined ? { value, dots } : { value, dots, tuplet },
+    rest: isRest(placed),
+    notes,
+    markings,
+    keySig: drawn.keySig(bar.barId),
+    chordTuning: chordTuning(bar.reader),
+    joined,
+  };
 }
 
 /**
@@ -84,10 +106,10 @@ function seenBeat(placed: Placed, joined: boolean): SeenBeat {
  * deeper than a value may (#102: every write or none). A write that sets a field the kind of its part
  * has not is left out. A marking put on a rest nobody wrote stores the rest first.
  */
-function writeBeats<D>(doc: Y.Doc, beats: readonly { placed: Placed; joined: boolean }[], change: BeatChange<D>): void {
+function writeBeats<D>(doc: Y.Doc, drawn: Drawn, beats: readonly { placed: Placed; joined: boolean }[], change: BeatChange<D>): void {
   const seen = beats
     .filter(({ placed }) => change.field === undefined || beatFieldFits(change.field, placed.bar.reader.kind))
-    .map(({ placed, joined }) => ({ placed, read: seenBeat(placed, joined) }));
+    .map(({ placed, joined }) => ({ placed, read: seenBeat(drawn, placed, joined) }));
   if (seen.length === 0) return;
   const decided = change.decide(seen.map(({ read }) => read));
   const writes: { placed: Placed; set: [string, unknown][] }[] = [];
@@ -121,7 +143,7 @@ export function changeBeatAt<D>(doc: Y.Doc, cursor: Cursor, change: BeatChange<D
   const placed = drawnAt(drawn, cursor);
   if (placed === undefined) return cursor;
   const after = drawn.after(placed.bar, placed.slot.at);
-  writeBeats(doc, [{ placed, joined: !isRest(placed) && after !== undefined && !isRest(after) }], change);
+  writeBeats(doc, drawn, [{ placed, joined: !isRest(placed) && after !== undefined && !isRest(after) }], change);
   return cursor;
 }
 
@@ -130,6 +152,7 @@ export function changeBeatsAt<D>(doc: Y.Doc, places: readonly (VoiceAddress & { 
   const drawn = readDrawn(doc);
   writeBeats(
     doc,
+    drawn,
     places.flatMap((place) => drawn.at(place) ?? []).map((placed) => ({ placed, joined: true })),
     change,
   );
@@ -141,7 +164,8 @@ export function changeBeatsAt<D>(doc: Y.Doc, places: readonly (VoiceAddress & { 
  * (`overRests`), or when nothing else is there. The cursor stays.
  */
 export function changeBeatsOnSelection<D>(doc: Y.Doc, selection: Selection, cursor: Cursor, change: BeatChange<D>): Cursor {
-  const voices = selectedVoices(doc, readDrawn(doc), selection).map((voice) => {
+  const drawn = readDrawn(doc);
+  const voices = selectedVoices(doc, drawn, selection).map((voice) => {
     const placed = placedIn(voice);
     const notes = placed.flatMap((each, index) => (isRest(each) ? [] : [index]));
     const [first = Infinity] = notes;
@@ -151,12 +175,12 @@ export function changeBeatsOnSelection<D>(doc: Y.Doc, selection: Selection, curs
   if (change.fromStart) {
     const firsts = (of: (placed: Placed) => boolean) => voices.flatMap((beats) => beats.filter(({ placed }) => of(placed)).slice(0, 1));
     const starts = [(placed: Placed) => !isRest(placed), (placed: Placed) => placed.slot.beat !== undefined, () => true].map(firsts);
-    writeBeats(doc, starts.find((found) => found.length > 0) ?? [], change);
+    writeBeats(doc, drawn, starts.find((found) => found.length > 0) ?? [], change);
     return cursor;
   }
   const beats = voices.flat();
   const stored = beats.filter(({ placed }) => placed.slot.beat !== undefined);
-  writeBeats(doc, change.overRests || stored.length === 0 ? beats : stored, change);
+  writeBeats(doc, drawn, change.overRests || stored.length === 0 ? beats : stored, change);
   return cursor;
 }
 
@@ -276,7 +300,7 @@ function beatText(text: string): BeatChange<void> {
 }
 
 /**
- * Put a text over the beat of the cursor (a chord name, say: never read nor transposed), one
+ * Put a text over the beat of the cursor (never read nor transposed: a chord is `setChord`'s), one
  * command; an empty text takes it away. False, and nothing set, for a text longer than
  * `MAX_BEAT_TEXT` (docs/spec/schema.md, section 13).
  */
@@ -288,40 +312,180 @@ export function setText(doc: Y.Doc, cursor: Cursor, text: string): boolean {
 
 /** The text over the beat of the cursor, empty for none; null where nothing is drawn. */
 export function textAt(doc: Y.Doc, cursor: Cursor): string | null {
-  return markingAt(doc, cursor, "text");
+  const markings = markingsAt(doc, cursor);
+  return markings && (markings.text ?? "");
 }
 
-/** A text marking of the beat of the cursor, empty for none; null where nothing is drawn. */
-function markingAt(doc: Y.Doc, cursor: Cursor, field: "text" | "lyric"): string | null {
+/** The markings of the beat of the cursor; null where nothing is drawn. */
+function markingsAt(doc: Y.Doc, cursor: Cursor): BeatMarkings | null {
+  const drawn = readDrawn(doc);
+  const placed = drawnAt(drawn, cursor);
+  return placed === undefined ? null : seenBeat(drawn, placed, false).markings;
+}
+
+/** Whether two chord symbols are one and the same, name and diagram. */
+function sameChord(a: ChordSymbolJSON | undefined, b: ChordSymbolJSON | undefined): boolean {
+  const written = (chord: ChordSymbolJSON | undefined) => chord && [chord.name, chord.diagram && [chord.diagram.frets, chord.diagram.firstFret, chord.diagram.barres ?? []]];
+  return JSON.stringify(written(a)) === JSON.stringify(written(b));
+}
+
+/**
+ * Put a chord symbol over the beat of the cursor (docs/spec/commands.md, 5.5), one command, whole:
+ * its name as given (`normalChordName` and `renamedChord` make it from what is typed) and its
+ * diagram; null takes it away. False, and nothing written, for one the document cannot hold
+ * (docs/spec/schema.md, 6.1), on drums, and where nothing is drawn. The same again writes nothing.
+ */
+export function setChord(doc: Y.Doc, cursor: Cursor, chord: ChordSymbolJSON | null): boolean {
+  const read = chord === null ? null : chordSymbolSchema.safeParse(chord).data;
   const placed = drawnAt(readDrawn(doc), cursor);
-  return placed === undefined ? null : (seenBeat(placed, false).markings[field] ?? "");
+  if (read === undefined || placed === undefined || !takesWords(placed.bar.reader.kind)) return false;
+  changeBeatAt<void>(doc, cursor, {
+    field: "chord",
+    decide: () => undefined,
+    turn: ({ markings }) => (sameChord(markings.chord, read ?? undefined) ? null : { set: { chord: read } }),
+  });
+  return true;
 }
 
-/** The syllable on a beat (docs/spec/commands.md, 5.5): this one, the empty one of a melisma, or none (null). */
-function beatLyric(lyric: string | null): BeatChange<void> {
+/** The chord symbol over the beat of the cursor, undefined for none; null where nothing is drawn. */
+export function chordAt(doc: Y.Doc, cursor: Cursor): ChordSymbolJSON | null | undefined {
+  const markings = markingsAt(doc, cursor);
+  return markings && markings.chord;
+}
+
+/** Every chord symbol a semitone up (1) or down (−1), in the key of its bar, its diagram with it (`movedChord`); a name that is not understood stays. */
+export function moveChords(by: 1 | -1): BeatChange<void> {
   return {
-    field: "lyric",
+    field: "chord",
     decide: () => undefined,
-    turn: ({ markings }) => ((markings.lyric ?? null) === lyric ? null : { set: { lyric } }),
+    turn({ kind, markings: { chord }, keySig, chordTuning: tuning }) {
+      if (chord === undefined || !takesWords(kind)) return null;
+      const moved = movedChord(chord, by, keySig, tuning);
+      return sameChord(moved, chord) ? null : { set: { chord: moved } };
+    },
+  };
+}
+
+/** The chord of a beat as `toggleDiagrams` sees it: undefined when it can have no diagram, neither one of its own that is shown nor one for its name. */
+function shownChord({ kind, markings: { chord }, chordTuning: tuning }: SeenBeat): { chord: ChordSymbolJSON; shown: boolean } | undefined {
+  if (chord === undefined || !takesWords(kind)) return undefined;
+  const shown = chord.diagram?.frets.length === tuning.length;
+  return shown || usualShape(chord.name, tuning) !== undefined ? { chord, shown } : undefined;
+}
+
+/**
+ * The diagram off every chord symbol, or, when one is without, the most usual one of its name on
+ * each that is (`usualShape`). One whose name has none on its part's strings is left as it is, and
+ * does not count. A diagram that is not shown, for other strings, is none.
+ */
+export function toggleDiagrams(): BeatChange<boolean> {
+  return {
+    field: "chord",
+    decide: (seen) => seen.some((beat) => shownChord(beat)?.shown === false),
+    turn(beat, on) {
+      const found = shownChord(beat);
+      if (found === undefined || found.shown === on) return null;
+      const diagram = on ? usualShape(found.chord.name, beat.chordTuning) : undefined;
+      return { set: { chord: { name: found.chord.name, ...(diagram && { diagram }) } } };
+    },
   };
 }
 
 /**
- * Put a syllable on the beat of the cursor, one command (lyrics mode, docs/spec/keymap.md, 6.2):
- * as typed, a `-` at its end too (the word goes on); an empty one is a melisma, the syllable before
- * held on; null takes the lyric away. False, and nothing set, for one longer than `MAX_LYRIC`
- * (docs/spec/schema.md, section 13). Only a pitched part's beats hold a lyric: nothing is written
- * on another's. The same syllable again writes nothing.
+ * Put a syllable on the beat of the cursor, in a verse, one command (lyrics mode,
+ * docs/spec/keymap.md, 6.2): as typed, a `-` at its end too (the word goes on); an empty one is a
+ * melisma, the syllable before held on; null takes the lyric away. False, and nothing set, for one
+ * longer than `MAX_LYRIC` (docs/spec/schema.md, section 13), and on drums, which are not sung. The
+ * same syllable again writes nothing.
  */
-export function setLyric(doc: Y.Doc, cursor: Cursor, lyric: string | null): boolean {
-  if (lyric !== null && lyric.length > MAX_LYRIC) return false;
-  changeBeatAt(doc, cursor, beatLyric(lyric));
+export function setLyric(doc: Y.Doc, cursor: Cursor, lyric: string | null, field: LyricField = "lyric"): boolean {
+  const kind = readDrawn(doc).at(cursor)?.bar.reader.kind;
+  if ((lyric !== null && lyric.length > MAX_LYRIC) || (kind !== undefined && !takesWords(kind))) return false;
+  changeBeatAt<void>(doc, cursor, {
+    field,
+    decide: () => undefined,
+    turn: ({ markings }) => ((markings[field] ?? null) === lyric ? null : { set: { [field]: lyric } }),
+  });
   return true;
 }
 
-/** The syllable on the beat of the cursor, empty for none or a melisma; null where nothing is drawn. */
-export function lyricAt(doc: Y.Doc, cursor: Cursor): string | null {
-  return markingAt(doc, cursor, "lyric");
+/** The syllable of a verse on the beat of the cursor, empty for none or a melisma; null where nothing is drawn. */
+export function lyricAt(doc: Y.Doc, cursor: Cursor, field: LyricField = "lyric"): string | null {
+  const markings = markingsAt(doc, cursor);
+  return markings && (markings[field] ?? "");
+}
+
+/**
+ * The beats a text is spread over, in order: those of the cursor's voice from the cursor on, or
+ * those a selection has of the voice it started in. Only where a note begins: a rest is not sung,
+ * and a beat with only notes tied on from before holds the syllable before, but for the cursor's own
+ * when the member writes on it (`onTied`: the box of lyrics mode is there). None on drums.
+ */
+function sungBeats(doc: Y.Doc, drawn: Drawn, from: Cursor | Selection, onTied: boolean): Placed[] {
+  let placed: Placed[];
+  if ("kind" in from) {
+    placed = selectedVoices(doc, drawn, from)
+      .filter(({ partId, voice }) => partId === from.anchorPartId && voice === from.anchorVoice)
+      .flatMap(placedIn);
+  } else {
+    const own = drawn.barIds.indexOf(from.barId);
+    const start = positionOf(from.at) ?? 0;
+    placed = (own < 0 ? [] : drawn.barIds.slice(own)).flatMap((barId) => {
+      const bar = drawn.bar({ ...from, barId });
+      if (bar === undefined) return [];
+      return drawn
+        .slots(bar)
+        .filter((slot) => barId !== from.barId || slot.at >= start)
+        .map((slot) => ({ bar, slot }));
+    });
+  }
+  const isOwn = ({ bar, slot }: Placed) => !("kind" in from) && bar.barId === from.barId && slot.at === positionOf(from.at);
+  const isStruck = (each: Placed) => notesAt(each).some((note) => noteBefore(drawn, note) === undefined);
+  return placed.filter((each) => takesWords(each.bar.reader.kind) && !isRest(each) && ((onTied && isOwn(each)) || isStruck(each)));
+}
+
+/** How many syllables `spreadLyrics` has beats for from here. */
+export function countSung(doc: Y.Doc, from: Cursor | Selection, onTied = false): number {
+  return sungBeats(doc, readDrawn(doc), from, onTied).length;
+}
+
+/** The first of the beats `spreadLyrics` goes over from here; null when there is none. */
+export function firstSung(doc: Y.Doc, from: Cursor | Selection): Cursor | null {
+  return placeOf(sungBeats(doc, readDrawn(doc), from, false)[0], from);
+}
+
+/** A beat of `sungBeats` as a cursor. */
+function placeOf(placed: Placed | undefined, from: Cursor | Selection): Cursor | null {
+  if (placed === undefined) return null;
+  const { bar, slot } = placed;
+  return { partId: bar.partId, barId: bar.barId, voice: bar.voice, at: positionKey(slot.at), line: "kind" in from ? startLine(bar.reader.kind) : from.line };
+}
+
+/**
+ * Put syllables (`splitLyrics`) one by one on the beats sung from here (`sungBeats`), in a verse,
+ * one command: each in the place of the one there, the beats after the last left as they are. Tells
+ * how many found a beat, how many are left over, the last beat written, and the next one to go on
+ * at; null when there is none. Nothing is written when one is longer than `MAX_LYRIC`. With `onTied`
+ * the first goes on the cursor's own beat, though it only holds on what is tied to it.
+ */
+export function spreadLyrics(doc: Y.Doc, from: Cursor | Selection, syllables: readonly string[], field: LyricField = "lyric", onTied = false): { written: number; left: number; last: Cursor | null; next: Cursor | null } {
+  const drawn = readDrawn(doc);
+  const sung = sungBeats(doc, drawn, from, onTied);
+  const written = syllables.some((syllable) => syllable.length > MAX_LYRIC) ? 0 : Math.min(sung.length, syllables.length);
+  writeBeats<Map<SeenBeat, string>>(
+    doc,
+    drawn,
+    sung.slice(0, written).map((placed) => ({ placed, joined: false })),
+    {
+      field,
+      decide: (seen) => new Map(seen.map((beat, index) => [beat, syllables[index]!])),
+      turn(beat, decided) {
+        const syllable = decided.get(beat)!;
+        return beat.markings[field] === syllable ? null : { set: { [field]: syllable } };
+      },
+    },
+  );
+  return { written, left: syllables.length - written, last: placeOf(sung[written - 1], from), next: placeOf(sung[written], from) };
 }
 
 /**

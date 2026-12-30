@@ -38,13 +38,16 @@
       <direction placement="above"><direction-type><rehearsal>Verse</rehearsal></direction-type></direction>
       <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>100</per-minute></metronome></direction-type><sound tempo="100"/></direction>
       <direction placement="below"><direction-type><dynamics><mp/></dynamics></direction-type></direction>
+      <harmony><root><root-step>G</root-step></root><kind>major</kind><bass><bass-step>B</bass-step></bass></harmony>
       <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
-        <lyric number="1"><syllabic>begin</syllabic><text>Hel</text></lyric></note>
+        <lyric number="1"><syllabic>begin</syllabic><text>Hel</text></lyric>
+        <lyric number="2"><syllabic>single</syllabic><text>Good</text></lyric></note>
       <note><pitch><step>A</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
         <lyric number="1"><syllabic>end</syllabic><text>lo</text></lyric></note>
       <note><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><accidental>flat</accidental>
         <notations><articulations><staccato/></articulations></notations>
-        <lyric number="1"><syllabic>single</syllabic><text>world</text></lyric></note>
+        <lyric number="1"><syllabic>single</syllabic><text>world</text></lyric>
+        <lyric number="2"><syllabic>single</syllabic><text>bye</text></lyric></note>
       <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
         <notations><articulations><accent/></articulations></notations></note>
     </measure>
@@ -99,6 +102,8 @@
           <staff-tuning line="6"><tuning-step>E</tuning-step><tuning-octave>4</tuning-octave></staff-tuning>
         </staff-details>
       </attributes>
+      <harmony><root><root-step>A</root-step></root><kind text="m7">minor-seventh</kind>
+        <frame><frame-strings>6</frame-strings><frame-frets>4</frame-frets><frame-note><string>5</string><fret>0</fret></frame-note><frame-note><string>4</string><fret>2</fret></frame-note><frame-note><string>3</string><fret>0</fret></frame-note><frame-note><string>2</string><fret>1</fret></frame-note><frame-note><string>1</string><fret>0</fret></frame-note></frame></harmony>
       <note><pitch><step>A</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
         <notations><technical><string>3</string><fret>2</fret><hammer-on type="start">H</hammer-on></technical></notations></note>
       <note><pitch><step>B</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>

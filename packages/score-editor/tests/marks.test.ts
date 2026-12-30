@@ -3,7 +3,7 @@
 import { type Mark, type MarkKind, readMarks } from "@studio/score-model";
 import { expect, test } from "vitest";
 
-import type { EditorAction } from "../src/index";
+import type { EditorAction, EditorSession } from "../src/index";
 import { another, changesOf, type Instrument, member, type Member, type MemberOptions, undoEach } from "./support";
 
 /** A member in a score where the keys `before` were pressed, and the mark of a kind there, selected as a click on it does. */
@@ -68,8 +68,8 @@ test("one that is not there is not selected, and nothing changes", () => {
   type("Esc");
 });
 
-/** Marks on the first of two notes, or over both: the keys that put one there, or the action. */
-const MARKS: [kind: MarkKind, instrument: Instrument, put: string | EditorAction, at?: string][] = [
+/** Marks on the first of two notes, or over both: the keys that put one there, the action, or what a box saves. */
+const MARKS: [kind: MarkKind, instrument: Instrument, put: string | EditorAction | ((session: EditorSession) => boolean), at?: string][] = [
   ["dynamic", "pitched", "Ctrl+D"],
   ["slur", "pitched", "Shift+→ S"],
   ["hairpin", "pitched", "Shift+→ Shift+,"],
@@ -86,15 +86,22 @@ const MARKS: [kind: MarkKind, instrument: Instrument, put: string | EditorAction
   ["palmMute", "fretted", "Shift+P"],
   ["harmonic", "fretted", "Shift+N"],
   ["tap", "fretted", "Shift+K"],
+  ["text", "percussion", (session) => session.setText(session.cursor!, "fill")],
+  ["chord", "fretted", (session) => session.setChord(session.cursor!, { name: "Am", diagram: { frets: [0, 1, 2, 2, 0, -1], firstFret: 1 } })],
+  ["lyric", "fretted", (session) => session.setLyric(session.cursor!, "la")],
+  ["lyric2", "pitched", (session) => session.setLyric(session.cursor!, "la", "lyric2")],
+  ["lyric3", "pitched", (session) => session.setLyric(session.cursor!, "la", "lyric3")],
+  ["lyric4", "pitched", (session) => session.setLyric(session.cursor!, "la", "lyric4")],
 ];
 
 test.each(MARKS)("Delete and Backspace take a %s away on a %s part, in one step, and leave the notes; undone, it is selected again", (kind, instrument, put) => {
   for (const key of ["Delete", "Backspace"]) {
-    const mine = member({ parts: [instrument], given: instrument === "fretted" ? "s1=5/4 s1=7/4" : "C5/4 D5/4" });
+    const mine = member({ parts: [instrument], given: { fretted: "s1=5/4 s1=7/4", percussion: "snare/4 kick/4", pitched: "C5/4 D5/4", grand: "C5/4 D5/4" }[instrument] });
     const { doc, session, shown, type } = mine;
     const { select, selectedMark } = selecting(mine);
     const plain = shown();
     if (typeof put === "string") type(put);
+    else if (typeof put === "function") put(session);
     else session.run(put);
     const marked = shown();
     expect(marked).not.toBe(plain);

@@ -43,13 +43,14 @@
 | pitched 音符 | `n<實際音高>`；`accidentalMode` 是強制升、降、重升、重降或本位時寫入 `spell`（#69 加上本位，見 2.2），其他情況不寫（投影時依調號決定，[`schema.md`](schema.md) 8.1） |
 | 技巧欄位、fermata、漸強漸弱、圓滑線、裝飾音 | [`schema.md`](schema.md) 第 8 節投影對照的反向；支援範圍以外的列入報告（2.2） |
 | 拍點的起點 | `at`：前面拍點的長度加起來。檔案裡什麼都沒有的時間不留拍點；和補上的休止完全相同的休止不寫（2.2） |
-| `beat.lyrics[0]` | `lyric`（截到 32 字元）；第二行以後列入報告 |
+| `beat.lyrics` | 前四行是 `lyric`、`lyric2`、`lyric3`、`lyric4`（各截到 32 字元）；第五行以後列入報告（補充，和弦與歌詞；2.2） |
+| `beat.chord` | `chord`（補充，和弦與歌詞；2.2） |
 | `beat.text` | `text`（截到 64 字元） |
 | `beat.dynamics` | `dynamic`：ppp → `pp`、fff → `ff`，其他照名稱（補充） |
 | 聲線 | 每個譜表取前 2 條聲線；更多的列入報告 |
 
 - **補充**：bend 轉成最接近的支援形式：依 `bendType` 對應 `bend`、`bendRelease`、`preBend`、`preBendRelease`（`Custom`、`Hold`、`Release`、`PrebendBend` 取最接近的一種並列入報告），半音數取 bend points 的最大值換算後四捨五入，夾在 1–4。
-- 列入報告的「不做」項目（[`schema.md`](schema.md) 第 3、8 節）：D.S.、D.C.、Coda、Fine 等跳躍，小節中途變速或變拍，swing feel，速度文字，搖桿、tremolo picking、trill、自由推弦曲線、指法、flam、roll、choke，cue 音符、踏板、ottava、跨譜表連桿、和弦指法圖、斜線節奏譜，移調樂器。
+- 列入報告的「不做」項目（[`schema.md`](schema.md) 第 3、8 節）：D.S.、D.C.、Coda、Fine 等跳躍，小節中途變速或變拍，swing feel，速度文字，搖桿、tremolo picking、trill、自由推弦曲線、指法、flam、roll、choke，cue 音符、踏板、ottava、跨譜表連桿、斜線節奏譜，移調樂器。
 - 多小節休止在 alphaTab 的模型裡本來就是一個個小節，照常匯入。
 
 ### 2.2 實作（#69）
@@ -77,12 +78,23 @@
 - **圓滑線**：從一個拍點的音連到同一條聲線後面拍點的音時，路上的每個拍點（最後一個除外）寫 `slur`。連到另一條聲線、從裝飾音連到自己的拍點、或和另一條首尾相接而會併成一條的，列入報告（`slur`）。
 - **漸強漸弱**：寫在它蓋到的每個拍點上；只有落在沒有拍點的時間時列入報告（`crescendo`）。
 - **fermata**：依小節內的時間讀，每個譜表在那個時間開始的一個音寫 `fermata`；沒有音時寫在一個休止上，優先選沒有連結線、圓滑線、hammer-on／pull-off 或滑音越過的，其次選最長的，因為寫下的休止會切斷越過它的線（弱起小節裡補上的休止不會），也決定弱起小節的長度；那個時間沒有拍點開始時列入報告（`fermata`）。長、短等其他種類讀成一般的 fermata，並列入報告（`technique`）。
-- **MusicXML 的時間**：alphaTab 1.9 不理會小節裡第一個音之前的 `<backup>`，也不替 cue 音符留時間。`importScore` 讓 alphaTab 讀改寫過的文字（`placedFromStart`），讓後面的音站在對的位置（`.mxl` 也是）；cue 音符本身不讀，列入報告（`cue`）。
+- **MusicXML 的時間**：alphaTab 1.9 不理會小節裡第一個音之前的 `<backup>`，也不替 cue 音符留時間。`importScore` 讓 alphaTab 讀改寫過的文字（`preparedXml`），讓後面的音站在對的位置（`.mxl` 也是）；cue 音符本身不讀，列入報告（`cue`）。
 - **音符**：dead note 的格號是 0 時不寫 `fret`（和介面在空弦上做出的 dead note 相同，投影也一樣用 0）；`beat.tap` 寫在拍點每個音符上；重音的 `Normal`、`Heavy`、`Tenuto` 讀成 `accent`、`marcato`、`tenuto`；鼓沒有的（例如 tenuto）列入報告（`technique`）。
 - **鼓**：音符的 `percussionArticulation` 是 track 的 `percussionArticulations` 的索引（索引超出時才是 articulation id）；鍵是那個 articulation 的 `id`。連結線照讀。
 - **段落**：`section.text` 是空的時取 `section.marker`（MusicXML 的 rehearsal 在那裡）。
 - **標題與 artist**：alphaTab 讀 MusicXML 時把空白換成不換行空白（`_sanitizeDisplay`），匯入換回一般空白。
-- **歌詞**：MusicXML 的 `syllabic` 不在 alphaTab 的模型裡，所以從 MusicXML 讀到的音節不帶結尾的 `-`；Guitar Pro 的歌詞照原樣保留。
+- **補充**（和弦與歌詞）：**歌詞**，pitched 與 fretted、每條聲線都讀，四段；鼓的歌詞（`lyricOnUnpitched`）與第五段起（`lyricLines`）列入報告。裝飾音的歌詞併到它的拍點。Guitar Pro 3 到 5 的歌詞是整個聲部一段文字，一個拍點一個音節；那裡的裝飾音是音符的效果、不是拍點，不佔音節（alphaTab 1.9 會給它一個，後面的全部提早一拍，所以讀檔時跳過它）。
+  - 檔案裡空的一行可能只是那一段在這裡沒有字，所以只有整個拍點每一行都空、而且檔案寫了歌詞時，才讀成延長（`""`），寫在整個聲部裡有字的那幾段；其他空的行不寫。
+  - MusicXML（`musicXmlWords.ts`，在 alphaTab 讀之前改寫文字）：`syllabic` 是 `begin` 或 `middle` 的音節結尾加 `-`；`number` 是數字時就是第幾段，不管哪一段先出現（alphaTab 照出現的順序），是名稱時照出現的順序排進空的段；一個音上以 `<elision>` 相連的兩個音節是一個（沒寫連接的字時用 `‿`）；只有 `<extend>` 的是空的音節。
+- **補充**（和弦與歌詞）：**和弦名稱**（`fileChords.ts` 的 `usualChordName`）寫成這裡的寫法（[`schema.md`](schema.md) 6.1）：升降記號改成 `#`、`b`；`△` → `maj7`、`ø` → `m7b5`、`°` 與 `○` → `dim`、`7M` → `maj7`、小三和弦加大七是 `m(maj7)`；`major`、`minor` 等整個字、全形字、中間的空白也整理。只在改寫後是同一個和弦、或原本讀不懂而改寫後讀得懂時才改；讀不懂的（`N.C.`、`Riff A`）照原樣，換行與連續空白併成一個空白。超過 32 字元時截斷並列入報告（`chordTruncated`）。
+- **補充**（和弦與歌詞）：**指法圖**是 Guitar Pro 的和弦圖或 MusicXML 的 `<frame>`，經 `chordDiagram` 檢查。弦數和聲部的和弦弦數（`chordTuning`）不同、或五格裡放不下時，只留名稱並列入報告（`chordDiagram`）。檔案沒有圖、設成不顯示、或沒有一條弦彈時，只有名稱，不列入報告。
+- **補充**（和弦與歌詞）：**和弦的位置**。列入報告的都是 `chord`。
+  - Guitar Pro 的和弦在拍點上，每條聲線都讀；裝飾音上的移到它的拍點，那裡已有另一個和弦時略過並列入報告。鼓的、沒有名稱的、和聲部的和弦表對不上的，略過並列入報告。
+  - MusicXML 的 `<harmony>` 由 `musicXmlWords.ts` 自己讀，並從交給 alphaTab 的文字裡拿掉：alphaTab 1.9 把它掛到下一個讀到的拍點（可能是別的聲線、小節或聲部），兩個相連時只留後一個，也漏掉 `<degree>`、`<bass>` 的一部分。名稱由 `root`、`kind`、`degree`、`bass` 組成（`C/G`、`Cm7b5`、`C7(b9,#11)`）；沒有 `degree` 而 `kind` 的 `text` 說的是另一個和弦時用 `text`；`use-symbols="yes"` 時 `text` 只是符號後面的部分，前面補上那一種和弦的符號（`minor-seventh` 加 `text="7"` 是 `Cm7`，不是 `C7`）；`sus2`、`sus4` 加上 7、9、11、13 音寫成 `C7sus4`、`C9sus4` 等；`none` 是 `text` 或 `N.C.`。只有 `<function>`、`<numeral>` 而沒有根音與 `text` 的沒有名稱。
+  - MusicXML 的移調樂器（`<transpose>`）：音符讀成實際音高，所以和弦的根音與低音也照同一個音程移動（降 B 調樂器寫的 `D` 是 `C`）。它的指法圖是照寫的和弦按的，略過並列入報告（`chordDiagram`）；TAB 上的照留。
+  - `<harmony>` 站在小節的某個時間（加上 `<offset>`）與譜表：那裡有拍點開始時放在上面；在休止或沒寫東西的時間中間時，休止在那裡切開。弱起小節只到檔案裡最後一個音或休止結束的地方，之後的和弦不會把它拉長；整小節休止也在那裡結束，上面有和弦時也一樣。都不行時（一個音的中間、弱起小節結束之後）移到同一小節最近的拍點，那裡已有和弦就略過，兩種都列入報告。不會跑到別的小節或聲部。
+  - 同一個拍點的第二個和弦略過並列入報告；名稱相同時不算。
+  - 測試：`packages/score-render/tests/importWords.test.ts`。
 
 ### 2.3 建立新樂譜（#70）
 
@@ -108,6 +120,8 @@
 
 - **MIDI**：和播放器同一個投影（`projectScore`）、同一個 `MidiFileGenerator`，handler 用標準 MIDI 檔的模式（`AlphaSynthMidiFileHandler(file, true)`）：不寫 alphaTab 自己的休止與節拍器事件，per-note bend 改成聲道的 pitch bend。0 個小節或 0 個聲部時是沒有音符的 MIDI 檔（alphaTab 對這種模型會丟例外，所以不呼叫 generator）。測試比對匯出檔的 note on/off 與播放器模式的產生結果（`importExport.test.ts`）。
 - **GP7**：投影之外再補兩件只有檔案需要的事：`score.artist`（畫譜時不設，免得畫出作者）；旋律的空音節（melisma）寫成 `beat.lyrics = [""]`，讀回來才是 `""`（畫譜時照 [`schema.md`](schema.md) 第 6 節不寫）。
+  - **補充**（和弦與歌詞）：四段歌詞與和弦（名稱、指法圖）都寫進檔案。GP7 分不出「延長」與「沒有字」，所以整個拍點沒有字時，延長寫到它最後一段為止，讀回來是聲部裡有字的每一段都延長；同一個拍點有另一段唱著字時，延長讀回來是沒有寫。
+  - **補充**（和弦與歌詞）：指法圖有三條以上的封閉時，alphaTab 1.9 的 GP7 writer 與 reader 用的名稱對不上，第三條遺失；圖上的格號都在。
 - **連音的組**：GP7 沒有記組的地方。投影在每組最後一個拍點設 `beamingMode = ForceSplitToNext`（符桿不連到下一個拍點），alphaTab 的 writer 會寫進檔案；連音之間本來就不連符桿，畫出來一樣。
 - **休止**：檔案裡沒有「沒寫東西的時間」，所以補上的休止照寫；讀回來時再略掉（2.2）。重疊的拍點在檔案裡只能一個接一個，後面的（和它的 fermata）讀回來會往後移。
 - **fermata**：GP7 把它記在小節的某個時間上。落在七連音裡或 64 分音符的位置時，alphaTab 的 writer 寫不出來，會遺失。

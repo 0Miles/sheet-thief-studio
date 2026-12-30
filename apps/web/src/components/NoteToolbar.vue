@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The note toolbar over the score (docs/spec/views.md, 3.2): input mode, the
-// length of a note, its dots, rest, tie, accidental and tuplet, the voice, undo and redo. In input
+// length of a note, its dots, rest, tie, accidental and tuplet, the voice, the chord symbol, the lyric
+// and the text of a beat, undo and redo. In input
 // mode it shows what the next note gets, else what is selected. A button does what its key does:
 // it only tells the action, which the page hands to `EditorSession.run`.
 // Every button is always there, one that has no use now only greyed out and saying why, so that
@@ -12,7 +13,7 @@ import RedoIcon from "@master/icons-vue/native/16/soft/redo";
 import UndoIcon from "@master/icons-vue/native/16/soft/undo";
 import { AppMenu } from "@karyl-chan/ui";
 import type { EditorAction, InputState } from "@studio/score-editor";
-import { type Accidental, NOTE_VALUES, type PartKind } from "@studio/score-model";
+import { type Accidental, NOTE_VALUES, type PartKind, takesWords } from "@studio/score-model";
 import { type Component, computed, shallowRef } from "vue";
 
 import { actionName, actionTitle } from "../actionLabels";
@@ -69,6 +70,9 @@ const shown = computed(() => (inputting.value || props.selected.beats === null ?
 /** Of the notes selected; in input mode the key ties a new note on instead, which is nothing that stays on. */
 const tied = computed(() => (inputting.value ? undefined : props.selected.tied));
 
+/** Drums have neither chord symbols nor lyrics. */
+const worded = computed(() => props.kind === null || takesWords(props.kind));
+
 /** A tool that changes the score, with what else must hold for it. */
 function changing(tool: Omit<Tool, "off" | "why">, usable = true, why?: string): Tool {
   if (!props.editable) return { ...tool, off: true, why: text.why.readOnly };
@@ -111,6 +115,15 @@ const groups = computed<{ id: Exclude<keyof typeof text.groups, "tuplet">; tools
       const off = voice === 1 && props.kind === "fretted";
       return { id: `voice-${voice + 1}`, action: { effect: "voice", voice }, glyph: voice === 0 ? "voice-1" : "voice-2", pressed: props.voice === voice, off, why: off ? text.why.oneVoice : undefined };
     }),
+  },
+  {
+    // Each opens a box at the beat, in either mode.
+    id: "texts",
+    tools: [
+      changing({ id: "chord", action: { effect: "chord" }, glyph: "chord" }, worded.value, text.why.noWords),
+      changing({ id: "lyrics", action: { effect: "lyrics" }, glyph: "lyrics" }, worded.value, text.why.noWords),
+      changing({ id: "text", action: { effect: "text" }, glyph: "text" }),
+    ],
   },
   {
     id: "history",
@@ -239,7 +252,7 @@ function onTriggerKey(event: KeyboardEvent, toggle: () => void): void {
   border-bottom: 1px solid var(--color-line-divider);
   background: var(--color-surface-raised);
 }
-/* One row where there is room (some 52rem), else as many as it takes, a group never split. The
+/* One row where there is room (some 58rem), else as many as it takes, a group never split. The
    hairlines between the groups lie on the groups' left edge, one pixel out of this box: the one of
    the first group of each row is cut off. */
 .note-toolbar__groups {

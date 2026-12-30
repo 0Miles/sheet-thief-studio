@@ -10,7 +10,7 @@ import { deleteTupletAt } from "./deleting";
 import { linkReaches, slideGoesOn, tieContinues } from "./flags";
 import { nearest, onNote, settleCursor } from "./navigation";
 import { toggleNotesAt, type NoteToggle } from "./notes";
-import { type BeatJSON, EXCLUSIVE_ARTICULATIONS, keySigsOf, type NoteJSON, type PartJSON, type PartKind, type ScoreJSON, staffAndVoiceOf, type VoiceAddress, voiceKey } from "./schema";
+import { type BeatJSON, EXCLUSIVE_ARTICULATIONS, keySigsOf, LYRIC_FIELDS, type NoteJSON, type PartJSON, type PartKind, type ScoreJSON, staffAndVoiceOf, type VoiceAddress, voiceKey } from "./schema";
 import { type FilledBeat, filledBeats, sameTuplet } from "./timedVoice";
 import { withoutFields } from "./values";
 import { lineOf, notesAt, readDrawn } from "./voices";
@@ -18,7 +18,7 @@ import { lineOf, notesAt, readDrawn } from "./voices";
 /** What is written on a bar, for every part. */
 const BAR_MARKS = ["section", "tempo", "keySig", "timeSig", "repeatStart", "voltas", "repeatEnd"] as const;
 /** What a beat holds; a fermata is on every staff at its time. */
-const BEAT_MARKS = ["tuplet", "grace", "dynamic", "hairpin", "slur", "fermata", "text", "lyric", "stroke", "slap", "pop"] as const;
+const BEAT_MARKS = ["tuplet", "grace", "dynamic", "hairpin", "slur", "fermata", "chord", "text", ...LYRIC_FIELDS, "stroke", "slap", "pop"] as const;
 /** What a note holds, drawn once for all the notes of a beat that have it, but for those of `EACH_NOTE`. */
 const NOTE_MARKS = ["tie", "staccato", "tenuto", "accent", "marcato", "legato", "slideIn", "slideOut", "bend", "vibrato", "letRing", "palmMute", "harmonic", "tap"] as const;
 

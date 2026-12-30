@@ -29,10 +29,15 @@ const nameOf = (binding: KeyBinding) => {
   const does = binding.action === undefined ? (binding.native ?? binding.page ?? binding.entry) : Object.values(binding.action).join(" ");
   return `${does} on ${binding.keys[0]} (${binding.context})`;
 };
-/** A box typed in over the score: the box of lyrics mode has a text box's keys too. */
-const inBox = (binding: KeyBinding) => binding.context === "textEntry" || binding.context === "lyricEntry";
-/** Two contexts that can be in force at once: the score's keys work on every kind of part, and none of them in a box. */
-const overlap = (a: KeyBinding, b: KeyBinding) => a.context === b.context || (inBox(a) ? inBox(b) : !inBox(b) && (a.context === "score" || b.context === "score"));
+/** A box typed in over the score: the boxes of lyrics mode and of chord symbols have a text box's keys too. */
+const inBox = (binding: KeyBinding) => binding.context === "textEntry" || binding.context === "lyricEntry" || binding.context === "chordEntry";
+/** Two contexts that can be in force at once: the score's keys work on every kind of part, and none of them in a box, where those of every box do. */
+const overlap = (a: KeyBinding, b: KeyBinding) => {
+  if (a.context === b.context) return true;
+  if (inBox(a) !== inBox(b)) return false;
+  const every = inBox(a) ? "textEntry" : "score";
+  return a.context === every || b.context === every;
+};
 
 test.each([
   [{ userAgentData: { platform: "macOS" } }],
@@ -110,6 +115,9 @@ const NAMED: [EditorAction | PageEffect | NativeEffect, PartKind | null, other: 
   [{ effect: "pitch", letter: "C", chord: true }, "pitched", "Shift+C", "⇧C"],
   [{ effect: "drum", piece: "snare", chord: false }, "percussion", "B", "B"],
   [{ effect: "lyrics" }, "pitched", "Shift+Enter", "⇧↩"],
+  [{ effect: "lyrics" }, "fretted", "Shift+Enter", "⇧↩"],
+  [{ effect: "chord" }, "pitched", "K", "K"],
+  [{ effect: "chord" }, "fretted", "K", "K"],
   ["copy", null, "Ctrl+C", "⌘C"],
   ["playPause", null, "Space", "Space"],
   ["nextFlag", null, "Shift+F8", "⇧F8"],
@@ -129,6 +137,8 @@ test("what only a button does has no name, nor has a key of another kind of part
     expect(keyNameOf({ effect: "removeTuplet" }, null, platform)).toBeNull();
     expect(keyNameOf({ effect: "duration", value: 4 }, null, platform)).toBeNull();
     expect(keyNameOf({ effect: "vibrato" }, "pitched", platform)).toBeNull();
+    expect(keyNameOf({ effect: "chord" }, "percussion", platform)).toBeNull();
+    expect(keyNameOf({ effect: "moveChords", by: 1 }, "fretted", platform)).toBeNull();
     expect(keyNameOf({ effect: "drum", piece: "cowbell", chord: false }, "percussion", platform)).toBeNull();
     expect(keyNameOf("drumPads", "fretted", platform)).toBeNull();
   }

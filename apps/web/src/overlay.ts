@@ -13,6 +13,12 @@ export function sameRect(a: Rect | null, b: Rect | null): boolean {
   return a === b || (a !== null && b !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
 }
 
+/** The least rectangle with both in it. */
+export function around(a: Rect, b: Rect): Rect {
+  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+}
+
 /**
  * The rectangle moved out of every reserved area it reaches into. Reserved areas lie above a
  * staff, so it goes below them: what reaches lower than an area is cut at the area's bottom

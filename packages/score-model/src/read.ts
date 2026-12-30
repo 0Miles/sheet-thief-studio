@@ -12,6 +12,8 @@ import {
   type BarJSON,
   type BeatJSON,
   barsOf,
+  type ChordSymbolJSON,
+  chordSymbolSchema,
   COMMON_TIME,
   type GraceJSON,
   KIND_DEFAULTS,
@@ -176,24 +178,40 @@ function readNotes(kind: PartKind, strings: number, stored: Iterable<[string, un
   return read;
 }
 
-/** The fields of a beat as its schema read them, with the notes of its grace chord read as its own are; without the chord when none of them can be. */
-function withGrace(kind: PartKind, strings: number, { grace, ...fields }: z.output<(typeof kindSchemas)[PartKind]["beat"]>, unread: (key: string) => void): BeatFields {
-  if (grace === undefined) return fields;
-  const notes = readNotes(kind, strings, Object.entries(grace.notes), unread);
-  const read: GraceJSON = { type: grace.type, notes };
-  return Object.keys(notes).length > 0 ? { ...fields, grace: read } : fields;
+/** What of the fields of a beat cannot be read, the beat being read without it: the chord symbol or its diagram, or a note of the grace chord, whose key it is. */
+type Unread = (what: "beat.chord" | "beat.grace", noteKey?: string) => void;
+
+/** The chord symbol of a beat; its name alone when its diagram cannot be read, none when the name cannot be either. */
+function readChord(stored: unknown, unread: Unread): ChordSymbolJSON | undefined {
+  const whole = chordSymbolSchema.safeParse(stored);
+  if (whole.success) return whole.data;
+  unread("beat.chord");
+  return chordSymbolSchema.pick({ name: true }).safeParse(stored).data;
+}
+
+/** The grace chord of a beat, its notes read as those of the beat are; none when none of them can be. */
+function readGrace(kind: PartKind, strings: number, { type, notes: stored }: { type: GraceJSON["type"]; notes: Record<string, unknown> }, unread: Unread): GraceJSON | undefined {
+  const notes = readNotes(kind, strings, Object.entries(stored), (key) => unread("beat.grace", key));
+  return Object.keys(notes).length > 0 ? { type, notes } : undefined;
+}
+
+/** The fields of a beat as its schema read them, with its chord symbol and its grace chord, which it leaves to be read one part at a time. */
+function withChords(kind: PartKind, strings: number, { chord: storedChord, grace: storedGrace, ...fields }: z.output<(typeof kindSchemas)[PartKind]["beat"]>, unread: Unread): BeatFields {
+  const chord = storedChord === undefined ? undefined : readChord(storedChord, unread);
+  const grace = storedGrace === undefined ? undefined : readGrace(kind, strings, storedGrace, unread);
+  return { ...fields, ...(chord && { chord }), ...(grace && { grace }) };
 }
 
 /**
  * The fields of a beat but its notes, on a part of `kind` with `strings` strings, as reading reads
- * them (pop dropped when slap is there too, the notes of the grace chord that cannot be read left
- * out); undefined when reading leaves the beat out (docs/spec/schema.md, section 11): its own
+ * them (pop dropped when slap is there too, a chord symbol and the notes of the grace chord that
+ * cannot be read left out); undefined when reading leaves the beat out (docs/spec/schema.md, section 11): its own
  * fields do not fit the kind, or its notes are not a map; and for one that is not there (`isMoved`).
  */
 export function readBeatFields(kind: PartKind, strings: number, beat: unknown): BeatFields | undefined {
   if (!(beat instanceof Y.Map) || !(beat.get("notes") instanceof Y.Map) || isMoved(beat)) return undefined;
   const parsed = parsePlainFields(kindSchemas[kind].beat, beatFieldsOf(beat).fields);
-  return parsed.success ? withGrace(kind, strings, parsed.data, () => {}) : undefined;
+  return parsed.success ? withChords(kind, strings, parsed.data, () => {}) : undefined;
 }
 
 /** Whether reading keeps a beat of a part of `kind` (docs/spec/schema.md, section 11), at a position that can be read: its own fields fit the kind and its notes are a map; the notes themselves are read one by one. */
@@ -207,9 +225,9 @@ function checkBeat(beat: YBeat, at: string, { kind, strings }: Fit, place: Place
   const notes = beat.get("notes");
   const parsed = parsePlainFields(kindSchemas[kind].beat, fields);
   if (!parsed.success || !(notes instanceof Y.Map)) return { beat: null, invalid: [flag(place, "beat")] };
-  const unread = (what: string) => (noteKey: string) => invalid.push(flag({ ...place, noteKey }, what));
-  const own = withGrace(kind, strings, parsed.data, unread("beat.grace"));
-  return { beat: { at, ...own, notes: readNotes(kind, strings, notes.entries(), unread("note")) }, invalid };
+  const unread = (what: string, noteKey?: string) => invalid.push(flag(noteKey === undefined ? place : { ...place, noteKey }, what));
+  const own = withChords(kind, strings, parsed.data, unread);
+  return { beat: { at, ...own, notes: readNotes(kind, strings, notes.entries(), (key) => unread("note", key)) }, invalid };
 }
 
 /** The beats of a voice that can be read, in order, checked once and again only after their bar changes. */

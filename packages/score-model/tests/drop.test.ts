@@ -223,6 +223,15 @@ test("a fretted phrase that uses a string the part has not is refused; one that 
   expect(dropFragment(doc, { partId: bass, barId: barIds[0]! }, { ...onFourth, bars: [{ timeSig: { ...COMMON_TIME }, voices: { "0:0": [graced] } }] })).toBe("tooManyStrings");
 });
 
+test("a chord diagram goes in as it is, for however many strings: it is not shown on others, and there again on as many", () => {
+  const { doc, barIds, bass, content } = band(2);
+  const chord = { name: "Am", diagram: { frets: [0, 1, 2, 2, 0, -1], firstFret: 1 } };
+  const phrase: BarsFragment = { kind: "fretted", tuning: [...STANDARD_GUITAR], bars: [{ timeSig: { ...COMMON_TIME }, voices: { "0:0": [{ ...quarters(4, [3])[0]!, chord, lyric2: "la" }] } }] };
+  expect(accepted(dropFragment(doc, { partId: bass, barId: barIds[0]! }, phrase)).hints).toEqual(["tuningDiffers"]);
+  expect(content(bass)[barIds[0]!]!["0:0"]![0]).toMatchObject({ chord, lyric2: "la" });
+  expect(flagsOf(docToJson(doc)).filter(({ kind }) => kind === "invalidContent")).toEqual([]);
+});
+
 test("a fretted part whose tuning cannot be read takes a phrase on any string, and the shell is told the tuning differs", () => {
   const { doc, barIds, bass } = band(2);
   partsOf(doc).get(bass)!.set("tuning", "not a tuning");

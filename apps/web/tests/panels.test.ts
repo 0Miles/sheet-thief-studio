@@ -79,7 +79,7 @@ const ran = (told: [string, ...unknown[]][]) => told.map(([name, action]) => (na
 type PaletteProps = { -readonly [Prop in keyof InstanceType<typeof PalettePanel>["$props"]]: InstanceType<typeof PalettePanel>["$props"][Prop] };
 const palette = (given: Partial<PaletteProps> = {}) => {
   const selected = given.selected ?? onString({ fret: 3 });
-  const made = mounted<PaletteProps>(PalettePanel, { platform: PLATFORM, kind: selected.kind, editable: true, keyOf: () => null, ...given, selected }, ["run", "timeSig", "keySig", "clef", "repeat", "voltas", "close"]);
+  const made = mounted<PaletteProps>(PalettePanel, { platform: PLATFORM, kind: selected.kind, editable: true, keyOf: () => null, ...given, selected }, ["run", "timeSig", "keySig", "clef", "repeat", "voltas", "chordDialog", "lyricsDialog", "close"]);
   const sections = () => [...made.host.querySelectorAll<HTMLDetailsElement>("details")].map((each) => each.dataset.paletteSection);
   const search = async (query: string) => {
     await enter(made.one<HTMLInputElement>("input")!, query);
@@ -89,7 +89,7 @@ const palette = (given: Partial<PaletteProps> = {}) => {
 };
 
 test("the palette offers the strings' techniques on a fretted part only, and the clefs on a staff only", () => {
-  const common = ["dynamics", "articulations", "lines", "graces"];
+  const common = ["dynamics", "articulations", "lines", "graces", "texts"];
   const bars = ["repeats", "timeSigs", "keySigs"];
   expect(palette().sections()).toEqual([...common, "techniques", ...bars]);
   expect(palette({ selected: onStaff() }).sections()).toEqual([...common, ...bars, "clefs"]);
@@ -97,7 +97,7 @@ test("the palette offers the strings' techniques on a fretted part only, and the
 });
 
 test("in the phrase editor the palette has no repeats and no keys: a phrase has only its time signature", () => {
-  expect(palette({ phrase: true }).sections()).toEqual(["dynamics", "articulations", "lines", "graces", "techniques", "timeSigs"]);
+  expect(palette({ phrase: true }).sections()).toEqual(["dynamics", "articulations", "lines", "graces", "texts", "techniques", "timeSigs"]);
 });
 
 test("a mark of the palette runs its action; a value that is there is taken away", () => {
@@ -120,6 +120,21 @@ test("a mark of the palette runs its action; a value that is there is taken away
     { effect: "setSlapPop", slapPop: "slap" },
   ]);
   expect(["dynamic-p", "accent", "slideOut-shift", "dynamic-f"].map((id) => tile(id).getAttribute("aria-pressed"))).toEqual(["true", "true", "true", "false"]);
+});
+
+const C = { name: "C", diagram: { frets: [0, 1, 0, 2, 3, -1], firstFret: 1 } };
+
+test("the palette opens the boxes and the dialogs of the words, and changes the chords there are; drums have a text only", () => {
+  const words = '[data-palette-section="texts"]';
+  const { tiles, tile, told } = palette({ selected: onString({ fret: 3 }, { chord: C }) });
+  expect(tiles(words)).toEqual(["chord", "chordDialog", "chordDiagrams", "chordUp", "chordDown", "text", "lyrics", "lyricsDialog"]);
+  for (const id of tiles(words)) tile(id!).click();
+  expect(ran(told)).toEqual([{ effect: "chord" }, "chordDialog", { effect: "chordDiagrams" }, { effect: "moveChords", by: 1 }, { effect: "moveChords", by: -1 }, { effect: "text" }, { effect: "lyrics" }, "lyricsDialog"]);
+  // Only what stays on is a toggle.
+  expect(["chordDiagrams", "chord", "chordUp"].map((id) => tile(id).getAttribute("aria-pressed"))).toEqual(["true", null, null]);
+  const none = palette();
+  expect(none.tiles(words).filter((id) => none.tile(id!).getAttribute("aria-disabled") === "true")).toEqual(["chordDiagrams", "chordUp", "chordDown"]);
+  expect(palette({ selected: chosen("percussion", [{ notes: { p38: {} } }], { line: 3 }) }).tiles(words)).toEqual(["text"]);
 });
 
 test("time signatures, keys, repeats, voltas and clefs are told to the page, each by its own event", async () => {
@@ -260,7 +275,7 @@ const BAR: NonNullable<PanelProps["bar"]> = {
 };
 const properties = (selected: SelectedNow, given: Partial<PanelProps> = {}) => {
   const made = mounted<PanelProps>(PropertiesPanel, { platform: PLATFORM, selected, cursor: CURSOR, bar: BAR, editable: true, keyOf: () => null, ...given }, [
-    ...["run", "text", "lyric", "timeSig", "tempo", "keySig", "section", "repeat", "voltas", "anacrusis", "close"],
+    ...["run", "chord", "text", "lyric", "chordDialog", "lyricsDialog", "timeSig", "tempo", "keySig", "section", "repeat", "voltas", "anacrusis", "close"],
   ]);
   const rows = () => [...made.host.querySelectorAll<HTMLElement>("[data-properties-row]")].map((each) => each.dataset.propertiesRow);
   const field = (name: string) => made.one<HTMLInputElement>(`[name="${name}"]`);
@@ -364,20 +379,55 @@ test("the text of the one beat selected is told when it changed, trimmed; of sev
   expect(properties(chosen("fretted", [{}, { notes: { s1: { fret: 1 } } }], { all: true })).field("beatText")).toBeNull();
 });
 
-test("a lyric is asked for on a note of a staff only; none is told as null, and one that holds on is cleared by its button", async () => {
+test("the chord of the one beat is named as chords are spelled, and its diagram is on the button of its dialog", async () => {
+  const { field, told, one } = properties(onString({ fret: 1 }, { chord: C }));
+  expect(field("beatChord")!.value).toBe("C");
+  expect(one("[data-open-chord-dialog] svg")).not.toBeNull();
+  await enter(field("beatChord")!, " c ");
+  expect([told, field("beatChord")!.value]).toEqual([[], "C"]);
+  await enter(field("beatChord")!, "am7");
+  await enter(field("beatChord")!, "");
+  one("[data-open-chord-dialog]")!.click();
+  one("[data-open-lyrics-dialog]")!.click();
+  expect(told).toEqual([["chord", "Am7"], ["chord", ""], ["chordDialog"], ["lyricsDialog"]]);
+  // A rest has one too, on a staff as well; drums have none.
+  const rest = properties(chosen("pitched", [{}]));
+  expect([rest.field("beatChord")!.value, rest.one("[data-open-chord-dialog] svg")]).toEqual(["", null]);
+  const drums = properties(chosen("percussion", [{ notes: { p38: {} } }], { line: 3 }));
+  expect([drums.field("beatChord"), drums.one("[data-open-lyrics-dialog]"), drums.field("beatText") === null]).toEqual([null, null, false]);
+});
+
+test("each verse sung on the beat has a field, and the next one an empty one", async () => {
+  const names = ({ host }: { host: HTMLElement }) => [...host.querySelectorAll<HTMLInputElement>('[name^="beatLyric"]')].map(({ name }) => name);
+  const sung = properties(onString({ fret: 1 }, { lyric: "la", lyric3: "lo" }));
+  expect(names(sung)).toEqual(["beatLyric", "beatLyric2", "beatLyric3"]);
+  expect(sung.field("beatLyric3")!.getAttribute("aria-label")).toBe(strings.properties.lyrics("lyric3"));
+  await enter(sung.field("beatLyric2")!, "li");
+  await enter(sung.field("beatLyric3")!, "");
+  expect(sung.told).toEqual([
+    ["lyric", "li", "lyric2"],
+    ["lyric", null, "lyric3"],
+  ]);
+  expect(names(properties(onStaff()))).toEqual(["beatLyric"]);
+  expect(names(properties(onStaff({}, { lyric: "a", lyric2: "b", lyric3: "c", lyric4: "d" })))).toHaveLength(4);
+  // On a rest, what is there is only to be taken away.
+  expect(names(properties(chosen("pitched", [{ lyric2: "b" }])))).toEqual(["beatLyric2"]);
+});
+
+test("a lyric is asked for on a note, not of drums; none is told as null, and one that holds on is cleared by its button", async () => {
   const sung = properties(onStaff({}, { lyric: "la" }));
   await enter(sung.field("beatLyric")!, "lo-");
   await enter(sung.field("beatLyric")!, "");
   expect(sung.told).toEqual([
-    ["lyric", "lo-"],
-    ["lyric", null],
+    ["lyric", "lo-", "lyric"],
+    ["lyric", null, "lyric"],
   ]);
   const held = properties(onStaff({}, { lyric: "" }));
   expect(held.field("beatLyric")!.placeholder).toBe(strings.properties.melisma);
   held.one("[data-clear-lyric]")!.click();
-  expect(held.told).toEqual([["lyric", null]]);
+  expect(held.told).toEqual([["lyric", null, "lyric"]]);
   expect(properties(chosen("pitched", [{}])).field("beatLyric")).toBeNull();
-  expect(properties(onString({ fret: 1 })).field("beatLyric")).toBeNull();
+  expect(properties(chosen("percussion", [{ notes: { p38: {} } }], { line: 3 })).field("beatLyric")).toBeNull();
 });
 
 test("a button that goes with what it takes away leaves the keyboard at the name of its section", async () => {

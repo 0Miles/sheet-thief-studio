@@ -29,8 +29,11 @@ import {
   type Hairpin,
   type Harmonic,
   type KeySignature,
+  LYRIC_FIELDS,
+  type LyricField,
   MAX_BARS,
   MAX_BEAT_TEXT,
+  MAX_CHORD_NAME,
   MAX_FRET,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_FILE_BYTES,
@@ -62,8 +65,10 @@ import type { ImportFailure, ImportLoss } from "@studio/score-render";
 import type { ReadOnlyReason } from "./access";
 import type { ExportFormat } from "./exportFile";
 import type { DayGroup, Order } from "./library";
+import { type LyricsFileFailure, MAX_LYRICS_FILE_BYTES } from "./lyricsFile";
 import type { WhilePlaying } from "./mixer";
 import type { SaveState } from "./phraseSaver";
+import type { LyricsStart } from "./wordDialogs";
 
 /** The tonic of each key, by the number of sharps (positive) or flats (negative) plus 7. */
 const KEY_TONICS: Record<KeySignature["mode"], readonly string[]> = {
@@ -94,6 +99,14 @@ const STRINGS_NOT_HERE = "內容用到這個聲部沒有的弦";
 const NOT_ENOUGH_STAVES = "從這裡往下的譜表不夠多";
 const INSIDE_TUPLET = "這裡已經在連音裡面";
 const TUPLET_CROSSES_BAR = "放在這裡會有連音跨過小節線";
+const CHORD = "和弦";
+const CHORD_DIAGRAM = "和弦指法圖";
+const LYRICS = "歌詞";
+const PASTE_LYRICS = "貼上整段歌詞";
+const lyricsLeft = (count: number) => `音不夠多，最後 ${count} 個音節沒有放入`;
+const verseLabel = (field: LyricField) => `第 ${LYRIC_FIELDS.indexOf(field) + 1} 段`;
+/** The lyrics of a verse; the first is not counted, as most songs show no other. */
+const lyricsLabel = (field: LyricField) => (field === "lyric" ? LYRICS : `${LYRICS}（${verseLabel(field)}）`);
 const VERSIONS = "版本記錄";
 const BEFORE_RESTORE = "還原前";
 const APP = "Sheet Thief Studio";
@@ -109,6 +122,8 @@ const barLabel = (bar: number) => `第 ${bar} 小節`;
 const barRangeLabel = (first: number, last: number) => `第 ${first}–${last} 小節`;
 /** Bars from one to another, one bar by its number alone. */
 const barsLabel = (first: number, last: number) => (first === last ? barLabel(first) : barRangeLabel(first, last));
+/** One finger over several strings at a fret. */
+const barreLabel = (fret: number) => `第 ${fret} 格封閉`;
 const SAVE_PHRASE = "存成樂句";
 const RETRY = "重試";
 const PHRASE_LIBRARY = "樂句庫";
@@ -297,6 +312,7 @@ export const strings = {
       sectionTruncated: `段落名稱超過 ${MAX_SECTION_NAME} 字，已截斷`,
       textTruncated: `拍點文字超過 ${MAX_BEAT_TEXT} 字，已截斷`,
       lyricTruncated: `歌詞超過 ${MAX_LYRIC} 字，已截斷`,
+      chordTruncated: `和弦名稱超過 ${MAX_CHORD_NAME} 字，已截斷`,
       jump: "D.S.、D.C.、Coda、Fine 等跳躍記號，已省略",
       tempoInBar: "小節中途的速度變化，已省略",
       tempoText: "速度文字，已省略",
@@ -319,9 +335,10 @@ export const strings = {
       cue: "提示音符（小音符），已省略",
       dynamic: "pppp、ffff、sf、fz 等力度，已改成最接近的力度或省略",
       crescendo: "寫在空白處的漸強、漸弱，已省略",
-      lyricLines: "第二行以後的歌詞，已省略",
-      lyricOnUnpitched: "TAB 或鼓聲部上的歌詞，已省略",
-      chord: "和弦名稱與和弦指法圖，已省略",
+      lyricLines: `第 ${LYRIC_FIELDS.length + 1} 段以後的歌詞，已省略`,
+      lyricOnUnpitched: "鼓聲部上的歌詞，已省略",
+      chord: "不在拍點開頭的和弦，已移到同一小節最近的拍點；放不下、寫在鼓聲部上或沒有名稱的，已省略",
+      chordDiagram: "弦數和聲部不同，或按弦超出五格的和弦指法圖，已省略，保留和弦名稱",
       slashed: "斜線節奏譜，已省略",
       ottava: "八度記號，已省略",
       pedal: "踏板記號，已省略",
@@ -383,11 +400,32 @@ export const strings = {
     },
     // The 404 page of a member removed from the score, or of a score deleted, while it was open.
     removed: "你已經不是這份樂譜的成員，或樂譜已被刪除。",
-    // The box Enter opens for the text over a beat, such as a chord name.
+    // The box K opens for the chord symbol of a beat, and why a name was not saved.
+    chord: CHORD,
+    chordTooLong: `和弦名稱最多 ${MAX_CHORD_NAME} 個字元`,
+    /** From its box or its dialog: another member took the beat away meanwhile. */
+    chordGone: "和弦沒有存進去：那個拍點已經不在了",
+    // The box Enter opens for the text over a beat.
     beatText: "拍點文字",
-    // The box of lyrics mode (Shift+Enter on a staff), and why a syllable with its - was not saved.
-    lyrics: "歌詞",
+    /** Another member took the beat away while its box was open. */
+    textGone: "文字沒有存進去：那個拍點已經不在了",
+    // The box of lyrics mode (Shift+Enter), which names its verse, and why a syllable with its - was not saved.
+    lyrics: lyricsLabel,
     lyricTooLong: `一個音節最多 ${MAX_LYRIC} 個字元`,
+    /** Typed or pasted in the box: another member took the beat away meanwhile. */
+    lyricGone: "歌詞沒有存進去：那個拍點已經不在了",
+    /** A text pasted in the box was put under the notes, but for its end. */
+    lyricsLeft,
+    /** The same of the dialog, which keeps the whole text then. */
+    lyricsLeftKept: (count: number) => `${lyricsLeft(count)}。整段歌詞還留在「${PASTE_LYRICS}」裡`,
+    // A button of the chords, the lyrics or the texts that found none to work on, by what it runs (`EditorAction`).
+    nothingThere: {
+      chord: "這裡不能放和弦",
+      moveChords: "這裡沒有可以移調的和弦",
+      chordDiagrams: "這裡沒有找得到指法的和弦",
+      text: "這裡沒有可以寫文字的拍點",
+      lyrics: "從這裡起沒有可以放歌詞的音",
+    },
     // What a key that did nothing tells the member (`SessionHint`).
     hints: {
       oneVoice: "弦樂聲部只有一條聲線",
@@ -848,6 +886,72 @@ export const strings = {
     /** Saved, without what could not be read in those bars (it is flagged in the score). */
     savedSkipping: (name: string) => `已${SAVE_PHRASE}「${name}」；讀不懂的內容已經略過，沒有存進去。`,
   },
+  // How a chord is held, in words (docs/spec/schema.md, 6.1): read out in place of the picture.
+  chordDiagram: {
+    muted: "不彈",
+    open: "空弦",
+    /** Each string from the lowest: its fret, or that it is open or not played. */
+    label: (each: readonly string[], barres: readonly number[]) => `指法：${each.join("、")}${barres.length === 0 ? "" : `；${barres.map(barreLabel).join("、")}`}`,
+  },
+  // The dialog of a chord and its diagram (docs/spec/commands.md, 5.5).
+  chordDialog: {
+    title: CHORD_DIAGRAM,
+    name: "和弦名稱",
+    namePlaceholder: "Am7",
+    nameMissing: "請輸入和弦名稱。",
+    nameTooLong: (length: number) => `和弦名稱最多 ${MAX_CHORD_NAME} 個字元，現在是 ${length} 個。`,
+    shapes: "建議的指法",
+    /** What is said in the place of the shapes. */
+    noName: "輸入名稱後，這裡會列出常用的指法，例如 Am7、F#m7b5、C/G。",
+    notUnderstood: "看不懂這個和弦名稱。它會照原樣顯示，但不會跟著移調，也沒有建議的指法。",
+    noShapes: "這個調弦找不到適合的指法，可以在下面自己畫。",
+    neck: "指法",
+    neckHelp: "點格子按弦，再點一次變空弦；點弦的上端切換空弦與不彈。",
+    /** A string over the nut: what it does now. */
+    head: (string: number, fret: number) => `第 ${string} 弦：${fret < 0 ? "不彈" : fret === 0 ? "空弦" : `按第 ${fret} 格`}`,
+    fret: (string: number, fret: number) => `第 ${string} 弦第 ${fret} 格`,
+    firstFret: "起始格",
+    firstFretUp: "起始格往高把位",
+    firstFretDown: "起始格往低把位",
+    barres: "封閉",
+    barre: barreLabel,
+    clear: "移除指法圖",
+    remove: "移除和弦",
+    save: "儲存",
+    cancel: "取消",
+    close: "關閉",
+  },
+  // The dialog that puts the words of a song under its notes (docs/spec/commands.md, 5.5).
+  lyricsDialog: {
+    title: PASTE_LYRICS,
+    help: "中文一個字放一個音，英文用空格分開單字、用 - 分開音節（hel-lo），_ 讓前一個音節延長一個音。",
+    /** Where the first syllable goes; the part of a phrase has no name. */
+    start: ({ part, bar, staff, voice }: LyricsStart) => {
+      const where = `${part === "" ? "" : `「${part}」`}${staff === null ? "" : `第 ${staff} 個譜表`}${voice === null ? "" : `第 ${voice} 聲線`}`;
+      return `從${where}${staff === null && voice === null ? "" : "的"}${barLabel(bar)}開始放。`;
+    },
+    /** The notes went while the dialog was open, by another member. */
+    gone: "歌詞沒有放進去：那些音已經不在了。關掉後選別的地方再打開，這裡的字會留著。",
+    verse: "放進",
+    verseOf: (field: LyricField) => `${verseLabel(field)}${LYRICS}`,
+    text: LYRICS,
+    fromFile: "從檔案讀取",
+    /** How many syllables there are for how many notes, and what becomes of the rest. */
+    noNotes: "從這裡起沒有可以放歌詞的音。",
+    waiting: (notes: number) => `有 ${notes} 個音可以放歌詞。`,
+    fits: (count: number) => `${count} 個音節，${count} 個音，剛好放完。`,
+    fewer: (syllables: number, notes: number) => `${syllables} 個音節，${notes} 個音，後面 ${notes - syllables} 個音的歌詞不變。`,
+    /** `from`: the first syllable left over; empty when it holds the one before it on. */
+    more: (syllables: number, notes: number, from: string) => `${syllables} 個音節，${notes} 個音，最後 ${syllables - notes} 個音節放不下${from === "" ? "" : `（從「${from}」起）`}。`,
+    failures: {
+      tooLarge: `檔案超過 ${MAX_LYRICS_FILE_BYTES / 1024} KB，不像是歌詞。`,
+      notText: "讀不了這個檔案。只能讀 UTF-8、UTF-16 或 Big5 編碼的文字檔（.txt 或 .lrc），其他編碼請先另存成 UTF-8。",
+      unreadable: "讀不了這個檔案，請重新選一次。",
+    } satisfies Record<LyricsFileFailure, string>,
+    spread: "放進樂譜",
+    cancel: "取消",
+    close: "關閉",
+  },
   saveAsNewPhrase: {
     title: SAVE_AS_NEW_PHRASE,
     name: "名稱",
@@ -1104,6 +1208,7 @@ export const strings = {
       articulations: "演奏記號",
       lines: "線條",
       graces: "裝飾音",
+      texts: "和弦與文字",
       techniques: "弦樂技巧",
       repeats: "反覆與跳房子",
       timeSigs: "拍號",
@@ -1118,6 +1223,9 @@ export const strings = {
     keyTonic: ({ fifths, mode }: KeySignature) => KEY_TONICS[mode][fifths + 7] ?? "",
     keyMarks: ({ fifths }: KeySignature) => (fifths === 0 ? "♮" : `${Math.abs(fifths)}${fifths > 0 ? "♯" : "♭"}`),
     keyMode: "大小調",
+    // The tiles that open a dialog.
+    chordDialog: `${CHORD_DIAGRAM}…`,
+    lyricsDialog: `${PASTE_LYRICS}…`,
     /** The palette puts these on; other values, and none, are the panel's. */
     more: "其他的值與清除在屬性面板",
   },
@@ -1162,8 +1270,14 @@ export const strings = {
     fermata: "延長",
     graces: "裝飾音",
     strokes: "右手",
+    chord: CHORD,
+    /** The button that opens the dialog of the chord, the diagram there beside it. */
+    chordDialog: "指法圖…",
     text: "拍點文字",
-    lyric: "歌詞",
+    /** One field for each verse, and the whole name of each. */
+    verse: (field: LyricField) => (field === "lyric" ? LYRICS : verseLabel(field)),
+    lyrics: lyricsLabel,
+    lyricsDialog: `${PASTE_LYRICS}…`,
     /** A beat whose lyric is empty holds the syllable before it on. */
     melisma: "延續前一個音節",
     clear: "清除",
@@ -1227,8 +1341,10 @@ export const strings = {
       nextDynamic: "力度",
       fermata: "延長記號",
       slur: "圓滑線",
+      chord: CHORD,
+      chordDiagrams: "顯示或移除指法圖",
       text: "拍點文字",
-      lyrics: "歌詞",
+      lyrics: LYRICS,
       insertBarBefore: "在前面插入小節",
       insertBarAfter: "在後面插入小節",
       appendBar: "在譜尾加小節",
@@ -1296,6 +1412,10 @@ export const strings = {
     harmonics: { natural: "自然泛音", pinch: "Pinch 泛音", artificial: "人工泛音" } satisfies Record<Harmonic, string>,
     strokes: { down: "向下刷弦", up: "向上刷弦" },
     slapPops: { slap: "Slap", pop: "Pop" },
+    chordsUp: "和弦升半音",
+    chordsDown: "和弦降半音",
+    /** A chord symbol where it is drawn, by its name. */
+    chord: (name: string) => `${CHORD} ${name}`,
     // Marks of a bar, as they are called where they are drawn (`markName`).
     section: (name: string) => `段落「${name}」`,
     tempo: (tempo: number) => `速度 ${tempo}`,
@@ -1314,7 +1434,7 @@ export const strings = {
   // The note toolbar over the score (docs/spec/views.md, 3.2).
   noteToolbar: {
     label: "音符工具列",
-    groups: { mode: "輸入模式", durations: "時值", rhythm: "附點、休止與連結線", accidentals: "升降記號", tuplet: "連音", voices: "聲線", history: "復原與重做" },
+    groups: { mode: "輸入模式", durations: "時值", rhythm: "附點、休止與連結線", accidentals: "升降記號", tuplet: "連音", voices: "聲線", texts: "和弦與文字", history: "復原與重做" },
     tuplets: "連音",
     /** A button that cannot be used now, and why. */
     unavailable: (title: string, why: string) => `${title}：${why}`,
@@ -1323,6 +1443,7 @@ export const strings = {
       pitchedOnly: "只有五線譜聲部能用",
       oneVoice: "弦樂聲部只有一條聲線",
       noTuplet: "選取的地方沒有連音",
+      noWords: "鼓聲部沒有和弦與歌詞",
     },
   },
   // The drum pads under the score of a percussion part.

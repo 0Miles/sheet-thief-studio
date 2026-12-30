@@ -226,8 +226,38 @@ test("a mark only some kinds of parts have is told of those alone", () => {
     voice({ a: { "0:0": [{ at: "0", value: 1, lyric: "la", notes: { n60: { accent: true, spell: "C" } } }] } }),
   ]);
   const { beats, notes } = over(json, at("guitar"), at("voice"));
-  expect(beats?.fields).toMatchObject({ stroke: "down", lyric: "la" });
+  expect(beats?.fields).toMatchObject({ stroke: "down" });
   expect(notes?.fields).toMatchObject({ vibrato: true, spell: "C", fret: 1, accent: true });
+});
+
+test("chords and lyrics are of the strings and the staves, not of drums, though a file can have put them there", () => {
+  const words = { chord: { name: "Am" }, lyric: "la" };
+  const kick = { p36: {} };
+  const json = score([
+    guitar({ a: { "0:0": [{ at: "0", value: 1, notes: { s1: fret(1) } }] } }),
+    voice({ a: { "0:0": [{ at: "0", value: 1, ...words, notes: { n60: {} } }] } }),
+    drums({ a: { "0:0": [{ at: "0", value: 1, lyric: "lo", notes: kick }] } }),
+  ]);
+  // The guitar could have them too, and has not.
+  expect(over(json, at("guitar"), at("voice")).beats?.fields).toMatchObject({ chord: MIXED, lyric: MIXED });
+  expect(over(json, at("voice"), at("drums")).beats?.fields).toMatchObject(words);
+  expect(atCursor(json, at("drums")).beats?.fields).toMatchObject({ chord: undefined, lyric: undefined });
+});
+
+test("a chord is told with the diagram its part shows, equal ones as one, and whether each has one that could", () => {
+  const C = { frets: [0, 1, 0, 2, 3, -1], firstFret: 1 };
+  const beats = (...chords: BeatJSON["chord"][]) => {
+    const json = score([guitar({ a: { "0:0": chords.map((chord, index) => ({ at: ["0", "1/4", "1/2"][index]!, notes: { s1: fret(1) }, ...(chord && { chord }) })) } })]);
+    const { chord, diagrams } = over(json, at("guitar"), at("guitar", ["0", "1/4", "1/2"][chords.length - 1]!)).beats!.fields;
+    return { chord, diagrams };
+  };
+  expect(beats({ name: "C", diagram: C }, { name: "C", diagram: { ...C, frets: [...C.frets] } })).toEqual({ chord: { name: "C", diagram: C }, diagrams: true });
+  expect(beats({ name: "C", diagram: C }, { name: "C" })).toEqual({ chord: MIXED, diagrams: MIXED });
+  // A name no shape is known for could not have one.
+  expect(beats({ name: "C", diagram: C }, { name: "N.C." })).toEqual({ chord: MIXED, diagrams: true });
+  // One for four strings is not drawn on six.
+  expect(beats({ name: "C", diagram: { frets: [3, 0, 0, 0], firstFret: 1 } })).toEqual({ chord: { name: "C" }, diagrams: undefined });
+  expect(beats(undefined, undefined)).toEqual({ chord: undefined, diagrams: undefined });
 });
 
 test("whole bars selected are counted, with every beat in them, those past the end of the bar too", () => {

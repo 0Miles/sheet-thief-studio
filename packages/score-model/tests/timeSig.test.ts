@@ -33,7 +33,9 @@ import {
   readScore,
   type ScoreJSON,
   type Selection,
+  setChord,
   setKeySig,
+  setLyric,
   setRepeat,
   setSection,
   setTempo,
@@ -205,12 +207,14 @@ describe("the notes over a new barline", () => {
     writeBeat(doc, at("0"), WHOLE, { s1: { fret: 5, legato: true, staccato: true } });
     writeBeat(doc, at("0", { bar: 1 }), WHOLE, fret(7));
     changeBeatAt(doc, at("0"), fermataToggle);
+    setChord(doc, at("0"), { name: "Am" });
+    setLyric(doc, at("0"), "la");
     changeBeatsOnSelection(doc, over(at("0"), at("0")), at("0"), hairpinToggle("crescendo"));
     changeBeatsOnSelection(doc, over(at("0"), at("0", { bar: 1 })), at("0"), slurToggle);
     const before = beatsOf(doc, at("0"));
     set(doc, at("0"), "3/4");
     const [first, second, third] = barIdsOf(doc).flatMap((barId) => beatsOf(doc, { ...at("0"), barId }));
-    expect(first).toMatchObject({ fermata: true, hairpin: "crescendo", slur: true, notes: { s1: { fret: 5, staccato: true } } });
+    expect(first).toMatchObject({ fermata: true, chord: { name: "Am" }, lyric: "la", hairpin: "crescendo", slur: true, notes: { s1: { fret: 5, staccato: true } } });
     expect(first!.notes.s1).not.toHaveProperty("legato");
     const goesOn = { value: 4, dots: 0, hairpin: "crescendo", slur: true };
     expect(second).toEqual({ at: "1/2", ...goesOn, notes: { s1: { fret: 5, tie: true } } });

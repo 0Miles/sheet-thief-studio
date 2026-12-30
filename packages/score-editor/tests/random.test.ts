@@ -1,9 +1,9 @@
 // Anything a member may do, in any order: every key of the tables, the buttons without one, clicks,
-// notes put with the mouse, copies and pastes, on every kind of part. Whatever was done, the score
-// reads with every bar as long as it is to be, the cursor and the selection stand on places that
-// are there, those listening were told, and undo goes back through what was done one command at a
-// time. The seeds are fixed: a run that failed fails again.
-import { barLength, cursorAt, docToJson, drawnBeatAt, filledBeats, flagsOf, isPlain, lengthOf, MAX_FRET, newId, placesOf, positionOf, readMarks, readScore, sameTuplet, type ScoreJSON, scoreSchema, settleCursor, settleSelection } from "@studio/score-model";
+// notes put with the mouse, chords and lyrics, copies and pastes, on every kind of part. Whatever
+// was done, the score reads with every bar as long as it is to be, the cursor and the selection
+// stand on places that are there, those listening were told, and undo goes back through what was
+// done one command at a time. The seeds are fixed: a run that failed fails again.
+import { barLength, cursorAt, docToJson, drawnBeatAt, filledBeats, flagsOf, isPlain, lengthOf, LYRIC_FIELDS, MAX_FRET, newId, placesOf, positionOf, readMarks, readScore, sameTuplet, type ScoreJSON, scoreSchema, settleCursor, settleSelection } from "@studio/score-model";
 import { expect, test, vi } from "vitest";
 import type * as Y from "yjs";
 
@@ -29,6 +29,9 @@ const BUTTONS: EditorAction[] = [
   { effect: "setSlapPop", slapPop: "slap" },
   { effect: "setBend", bend: { type: "preBend", semitones: 4 } },
   { effect: "drum", piece: "cowbell", chord: true },
+  { effect: "moveChords", by: 1 },
+  { effect: "moveChords", by: -1 },
+  { effect: "chordDiagrams" },
 ];
 
 /** The keys of a member's kind of part, pressed by the name the bindings give them: `Ctrl+Shift+KeyZ`. */
@@ -125,6 +128,11 @@ function wander(mine: Member, random: () => number, steps: number, did: (what: s
       const { barId, voice, partId, line } = random() < 0.3 ? cursorAt(doc, pick(mine.json().parts).id, session.cursor!.barId) : session.cursor!;
       session.moveTo({ partId, barId, voice, line, at: pick(placesOf(doc, { partId, barId, voice })) }, { extend: random() < 0.4, bar: random() < 0.2 });
       did("click");
+    } else if (chance < 0.94) {
+      const at = session.target!;
+      if (random() < 0.6) session.nameChord(at, pick(["C", "F#m7b5", "Bb/D", "N.C.", ""]));
+      else session.spreadLyrics(at, pick(["la", "la li", "一二三"]), pick(LYRIC_FIELDS));
+      did("words");
     } else if (chance < 0.97) {
       const typing = session.input.mode === "input";
       session.placeNote({ ...session.cursor!, at: pick(["0", "1/8", "1/4", "3/8", "3/4"]) }, random() < 0.3 ? { replace: random() < 0.5 } : {});

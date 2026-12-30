@@ -6,8 +6,11 @@ import {
   type BarJSON,
   beatFieldFits,
   type BeatJSON,
+  type ChordSymbolJSON,
+  chordTuning,
   type Cursor,
   defaultSpelling,
+  diagramFor,
   drawnAccidentalOf,
   drumLineOfKey,
   durationLasting,
@@ -18,6 +21,8 @@ import {
   keySigAt,
   lengthOf,
   lineOfPitch,
+  LYRIC_FIELDS,
+  type LyricField,
   noteFieldFits,
   type NoteJSON,
   noteSchema,
@@ -32,7 +37,9 @@ import {
   splitLength,
   staffAndVoiceOf,
   stringOfNoteKey,
+  takesWords,
   type TupletRatio,
+  usualShape,
   voiceKey,
 } from "@studio/score-model";
 
@@ -52,8 +59,12 @@ export interface SelectedNotes {
   fields: { [Field in keyof NoteJSON]-?: Common<NonNullable<NoteJSON[Field]>> };
 }
 
-/** The marks and texts of a beat the interface shows; of a grace chord, only which kind it is. */
-type BeatMarks = { [Field in "stroke" | "dynamic" | "slap" | "pop" | "text" | "lyric" | "fermata" | "hairpin" | "slur"]: NonNullable<BeatJSON[Field]> } & { grace: GraceType };
+/**
+ * The marks and texts of a beat the interface shows; of a grace chord, only which kind it is. A
+ * chord symbol has the diagram drawn with it, not one for other strings than its part's; `diagrams`,
+ * that it shows one: what `chordDiagrams` goes by, which leaves out a name no shape is known for.
+ */
+type BeatMarks = { [Field in "stroke" | "dynamic" | "slap" | "pop" | "chord" | "text" | LyricField | "fermata" | "hairpin" | "slur"]: NonNullable<BeatJSON[Field]> } & { grace: GraceType; diagrams: true };
 
 export type BeatPlace = Omit<Cursor, "line">;
 
@@ -68,6 +79,8 @@ export interface SelectedBeats {
   count: number;
   /** Where the one beat is, which need not be where the cursor is; undefined for more than one. */
   place: BeatPlace | undefined;
+  /** Where the chord is that a dialog on them is of: the first with a chord symbol, else the first that can have one; undefined on drums. */
+  chordPlace: BeatPlace | undefined;
   value: NoteValue | Mixed;
   dots: 0 | 1 | 2 | Mixed;
   /** Its ratio only: two tuplets of one kind read as one. */
@@ -105,9 +118,9 @@ export interface Chosen {
   selection: Selection | null;
 }
 
-/** A beat drawn, and the kind of its part. */
+/** A beat drawn, and its part. */
 interface Shown {
-  kind: PartKind;
+  part: PartJSON;
   beat: FilledBeat;
   /** Whether a slur can go on from it: a note is at it or before it and another after it, among what is selected of its voice. */
   joined: boolean;
@@ -153,7 +166,7 @@ function ofCursor(score: ScoreJSON, cursor: Cursor, voice: 0 | 1): SelectedSumma
   if (beat === undefined) return { ...about, beats: null, notes: null };
   const keySig = keySigAt(score, bar.id);
   const onLine = Object.entries(beat.notes).filter(([key, note]) => lineOf(part, cursor.voice, key, note, keySig) === cursor.line);
-  return { ...about, beats: beatsOf([{ kind: part.kind, beat, joined: true, line: cursor.voice, place: { partId: part.id, barId: bar.id, voice: cursor.voice, at: beat.at } }]), notes: notesOf(onLine.map(([key, note]) => ({ kind: part.kind, key, note }))) };
+  return { ...about, beats: beatsOf([{ part, beat, joined: true, line: cursor.voice, place: { partId: part.id, barId: bar.id, voice: cursor.voice, at: beat.at } }]), notes: notesOf(onLine.map(([key, note]) => ({ kind: part.kind, key, note }))) };
 }
 
 /** What a selection holds, every voice of its staves; null once what it starts or ends on is gone. */
@@ -178,7 +191,7 @@ function ofSelection(score: ScoreJSON, selection: Selection, voice: 0 | 1): Sele
       const [firstNote = Infinity] = sounding;
       const lastNote = sounding.at(-1) ?? -Infinity;
       return beats.map(({ barId, beat }, index): Shown => ({
-        kind: part.kind,
+        part,
         beat,
         joined: index >= firstNote && index < lastNote,
         line: `${partId} ${staff}:${voiceIndex}`,
@@ -187,7 +200,7 @@ function ofSelection(score: ScoreJSON, selection: Selection, voice: 0 | 1): Sele
     }),
   );
   const kinds = new Set([...parts.values()].map(({ kind }) => kind));
-  const notes = shown.flatMap(({ kind, beat }) => Object.entries(beat.notes).map(([key, note]): ShownNote => ({ kind, key, note })));
+  const notes = shown.flatMap(({ part, beat }) => Object.entries(beat.notes).map(([key, note]): ShownNote => ({ kind: part.kind, key, note })));
   return {
     kind: kinds.size === 1 ? [...kinds][0]! : null,
     partId: partIds.size === 1 ? [...partIds][0]! : null,
@@ -232,10 +245,13 @@ function beatsOf(shown: readonly Shown[]): SelectedBeats | null {
   const starts = [...new Map([...(sounding.length > 0 ? sounding : marked)].reverse().map((each) => [each.line, each])).values()];
   /** What the beats a mark can be on have of it. */
   const over = <Field extends keyof BeatMarks & keyof BeatJSON>(field: Field, beats: readonly Shown[] = marked) =>
-    commonOf(beats.filter(({ kind }) => beatFieldFits(field, kind)).map(({ beat }) => beat[field])) as Common<NonNullable<BeatJSON[Field]>>;
+    commonOf(beats.filter(({ part }) => offered(field, part.kind)).map(({ beat }) => beat[field])) as Common<NonNullable<BeatJSON[Field]>>;
+  const worded = shown.filter(({ part }) => takesWords(part.kind));
+  const chords = marked.filter(({ part }) => takesWords(part.kind)).map(({ part, beat }) => ({ part, chord: beat.chord && drawnChord(beat.chord, part) }));
   return {
     count: shown.length,
     place: shown.length === 1 ? first.place : undefined,
+    chordPlace: (worded.find(({ beat }) => beat.chord !== undefined) ?? worded[0])?.place,
     value: commonOf(shown.map(({ beat }) => beat.value)) ?? first.beat.value,
     // As the dots' own command goes: it takes them off when all the beats written have them.
     dots: commonOf(marked.map(({ beat }) => beat.dots)) ?? first.beat.dots,
@@ -246,14 +262,29 @@ function beatsOf(shown: readonly Shown[]): SelectedBeats | null {
       dynamic: over("dynamic", starts),
       slap: over("slap"),
       pop: over("pop"),
+      chord: commonOf(chords.map(({ chord }) => chord)),
+      diagrams: commonOf(chords.flatMap(({ part, chord }) => (chord === undefined || (chord.diagram ?? usualShape(chord.name, chordTuning(part))) === undefined ? [] : [chord.diagram && (true as const)]))),
       text: over("text"),
       lyric: over("lyric"),
+      lyric2: over("lyric2"),
+      lyric3: over("lyric3"),
+      lyric4: over("lyric4"),
       fermata: over("fermata"),
       hairpin: over("hairpin", shown),
       slur: over("slur", joined.length > 0 ? joined : shown),
       grace: commonOf(sounding.map(({ beat }) => beat.grace?.type)),
     },
   };
+}
+
+/** The lyrics, which any part may hold, drums of a file among them, though they are offered none (`takesWords`). */
+const LYRICS: ReadonlySet<string> = new Set(LYRIC_FIELDS);
+const offered = (field: string, kind: PartKind): boolean => (LYRICS.has(field) ? takesWords(kind) : beatFieldFits(field, kind));
+
+/** A chord symbol as its part shows it (`diagramFor`). */
+function drawnChord(chord: ChordSymbolJSON, part: PartJSON): ChordSymbolJSON {
+  const diagram = diagramFor(chord, part);
+  return { name: chord.name, ...(diagram && { diagram }) };
 }
 
 function notesOf(shown: readonly ShownNote[]): SelectedNotes | null {
@@ -268,11 +299,11 @@ function commonOf<T>(values: readonly T[]): T | undefined | Mixed {
   return values.every((value) => same(value, first)) ? first : MIXED;
 }
 
-/** Whether two values of a field are the same: plain ones, or a tuplet or a bend, whose own fields are. */
+/** Whether two values of a field are the same: plain ones, or a tuplet, a bend or a chord symbol, all of whose own values are. */
 function same(a: unknown, b: unknown): boolean {
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return a === b;
   const fields = Object.entries(a);
-  return fields.length === Object.keys(b).length && fields.every(([field, value]) => (b as Record<string, unknown>)[field] === value);
+  return fields.length === Object.keys(b).length && fields.every(([field, value]) => same(value, (b as Record<string, unknown>)[field]));
 }
 
 /** The pitch a pitched note's key names: "n61" is 61. */

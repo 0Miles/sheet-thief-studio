@@ -58,7 +58,7 @@ function band(): ScoreJSON {
         program: 0,
         staves: [{ clef: "treble" }, { clef: "bass" }],
         content: {
-          b1: { "0:0": [{ at: "0", value: 4, dots: 0, tuplet: { actual: 3, normal: 2, start: "0", end: "1/2" }, notes: { n61: { spell: "Db", tie: true, marcato: true } }, lyric: "", text: "Dm7", hairpin: "crescendo", grace: { type: "acciaccatura", notes: { n59: { spell: "B" } } } }], "1:0": [] },
+          b1: { "0:0": [{ at: "0", value: 4, dots: 0, tuplet: { actual: 3, normal: 2, start: "0", end: "1/2" }, notes: { n61: { spell: "Db", tie: true, marcato: true } }, lyric: "", lyric3: "la-", text: "Solo", chord: { name: "Dm7", diagram: { frets: [1, 1, 2, 0, -1, -1], firstFret: 1, barres: [1] } }, hairpin: "crescendo", grace: { type: "acciaccatura", notes: { n59: { spell: "B" } } } }], "1:0": [] },
           b2: { "0:0": [], "1:0": [], "1:1": [{ at: "0", value: 1, dots: 0, notes: { n0: {} }, dynamic: "ff" }] },
         },
       },
@@ -71,6 +71,7 @@ const guitar = (json: ScoreJSON) => json.parts[0] as Extract<Part, { kind: "fret
 const drums = (json: ScoreJSON) => json.parts[1] as Extract<Part, { kind: "percussion" }>;
 const keys = (json: ScoreJSON) => json.parts[2] as Extract<Part, { kind: "pitched" }>;
 const beatOf = (part: Part, bar = "b1", voice = "0:0") => part.content[bar]![voice]![0]!;
+const diagramOf = (json: ScoreJSON) => beatOf(keys(json)).chord!.diagram!;
 /** Make a part of each kind so that the score holds more of them. */
 const copies = (part: Part, count: number, prefix: string) => Array.from({ length: count }, (_, index) => ({ ...part, id: `${prefix}${index}`, content: {} }));
 
@@ -155,8 +156,20 @@ const broken: [string, (json: ScoreJSON) => void][] = [
   ["a tuplet from no position on", (json) => void (beatOf(guitar(json)).tuplet = { actual: 3, normal: 2, start: "-1/4", end: "1/4" })],
   ["slap and pop on the same beat", (json) => void (beatOf(guitar(json)).pop = true)],
   ["a stroke on a drum beat", (json) => void (beatOf(drums(json)).stroke = "up")],
-  ["a lyric on a guitar beat", (json) => void (beatOf(guitar(json)).lyric = "la")],
   ["a lyric of 33 characters", (json) => void (beatOf(keys(json)).lyric = "a".repeat(33))],
+  ["a lyric of 33 characters in the fourth verse", (json) => void (beatOf(guitar(json)).lyric4 = "a".repeat(33))],
+  ["a chord symbol with no name", (json) => void (beatOf(keys(json)).chord!.name = "")],
+  ["a chord name of 33 characters", (json) => void (beatOf(keys(json)).chord!.name = "a".repeat(33))],
+  ["a chord diagram of three strings", (json) => void (diagramOf(json).frets = [1, 1, 2])],
+  ["a chord diagram of eight strings", (json) => void (diagramOf(json).frets = [1, 1, 1, 1, 1, 1, 1, 1])],
+  ["a chord diagram with no string played", (json) => void (beatOf(keys(json)).chord!.diagram = { frets: [-1, -1, -1, -1], firstFret: 1 })],
+  ["a chord diagram with a fret of -2", (json) => void (diagramOf(json).frets[0] = -2)],
+  ["a chord diagram with a fret past the five it shows", (json) => void (diagramOf(json).frets[3] = 6)],
+  ["a chord diagram with a fret before the first it shows", (json) => void (diagramOf(json).firstFret = 2)],
+  ["a chord diagram from fret 0 on", (json) => void (diagramOf(json).firstFret = 0)],
+  ["a barre one string is on", (json) => void (diagramOf(json).barres = [2])],
+  ["barres out of order", (json) => void (beatOf(keys(json)).chord!.diagram = { frets: [1, 1, 3, 3], firstFret: 1, barres: [3, 1] })],
+  ["the same barre twice", (json) => void (diagramOf(json).barres = [1, 1])],
   ["a beat text of 65 characters", (json) => void (beatOf(keys(json)).text = "a".repeat(65))],
   ["an empty beat text", (json) => void (beatOf(keys(json)).text = "")],
   ["a dynamic of fff", (json) => void (beatOf(keys(json)).dynamic = "fff" as "ff")],
@@ -234,7 +247,14 @@ test("lengths are counted in UTF-16 code units, at the limit included", () => {
   json.artist = "😀".repeat(50);
   json.bars[1]!.section = "😀".repeat(32);
   beatOf(keys(json)).lyric = "a".repeat(32);
+  beatOf(keys(json)).chord!.name = "😀".repeat(16);
   expect(scoreSchema.safeParse(json).success).toBe(true);
+});
+
+test("a chord symbol and lyrics are legal on every kind of part, and a diagram for other strings than its part has", () => {
+  const json = band();
+  for (const part of [guitar(json), drums(json)]) Object.assign(beatOf(part), { chord: { name: "C", diagram: { frets: [0, 1, 0, 2], firstFret: 1 } }, lyric: "la", lyric4: "" });
+  expect(scoreSchema.parse(json)).toEqual(json);
 });
 
 test("fields the schema does not know are left out, not refused", () => {

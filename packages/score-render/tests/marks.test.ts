@@ -30,7 +30,17 @@ function long(count: number, from: number, to: number): ScoreJSON {
   };
 }
 
-function layOut(json: ScoreJSON, { width = 1200, scale = 1, shown = json.parts.map(({ id }) => id) }: { width?: number; scale?: number; shown?: string[] } = {}) {
+/** The pieces of the page as alphaTab paints them, but for its own sign, whose outline is another each time. */
+function paintedBy(renderer: alphaTab.rendering.ScoreRenderer, pages: readonly string[]): string {
+  const pieces: unknown[] = [];
+  const stop = renderer.partialRenderFinished.on((result) => pieces.push(result.renderResult));
+  for (const id of pages) renderer.renderResult(id);
+  stop();
+  return pieces.join("").replace(/<path[^>]*fill="[^"]*"[^>]*>/g, "");
+}
+
+/** `untouched` gets the page as it is painted before any ink is looked for. */
+function layOut(json: ScoreJSON, { width = 1200, scale = 1, shown = json.parts.map(({ id }) => id), untouched }: { width?: number; scale?: number; shown?: string[]; untouched?: (painted: string) => void } = {}) {
   const settings = new alphaTab.Settings();
   settings.core.engine = "svg";
   settings.core.includeNoteBounds = true;
@@ -46,6 +56,7 @@ function layOut(json: ScoreJSON, { width = 1200, scale = 1, shown = json.parts.m
     projection.score,
     shown.map((id) => projection.partIndex.get(id)!),
   );
+  untouched?.(paintedBy(renderer, pages));
   const parts = new Map<string, PartShape>(json.parts.map((part) => [part.id, { kind: part.kind, strings: part.tuning.length }]));
   const laidOut = renderer as unknown as LaidOut;
   const systems = laidOut.layout.systems.map((system) => {
@@ -91,15 +102,17 @@ function clicked(marks: DrawnMarks, of: readonly Mark[], step = 1): Mark[] {
 }
 
 test.each([1, 0.5, 2])("every mark of a score is found where it is drawn, and none that is not there (scale %f)", (scale) => {
-  const { marks } = layOut(EVERY, { scale });
+  const { layout, marks } = layOut(EVERY, { scale });
   const all = marksOf(EVERY);
   expect(all.filter((mark) => marks.boundsOf(mark).length === 0).map(named)).toEqual([]);
   const found = clicked(marks, all);
-  expect(found.filter((mark) => !all.some((each) => sameMark(each, mark))).map(named)).toEqual([]);
+  // The clefs are drawn anew on every system, each found as that of the bar it stands in.
+  const systemStarts = layout.systems.map(({ allStaves }) => `b${allStaves[0]!.barRenderers[0]!.bar.index}`);
+  expect(found.filter((mark) => !all.some((each) => sameMark(each, mark)) && !(mark.kind === "clef" && systemStarts.includes(mark.barId))).map(named)).toEqual([]);
   const missed = all.filter((mark) => !found.some((each) => sameMark(each, mark)));
   expect(missed.map(named)).toEqual([]);
   // Every kind but those of a note that is one of them (a dead one, a ghost note).
-  const kinds: MarkKind[] = ["clef", "section", "tempo", "keySig", "timeSig", "repeatStart", "voltas", "repeatEnd", "tuplet", "grace", "dynamic", "hairpin", "slur", "fermata", "text", "lyric", "stroke", "slap", "pop"];
+  const kinds: MarkKind[] = ["clef", "section", "tempo", "keySig", "timeSig", "repeatStart", "voltas", "repeatEnd", "tuplet", "grace", "dynamic", "hairpin", "slur", "fermata", "chord", "text", "lyric", "lyric2", "lyric3", "lyric4", "stroke", "slap", "pop"];
   const ofNotes: MarkKind[] = ["tie", "staccato", "tenuto", "accent", "marcato", "legato", "slideIn", "slideOut", "bend", "vibrato", "letRing", "palmMute", "harmonic", "tap"];
   expect([...new Set(all.map(({ kind }) => kind))].sort()).toEqual([...kinds, ...ofNotes].sort());
 }, 60_000);
@@ -159,6 +172,7 @@ test("the stem, the flag and the slash of a grace note are the grace note's: the
   }
 });
 
+const OPEN_C = { name: "C", diagram: { frets: [0, 1, 0, 2, 3, -1], firstFret: 1 } };
 const GRACE: Record<PartKind, BeatJSON["notes"]> = { fretted: on(3, {}, 1), percussion: { p38: {} }, pitched: n(72) };
 
 /** A guitar, drums and a voice, two voices each, with marks put on anything at random. */
@@ -200,7 +214,10 @@ function scattered(seed: number, bars = 4): ScoreJSON {
         ...maybe(0.2, { fermata: true }),
         ...maybe(0.1, { text: "a" }),
         ...maybe(0.3, { slur: true }),
-        ...(kind === "pitched" && maybe(0.2, { lyric: pick(["la", ""]) })),
+        ...maybe(0.15, { chord: pick([{ name: "Am" }, OPEN_C]) }),
+        ...maybe(0.2, { lyric: pick(["la", ""]) }),
+        ...maybe(0.1, { lyric2: "li" }),
+        ...maybe(0.1, { lyric4: "lu" }),
         ...(strikes && kind === "fretted" && maybe(0.1, { stroke: pick(["down", "up"] as const) })),
         ...(strikes && kind === "fretted" && maybe(0.2, pick([{ slap: true }, { pop: true }]))),
         ...(strikes && maybe(0.15, { grace: { type: pick(["acciaccatura", "appoggiatura"] as const), notes: GRACE[kind] } })),
@@ -228,6 +245,41 @@ test("wherever marks are written, those the score says it has are those drawn", 
   }
 }, 120_000);
 
+test("a chord symbol is one mark, its name and all of its diagram; each verse is one by itself", () => {
+  const json = structuredClone(EVERY);
+  json.parts[0]!.content.b10 = { "0:0": [beat("0", on(3), { chord: OPEN_C, lyric: "one", lyric2: "two", lyric3: "three", lyric4: "four" }), beat("1/4", on(3), { lyric3: "alone" }), beat("1/2", on(3), { chord: { name: "Am" } })] };
+  const { marks } = layOut(json);
+  const mark = (kind: MarkKind, at = "0"): Mark => ({ kind, partId: "guitar", barId: "b10", voice: "0:0", at });
+  const [chord, ...others] = marks.boundsOf(mark("chord"));
+  expect(others).toEqual([]);
+  // Between the strings and the frets too.
+  expect(clicked(marks, [mark("chord")])).toEqual([mark("chord")]);
+  for (let x = chord!.x + 1; x < chord!.x + chord!.width; x += 3) for (let y = chord!.y + 1; y < chord!.y + chord!.height; y += 3) expect(marks.at(x, y), `${x} ${y}`).toEqual(mark("chord"));
+  // A name alone is as high as a name.
+  expect(chord!.height).toBeGreaterThan(90);
+  expect(marks.boundsOf(mark("chord", "1/2"))[0]!.height).toBeLessThan(20);
+  const verses = (["lyric", "lyric2", "lyric3", "lyric4"] as const).map((kind) => marks.boundsOf(mark(kind))[0]!);
+  for (const [index, verse] of verses.entries()) {
+    expect(marks.at(verse.x + verse.width / 2, verse.y + verse.height / 2)?.kind).toBe(["lyric", "lyric2", "lyric3", "lyric4"][index]);
+    if (index > 0) expect(verse.y).toBeGreaterThan(verses[index - 1]!.y);
+  }
+  // Under the staff, in the row of its verse though the others have nothing there.
+  expect(verses[0]!.y).toBeGreaterThan(chord!.y + chord!.height);
+  expect(marks.boundsOf(mark("lyric3", "1/4"))[0]!.y).toBeCloseTo(verses[2]!.y, 0);
+  expect(marks.boundsOf(mark("lyric", "1/4"))).toEqual([]);
+});
+
+test("the chord symbols of short beats keep out of one another's way, with a diagram and without", () => {
+  const json = structuredClone(EVERY);
+  const places = ["0", "1/8", "1/4", "3/8", "1/2", "5/8", "3/4", "7/8"];
+  for (const chord of [OPEN_C, { name: "F#m7b5/C" }]) {
+    json.parts[0]!.content.b10 = { "0:0": places.map((at) => beat(at, on(3), { value: 8, chord })) };
+    const { marks } = layOut(json);
+    const boxes = places.map((at) => marks.boundsOf({ kind: "chord", partId: "guitar", barId: "b10", voice: "0:0", at })[0]!);
+    boxes.slice(1).forEach(({ x }, index) => expect(x).toBeGreaterThanOrEqual(boxes[index]!.x + boxes[index]!.width));
+  }
+});
+
 test("two brackets drawn one over the other are the first voice's, wherever a point is on them", () => {
   const json = structuredClone(EVERY);
   const three = (string: number): BeatJSON[] => ["0", "1/12", "1/6"].map((at) => beat(at, on(5, {}, string), { value: 8, tuplet: { actual: 3, normal: 2, start: "0", end: "1/4" } }));
@@ -247,19 +299,12 @@ test("only what is drawn is found: not the marks of a part that is not shown, no
 });
 
 test("looking for the marks leaves alphaTab's drawing as it was", () => {
-  const { renderer, pages, marks } = layOut(EVERY);
-  /** The pieces of the page painted anew, as laid out, but for alphaTab's own sign, whose outline is another each time. */
-  const painted = () => {
-    const pieces: unknown[] = [];
-    const stop = renderer.partialRenderFinished.on((result) => pieces.push(result.renderResult));
-    for (const id of pages) renderer.renderResult(id);
-    stop();
-    return pieces.join("").replace(/<path[^>]*fill="[^"]*"[^>]*>/g, "");
-  };
-  const before = painted();
+  let before = "";
+  const { renderer, pages, marks } = layOut(EVERY, { untouched: (painted) => (before = painted) });
   expect(before.length).toBeGreaterThan(10_000);
   for (const mark of marksOf(EVERY)) marks.boundsOf(mark);
-  expect(painted()).toBe(before);
+  // The chord diagrams too, which have a way to be painted of their own (alphaTabModel.ts).
+  expect(paintedBy(renderer, pages)).toBe(before);
 });
 
 /** The outline of alphaTab's own mark as it is painted, on the page: the one path that is staff lines and more. */

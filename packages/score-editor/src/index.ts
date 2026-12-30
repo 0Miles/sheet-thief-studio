@@ -2,6 +2,7 @@
 // view a member gets. No DOM, no renderer and no co-editing transport here: it works on any Y.Doc.
 export * from "./actions";
 export {
+  type ChordEntryEffect,
   FORBIDDEN_KEYS,
   KEY_BINDINGS,
   type KeyBinding,
@@ -11,6 +12,6 @@ export {
   type SessionBinding,
   type TextEntryEffect,
 } from "./bindings";
-export { chordsOf, detectKeyPlatform, formatChord, type Key, keyNameOf, type KeyPlatform, lyricEntryEffectOf, pageEffectOf, textEntryEffectOf } from "./keys";
+export { chordEntryEffectOf, chordsOf, detectKeyPlatform, formatChord, type Key, keyNameOf, type KeyPlatform, lyricEntryEffectOf, pageEffectOf, textEntryEffectOf } from "./keys";
 export * from "./session";
 export * from "./views";

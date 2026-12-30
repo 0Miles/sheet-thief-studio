@@ -88,6 +88,10 @@ test("a mark of a score is called by what puts it there, with its value", () => 
         "推弦後放回",
         "預先推弦",
       ],
+      "chord": [
+        "和弦 C",
+        "和弦 Dm7/G",
+      ],
       "clef": [
         "譜號",
         "高音譜號（低八度）",
@@ -130,6 +134,15 @@ test("a mark of a score is called by what puts it there, with its value", () => 
       ],
       "lyric": [
         "歌詞",
+      ],
+      "lyric2": [
+        "歌詞（第 2 段）",
+      ],
+      "lyric3": [
+        "歌詞（第 3 段）",
+      ],
+      "lyric4": [
+        "歌詞（第 4 段）",
       ],
       "marcato": [
         "加強重音",

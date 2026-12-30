@@ -49,7 +49,7 @@ const every = (): ScoreJSON => docToJson(jsonToDoc({
       program: 27,
       staves: [{ clef: "tab" }],
       content: {
-        b0: { "0:0": beats([on(5, { legato: true }), { dynamic: "f", text: "Am", stroke: "down" }], [on(7, { legato: true })], [on(5, { slideOut: "legato" })], [on(3, { bend: { type: "bend", semitones: 2 }, slideIn: "inBelow" })]) },
+        b0: { "0:0": beats([on(5, { legato: true }), { dynamic: "f", text: "Solo", chord: { name: "Am" }, stroke: "down" }], [on(7, { legato: true })], [on(5, { slideOut: "legato" })], [on(3, { bend: { type: "bend", semitones: 2 }, slideIn: "inBelow" })]) },
         b1: { "0:0": beats([on(5, { letRing: true }), { slap: true }], [{}], [on(4, { letRing: true }), { pop: true }], [on(7, { palmMute: true })]) },
         b2: { "0:0": beats([{ ...on(7), ...on(5, {}, 2) }], [{ ...on(5, { tie: true }, 2), ...on(7, { tie: true }) }, { fermata: true }], [on(4, { vibrato: true })], [on(12, { harmonic: "natural", tap: true })]) },
       },
@@ -64,7 +64,7 @@ const every = (): ScoreJSON => docToJson(jsonToDoc({
       staves: [{ clef: "treble" }],
       content: {
         b0: {
-          "0:0": beats([n(72, { staccato: true, accent: true }), { slur: true, lyric: "Hel-", hairpin: "crescendo" }], [n(74, { tenuto: true }), { slur: true, lyric: "lo", hairpin: "crescendo" }], [n(76, { marcato: true })], [n(77), { grace: { type: "acciaccatura", notes: n(76) } }]),
+          "0:0": beats([n(72, { staccato: true, accent: true }), { slur: true, lyric: "Hel-", lyric2: "Good", lyric3: "Fare", lyric4: "So", hairpin: "crescendo" }], [n(74, { tenuto: true }), { slur: true, lyric: "lo", hairpin: "crescendo" }], [n(76, { marcato: true })], [n(77), { grace: { type: "acciaccatura", notes: n(76) } }]),
           "0:1": beats([n(60), { text: "two" }]),
         },
         b1: {
@@ -96,10 +96,10 @@ const said = ({ partId, barId, voice, at, kind, key }: Mark) => [kind, partId, b
 test("a beat has its marks in one order: what is written on the bar, on the beat, on its notes; one over several beats at the first", () => {
   const marks = readMarks(EVERY);
   const kindsAt = (partId: string, barId: string, at: string, voice = "0:0") => marks.at({ partId, barId, voice, at }).map(({ kind, key }) => (key ? `${kind} ${key}` : kind));
-  expect(kindsAt("guitar", "b0", "0")).toEqual(["clef", "section", "tempo", "timeSig", "repeatStart", "dynamic", "text", "stroke", "legato"]);
+  expect(kindsAt("guitar", "b0", "0")).toEqual(["clef", "section", "tempo", "timeSig", "repeatStart", "dynamic", "chord", "text", "stroke", "legato"]);
   expect(kindsAt("guitar", "b0", "1/4")).toEqual(["legato"]);
   expect(kindsAt("guitar", "b0", "3/4")).toEqual(["slideIn s3", "bend s3"]);
-  expect(kindsAt("singer", "b0", "0")).toEqual(["clef", "section", "tempo", "keySig", "timeSig", "repeatStart", "hairpin", "slur", "lyric", "staccato", "accent"]);
+  expect(kindsAt("singer", "b0", "0")).toEqual(["clef", "section", "tempo", "keySig", "timeSig", "repeatStart", "hairpin", "slur", "lyric", "lyric2", "lyric3", "lyric4", "staccato", "accent"]);
   expect(kindsAt("singer", "b1", "0")).toEqual(["tempo", "voltas", "tuplet"]);
   // The same key again is not drawn, and the bracket is the one from the bar before.
   expect(kindsAt("singer", "b2", "0")).toEqual(["repeatEnd"]);
@@ -125,7 +125,7 @@ test("a mark is found from any beat it is on, and named by the first; one that i
 
 test("each mark is taken away by itself, one command that one undo takes back; the notes stay, and the other marks", () => {
   const all = once(marksOf(EVERY));
-  expect([...new Set(all.map(({ kind }) => kind))]).toHaveLength(33);
+  expect([...new Set(all.map(({ kind }) => kind))]).toHaveLength(37);
   for (const mark of all.filter(({ kind, barId }) => !["clef", "timeSig", "tuplet"].includes(kind) && !(kind === "tempo" && barId === "b0"))) {
     const doc = jsonToDoc(EVERY);
     const undo = undoOf(doc);

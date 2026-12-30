@@ -147,8 +147,9 @@ Y.Doc
 | `stroke?` | `"down" \| "up"` | fretted |
 | `slap?`、`pop?` | `true` | fretted |
 | `dynamic?` | `"pp" \| "p" \| "mp" \| "mf" \| "f" \| "ff"` | 全部 |
-| `text?` | string，1–64 字元；自由文字（例如和弦名稱），系統不解析也不移調 | 全部 |
-| `lyric?` | string，0–32 字元；一拍一個音節，只有一行 | pitched |
+| `text?` | string，1–64 字元；自由文字，系統不解析也不移調 | 全部 |
+| `chord?` | `{ name, diagram? }`：和弦記號（6.1） | 全部；指令不寫在 percussion |
+| `lyric?`、`lyric2?`、`lyric3?`、`lyric4?` | string，0–32 字元；第 1 到第 4 段歌詞，一拍一個音節 | 全部；指令不寫在 percussion |
 | `fermata?` | `true`：延長記號 | 全部 |
 | `hairpin?` | `"crescendo" \| "decrescendo"` | 全部 |
 | `slur?` | `true`：圓滑線從這個拍點連到同一條聲線的下一個拍點 | 全部 |
@@ -169,10 +170,38 @@ Y.Doc
   - 不補超出小節結尾的時間。少於 64 分音符、沒有休止可以表示的零頭（只有同時修改，或別人改過同一組連音之後復原，才會留下）留空。
 - `hairpin`：連續帶同一種的拍點是同一個漸強或漸弱。`slur`：連續帶著的拍點是同一條圓滑線，畫到最後一個帶 `slur` 的拍點的下一個拍點為止；下一個拍點沒有音時不畫過去。
 - `grace` 不佔小節的時間，一個拍點只有一個。它的音符和拍點自己的音符用同一種鍵、同一套規則，讀取時逐個驗證；沒有一個音讀得懂時，整個裝飾和弦略過。
-- `lyric` 的空字串表示延長（melisma）。投影時空字串與沒寫都轉成 `beat.lyrics = null`，不要轉成 `[""]`。
+- `lyric` 到 `lyric4` 的空字串表示延長（melisma），沒寫是那一段在這裡沒有歌詞。
+- **補充**（和弦與歌詞）：四段歌詞是四個欄位（`schema.ts` 的 `LYRIC_FIELDS`），不是一個陣列：兩人同時在同一個拍點打不同的段，兩段都留著。
+- **補充**（和弦與歌詞）：`chord` 與歌詞在 schema 裡不分聲部種類，只有指令分（`takesWords`：fretted 與 pitched）。理由：把欄位限在某幾種，之後要再放寬時，還沒重新整理的舊分頁會略過整個拍點，不只略過那個欄位。
 - 音節結尾帶 `-` 表示字還沒結束；照原樣存、照原樣投影。alphaTab 照原樣畫出 `-`（`LyricsGlyph.paint`，`alphaTab.core.mjs:57310-57315`），沒有跨音符的連字號圖形；它自己讀 GP 歌詞時也保留 `-`（:12522-12597）。
 - `text` 的空字串表示移除，所以存下來的 `text` 至少 1 個字元。
 - `slap` 與 `pop` 同一拍點只能有一個：指令保證；兩者同時出現時，讀取時保留 `slap`、略過 `pop` 並標 `invalidContent`（補充）。
+
+### 6.1 和弦記號
+
+**補充**（和弦與歌詞）。
+
+```ts
+chord?: {
+  name: string;        // 1–32 字元
+  diagram?: {
+    frets: number[];   // 每條弦一個，第 1 弦（最高音）在前，和 tuning 相同；-1 不彈、0 空弦、1–36 格號
+    firstFret: number; // 圖的第一格是第幾格，1–36
+    barres?: number[]; // 一根手指按住好幾條弦的格號，由小到大，最多三個
+  };
+}
+```
+
+- **名稱**照成員打的存，看不懂的（`N.C.`、`Riff A`）也能存。從介面打的先經 `normalChordName`：去掉前後空白；看得懂時根音與低音改成大寫、升降記號改成 `#` 與 `b`（`am7` → `Am7`、`B♭` → `Bb`），根音後面的寫法不變。看不懂的照原樣。
+- **看得懂的名稱**（`chordNames.ts` 的 `parseChordName`）：根音、種類、可以有的低音（`/`）。整個名稱都讀得懂才算，所以 `Coda`、`Bass` 不是和弦。`△`、`ø`、`°`、`−` 等譜上的寫法也懂；`C2` 是 `Cadd9`、`C4` 是 `Csus4`、`alt` 是 `7#5#9`。
+- **指法圖**：
+  - `frets` 有 4 到 7 個，至少一條弦要彈；按住的格都在圖畫得出的 5 格內（`DIAGRAM_FRETS`：`firstFret` 到 `firstFret + 4`）。`barres` 的每一格上至少有兩條弦按著。格號和音符一樣從琴枕（或移調夾）算起，不是從 `firstFret` 算起。
+  - 沒有 `barres` 就不寫這個欄位；指令寫的一律經 `chordShapes.ts` 的 `chordDiagram` 整理。
+  - **弦數不和聲部比對**，驗證與讀取都不管：放置、貼上可能把六弦的圖帶到四弦貝斯。要畫的時候用 `diagramFor(chord, { kind, tuning })`：弦數和 `chordTuning` 相同才有圖，不同時只畫名稱，圖留在文件裡。
+  - `chordTuning`：fretted 是聲部自己的調弦；pitched 沒有弦，用標準調弦的吉他；percussion 沒有。
+- **由名稱找指法**（`chordShapes(name, tuning, limit)`）：4 到 7 弦的任何調弦都從頭找，不查表。最低的音是根音（或 `/` 後面的低音），在最低的那條彈的弦上；調弦不是由低到高時（例如 ukulele）可以在任何一條弦上；和弦的音都在，只有四個音以上的和弦可以少純五度、有 11 或 13 的可以少 9、有 11 的可以少大三度；空弦以外的在 4 格以內，最多用 4 根手指（一個封閉算一根）；兩條彈的弦之間不隔著不彈的弦，緊接在低音上面的那一條除外。
+  - 順序是常用的在前：靠近琴枕、手指少、彈的弦多、有空弦的優先，大家都會的形狀（`MOVABLE`、`AT_THE_NUT`）再往前。5 和弦（`C5`）是低音弦上的三個音優先，高音側不彈的弦不算缺點。標準調弦的結果由 `chordShapes.test.ts` 逐一比對，改權重時看它。
+  - 音比弦多時（例如四弦貝斯上的 `C7(b9,#11)`）沒有結果。
 
 ## 7. 音符鍵
 
@@ -257,7 +286,17 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
   - `natural` → `HarmonicType.Natural`，`harmonicValue` 是音符自己的格號。alphaTab 1.9 的自然泛音發出「那一格的節點」在空弦上的音（`Note.calculateRealValue` 與 `ModelUtils.harmonicValueToPitch`）：12 格高一個八度、7 格高一個八度加五度（19 個半音）、5 格高兩個八度（24 個半音），其他格照它的表；表裡對不到音程的整數格（0、1、2、11、13、18、20、21，以及 25 以上）發出空弦的音。2 格也在其中：表裡靠近它的節點是 2.4（兩格之間，Guitar Pro 匯入時才會用到），而這裡給的是整數格號 2（`sound.test.ts` 實測 0、1、2、11、13、25）。TAB 上把這個值畫成 `<格號>`，所以給的是格號本身；不給（0）時發出空弦的音。沒有節點的格不標 Flag。
   - `pinch` → `HarmonicType.Pinch`、`artificial` → `HarmonicType.Artificial`，`harmonicValue` 都是 12（`HARMONIC_OCTAVE`）：發出比按的音高一個八度的音，和 alphaTab 匯入 Guitar Pro 檔時一樣。`pinch` 不給值時，alphaTab 發出和沒有泛音相同的音。
   - 測試：`packages/score-render/tests/projection.test.ts` 比對型與值；`sound.test.ts` 比對 MIDI 音高（12 格的自然泛音比空弦高 12 個半音，pinch、artificial 和沒有泛音的音不同）。聽起來如何由人工判定（[`testing.md`](testing.md) 第 6 節第 2 項，#41）。
-- 拍點層級的投影對照：`stroke` → `Beat.brushType`（`down` → `BrushDown`、`up` → `BrushUp`）；`slap`、`pop` → `Beat.slap`、`Beat.pop`；`dynamic` → `Beat.dynamics`；`text` → `Beat.text`；`lyric` → `Beat.lyrics`；`hairpin` → `Beat.crescendo`；`slur` → `Beat.isLegatoOrigin`；`grace` → 前面多一個 alphaTab 的裝飾音拍點（`acciaccatura` → `GraceType.BeforeBeat`、`appoggiatura` → `GraceType.OnBeat`）；`fermata` → `Beat.fermata`。
+- 拍點層級的投影對照：`stroke` → `Beat.brushType`（`down` → `BrushDown`、`up` → `BrushUp`）；`slap`、`pop` → `Beat.slap`、`Beat.pop`；`dynamic` → `Beat.dynamics`；`text` → `Beat.text`；`chord` → `Beat.chordId` 與 `Staff.chords`；`lyric` 到 `lyric4` → `Beat.lyrics`（一段一個）；`hairpin` → `Beat.crescendo`；`slur` → `Beat.isLegatoOrigin`；`grace` → 前面多一個 alphaTab 的裝飾音拍點（`acciaccatura` → `GraceType.BeforeBeat`、`appoggiatura` → `GraceType.OnBeat`）；`fermata` → `Beat.fermata`。
+  - **補充**（和弦與歌詞）：和弦的指法圖經 `diagramFor`（6.1），弦數不合時只有名稱；圖畫在拍點上方，不列在譜的最前面（`projectScore` 設 `globalDisplayChordDiagramsOnTop = false`、`globalDisplayChordDiagramsInScore = true`）。`lyric` 到 `lyric4` 是第 1 到第 4 行，中間沒有字的段留空，保住每一段的行；每一段都沒有字時不設 `Beat.lyrics`。鼓上已有的和弦與歌詞（匯入或舊資料）也照畫，和弦只有名稱：文件裡有的記號在譜上都看得到、選得到。
+  - **補充**（和弦與歌詞）：alphaTab 1.9 的畫法改了幾處，都在 `alphaTabModel.ts`（頁面、worker、縮圖與匯出載入同一份）：
+    - 有圖的和弦畫圖，沒有的只畫名稱、只佔名稱的高度；alphaTab 是整份譜一種畫法。
+    - 圖由 `withDiagram` 畫，尺寸照 alphaTab 的。弦上方只有 `×` 與 `○`：alphaTab 在那裡寫的格數是從圖的第一格算起，讀起來像手指編號。
+    - 封閉的橫線從按在那一格的第一條弦畫到最後一條；中間有弦按得比較低或是空弦時在那裡斷開，不彈的弦與按得比較高的弦不斷開；只剩一條弦的一段不畫。例如 `x32333` 在第 3 格的封閉只畫在最高的三條弦上。
+    - 和弦依自己的寬度把拍點隔開，和歌詞一樣；一個小節比整行還寬時（例如手機），alphaTab 會把它壓進一行，這時那個小節的圖一起縮小（`sizeIn`）：小到每個都不相疊為止，最小是一半；名稱與預留的高度不變，太長的名稱仍會重疊。
+    - 和弦名稱是直立的粗體（13 px），和斜體的拍點文字分開。
+    - TAB 譜的歌詞畫在譜下方，和其他譜表一樣；alphaTab 原本畫在上方。
+    - 歌詞每一段的行高固定，同一段在每個拍點都在同一條線上；alphaTab 照那個拍點自己的字高排，中文與英文混用時會高低不齊。
+    - 測試：`packages/score-render/tests/chords.test.ts`、`marks.test.ts`。
   - 每個拍點與補上的休止都站在自己的位置發聲（`projection.ts` 的 `settleTimes`）：alphaTab 自己把拍點一個接一個排，七連音會少幾個 tick。重疊的拍點在 alphaTab 裡是一個接一個，後面的拍點以 `overrideDisplayDuration` 對齊其他譜表。
   - `fermata` 停住整個樂團，和 alphaTab 一樣（它記在 `MasterBar` 上）：畫在每個在那個位置有第一聲線拍點的譜表。
   - `slur` 只在下一個拍點有音時投影；跨小節線、跨過弱起小節補上的休止時照畫。
@@ -282,7 +321,8 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 - 全部：一個拍點前一個以上的裝飾和弦、每個譜表的第 3、4 聲線、巢狀連音。
 - fretted：搖桿、tremolo picking、trill、自由推弦曲線、指法。
 - percussion：roll、choke（flam 可以用一個裝飾和弦寫）。
-- pitched：踏板、ottava、跨譜表連桿、和弦指法圖、斜線節奏譜。
+- pitched：踏板、ottava、跨譜表連桿、斜線節奏譜。
+- 和弦指法圖（補充，和弦與歌詞）：手指編號。
 
 ### 8.1 Pitched 的拼寫
 
@@ -294,7 +334,7 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 
 ## 9. `schemaVersion` 與加法規則
 
-- 目前是 `schemaVersion: 2`（`schema.ts` 的 `SCHEMA_VERSION`）：拍點以位置為鍵（ADR 0007，使用者在 2026-12-27 核准）。正式啟用之前沒有任何樂譜要保留，所以沒有更早的版本要遷移；啟用之前 schema 2 的形狀還可以改，不另外升版。
+- 目前是 `schemaVersion: 2`（`schema.ts` 的 `SCHEMA_VERSION`）：拍點以位置為鍵（ADR 0007，使用者在 2026-12-27 核准）。正式啟用之前沒有任何樂譜要保留，所以沒有更早的版本要遷移；啟用之前 schema 2 的形狀還可以改，不另外升版。**補充**（和弦與歌詞）：`lyric` 從只有 pitched 放寬到全部的聲部就是這樣改的。
 - 新增 optional 欄位屬於加法改動，**不升** `schemaVersion`。條件：同一個 PR 也改本檔、ADR 0002 的增補（形狀有變時）與 zod schema。
 - 讀到不認得的欄位：忽略，不標 Flag，並原樣保留。改寫音符的指令以儲存的原值為底（`{ ...原值, 修改 }`），不以 zod 解析後的值為底；否則部署新版之後還開著的舊分頁，會把新欄位刪掉。
   - **補充**（#103）：「原值」指它自己的欄位，和第 11 節的 `parsePlain` 一樣不算名為 `__proto__` 的欄位。做法是 score-model 的 `ownFields`：指令先把原值複製成只有這些欄位的新物件，再從它判斷（例如「已經是 ghost 了嗎」）、以它為底寫入。理由：寫入者手上 `__proto__` 是普通的鍵，其他成員解碼後它是 prototype，直接讀原值時兩邊的判斷不同（接收者以為已經是 ghost 而不寫入），寫入者還會把 `__proto__` 寫回去。複製是有界的遞迴，每一層都去掉 `__proto__`，所以 `__proto__` 欄位改寫後消失，不論誰寫，存下的值都相同。**更正**（#102）：原本只複製到 `PLAIN_DEPTH`（2）層、再往下原樣保留；現在複製到底，因為值的深度有上限（第 13 節），複製最多走 `MAX_VALUE_DEPTH` 層，巢狀再深也不會丟例外。會讓音符超過上限的欄位（不論認不認得）改寫時丟掉，所以指令寫出的音符一律在上限內。不認得的欄位照樣保留：`__proto__` 本來就不算欄位（#78），丟掉它不違反上面的「原樣保留」。原值不是物件（數字、字串、陣列、Y 型別）時沒有欄位可保留，`setFret` 寫成 `{ fret }`。
@@ -333,6 +373,7 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 - 聲線鍵超出範圍：該聲線略過，並標記。
 - 聲線的值不是 `Y.Map`（schema 2 文件裡的 `Y.Array` 也是）：該聲線略過，並標記 `voice`；伺服器之後把 `Y.Array` 換成 `Y.Map`（1.1）。
 - 拍點讀不懂，或它的鍵不是位置：略過該拍點（其他拍點照常讀），並標記 `beat`，Flag 的 `at` 是那個鍵。音符讀不懂：略過該音符，並標記。裝飾和弦的音符讀不懂：略過那個音，並標記 `beat.grace`；一個都讀不懂時整個裝飾和弦略過。
+- **補充**（和弦與歌詞）：和弦記號讀不懂時拍點照常讀，並標記 `beat.chord`：只有指法圖讀不懂時留下名稱，名稱讀不懂時整個和弦記號略過。歌詞和 `text` 一樣，讀不懂時整個拍點略過。
 - 連音的 `tuplet` 形狀對、但不成一組時，不略過也不標記：`start` 或 `end` 不是不需要連音就到得了的位置、拍點在這段時間之外、`end` 不在 `start` 之後，或這段時間裡有別的拍點（兩人同時寫，或其中一人復原時才會這樣）。這時只把記著相同 `tuplet` 的相鄰拍點自己的時間當成一組（`TupletGroup.whole` 是 false），不替它補休止到 `end`；時值仍照比例算。
 - `out`、`restores`、`divisions` 裡讀不懂的一格（1.2）：當成沒有，不標記。
 - 不認得的欄位：忽略，不標記（第 9 節）。
@@ -340,7 +381,7 @@ id 對照 `packages/score-model/src/drums.ts` 的 `DRUM_PIECES`；譜表位置�
 - **補充**（#102，取代 #78 原本「更深的值落在不認得的欄位下照樣忽略」的寫法）：巢狀超過 `MAX_VALUE_DEPTH`（64 層，第 13 節）的值讀不懂，不論深度落在認得或不認得的欄位下，照上面各條標記（音符、拍點、`timeSig` 等）。`parsePlain` 的複製每一層都去掉 `__proto__`，最多走 65 層，所以巢狀再深（實測 20000 層）也不丟例外。拍點的欄位（`readBeatFields`、`durationOf`）各自是一個值，各自算深度（`parsePlainFields`：收集欄位那一層不算）；任一欄位超過上限，整個拍點讀不懂。上限內的不認得欄位照樣忽略、不標記、原樣保留。理由：lib0 的 `readAny` 解碼時每一層遞迴一次，幾千層的值寫入者讀得到，其他成員的 `Y.applyUpdate` 卻丟 `RangeError`，而且門檻隨瀏覽器的 stack 大小而不同；上限讓所有成員對「讀得懂」的判斷一致，伺服器也不放行、不送出這樣的值（[`collab.md`](collab.md) 第 2、9 節）。
 - **補充**（#78）：`ScoreJSON` 與 phrase fragment 裡的 record（聲部的 `content`、小節的聲線、拍點的 `notes`、fragment 的 `voices`）帶有自有的 `__proto__` 鍵時，驗證不通過（匯入與儲存樂句會被拒絕）；zod 的 `z.record` 本來會不經驗證就把這個鍵丟掉。
 - `meta`（補充）：`schemaVersion` 讀不懂當成目前的版本，`title` 讀不懂當成空字串，`artist` 讀不懂當成沒寫，讀不懂時各自標記。沒寫的欄位不標記：`schemaVersion` 沒寫當成目前的版本、`title` 沒寫當成空字串（還沒建立樂譜的空文件就是這樣）。
-- 讀取的結果另外附上 `invalidContent` 的清單（`readScore`）；`docToJson` 只回傳 `ScoreJSON`。Flag 的 `what` 是讀不懂的那一層：`meta.<欄位>`、`bar`、`bar.order`、`bar.<欄位>`、`part`、`part.order`、`part.<欄位>`、`content`、`voice`、`beat`、`beat.pop`、`beat.grace`、`note`（補充）。
+- 讀取的結果另外附上 `invalidContent` 的清單（`readScore`）；`docToJson` 只回傳 `ScoreJSON`。Flag 的 `what` 是讀不懂的那一層：`meta.<欄位>`、`bar`、`bar.order`、`bar.<欄位>`、`part`、`part.order`、`part.<欄位>`、`content`、`voice`、`beat`、`beat.pop`、`beat.chord`、`beat.grace`、`note`（補充）。
 - 驗證結果用 `WeakMap` 快取，鍵是拍點的 `Y.Map`；某個小節有變動時，作廢那個小節的快取，只有變動的小節重新驗證。**補充**：作廢在交易結束、任何 observer 被呼叫之前做（Yjs 的 `beforeObserverCalls`，依 `transaction.changed`），所以在 observer 裡讀取也看得到這次的修改；交易進行中讀取時不用快取。
 - 伺服器端的讀取（建立版本、鏡射標題）用同一個函式。
 - 實測（Node 24、i9 桌機）：不快取時，4,000 個拍點逐一 `safeParse` 中位數 6.5 ms、p95 7.2 ms、第一次 20 ms，是 `docToJson` 本身 1.8 ms 的 3.6 倍。
@@ -397,7 +438,11 @@ interface BeatJSON {
   pop?: true;
   dynamic?: "pp" | "p" | "mp" | "mf" | "f" | "ff";
   text?: string;
-  lyric?: string;
+  chord?: { name: string; diagram?: { frets: number[]; firstFret: number; barres?: number[] } }; // 6.1
+  lyric?: string; // 第 1 段
+  lyric2?: string;
+  lyric3?: string;
+  lyric4?: string;
   fermata?: true;
   hairpin?: "crescendo" | "decrescendo";
   slur?: true;
@@ -418,7 +463,9 @@ interface BeatJSON {
 |---|---|
 | `title`、`artist` | 各 100 字元 |
 | 拍點的 `text` | 64 字元 |
-| 歌詞音節 `lyric` | 32 字元 |
+| 歌詞音節 `lyric` 到 `lyric4` | 各 32 字元 |
+| 和弦名稱（補充，和弦與歌詞） | 32 字元 |
+| 指法圖（補充，和弦與歌詞） | 5 格、4 到 7 條弦、最多三個封閉 |
 | `section`（補充） | 64 字元 |
 | 聲部的 `name`（補充） | 64 字元 |
 | 聲部 | 總共 16 個，其中非鼓聲部最多 15 個 |
@@ -426,7 +473,7 @@ interface BeatJSON {
 | 匯入的 `ScoreJSON` | 5 MB（UTF-8 序列化後；`importedScoreSchema`） |
 | 單一樂句的 JSON | 1 MB |
 | WebSocket 單則訊息 | 8 MB |
-| 文件裡 JSON 值的巢狀深度（補充，#102） | 64 層（`MAX_VALUE_DEPTH`）：每一個陣列或物件算一層，數字、字串、bytes 不算一層，`{"a":[1]}` 是兩層。合法的值最多兩層（帶 `bend` 的音符），其餘留給日後的加法欄位 |
+| 文件裡 JSON 值的巢狀深度（補充，#102） | 64 層（`MAX_VALUE_DEPTH`）：每一個陣列或物件算一層，數字、字串、bytes 不算一層，`{"a":[1]}` 是兩層。合法的值最多四層（裝飾和弦裡帶 `bend` 的音符），其餘留給日後的加法欄位 |
 
 - **補充**（#102，使用者裁定：寫入端限制深度）：深度上限由 score-model `depth.ts` 定義，所有入口一起守：讀取（`parsePlain`，第 11 節）讀不懂超過上限的值；指令不寫出超過上限的值（[`commands.md`](commands.md) 第 1 節）；伺服器不放行含有這種值的更新，載入時把儲存的狀態裡這種值拿掉（[`collab.md`](collab.md) 第 2、9 節）。zod 驗證過的入口（`jsonToDoc` 的匯入與還原、phrase fragment、awareness）只留下 schema 認得的欄位，深度本來就在上限內，不另外檢查。名為 `__proto__` 的欄位不算深度，在每一個檢查都一樣（`parsePlain`、`ownFields`、`writableCopy` 複製時去掉它；伺服器檢查更新的 `updateWithinDepth` 也不算它），也不會被寫出（第 11 節 #78）：其他成員與伺服器解碼後它是 prototype，不是欄位，重新編碼時也不會帶出去。
 - **補充**（#102）：值裡面的 shared type（`Y.Map` 等）不是值。`writableCopy`（指令寫入呼叫端給的值）遇到它就不寫入；`ownFields`（改寫儲存的音符）丟掉含有它的欄位；`parsePlain` 把它讀成沒有 schema 讀得懂的東西（在認得的欄位上就是讀不懂）。bytes（`Uint8Array` 等 ArrayBuffer view）是純值、不算一層，也不是「欄位物件」：`ownFields` 對它回傳沒有欄位，和數字、字串、陣列一樣。

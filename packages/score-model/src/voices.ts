@@ -31,6 +31,7 @@ import {
   stringOfNoteKey,
   type TimeSignature,
   timeSigSchema,
+  tuningOf,
   type VoiceAddress,
   voiceKey,
   voiceKeys,
@@ -57,6 +58,8 @@ export function isDrawnPart(part: YPart | undefined): part is YPart {
 /** How the beats and notes of a part are read: by its kind and its strings. */
 export interface PartReader {
   kind: PartKind;
+  /** As reading reads it (`tuningOf`): one entry a string. */
+  tuning: readonly number[];
   strings: number;
   /** The note a value stored at `key` reads as (`readNote`); none for nothing stored. */
   note(key: string, stored: unknown): NoteJSON | undefined;
@@ -66,8 +69,9 @@ export interface PartReader {
 function readerOf(part: YPart | undefined): PartReader | undefined {
   const kind = partKindOf(part);
   if (!isDrawnPart(part) || kind === undefined) return undefined;
-  const strings = stringCountOf(part);
-  return { kind, strings, note: (key, stored) => (stored === undefined ? undefined : readNote(kind, strings, key, stored)) };
+  const tuning = tuningOf(part);
+  const strings = tuning.length;
+  return { kind, tuning, strings, note: (key, stored) => (stored === undefined ? undefined : readNote(kind, strings, key, stored)) };
 }
 
 /** A voice of a part in a bar, and what its beats are read and measured by. */

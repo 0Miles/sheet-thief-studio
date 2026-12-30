@@ -224,7 +224,7 @@ test("the letters and the accidentals are not repeated when held, the arrows are
   press("↑", { repeat: true });
   press("↑", { repeat: true });
   expect(shown()).toBe("D5/4 _/4 _/2 | ");
-  for (const [parts, keys] of [[["fretted"], ["C", "Shift+C", "Alt+3", "+", "-", "=", "J", "Shift+Enter"]], [["percussion"], ["Alt+3", "+", "-", "=", "J", "Ctrl+↑", "Shift+Enter"]]] as const) {
+  for (const [parts, keys] of [[["fretted"], ["C", "Shift+C", "Alt+3", "+", "-", "=", "J"]], [["percussion"], ["Alt+3", "+", "-", "=", "J", "Ctrl+↑", "K", "Shift+Enter"]]] as const) {
     const other = member({ parts: [...parts] });
     for (const key of keys) expect(other.press(key), `${key} on ${parts[0]}`).toBe(false);
   }

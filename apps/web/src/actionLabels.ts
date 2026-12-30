@@ -40,6 +40,8 @@ export function actionName(action: EditorAction): string {
       return text.hairpins[action.hairpin];
     case "grace":
       return text.graces[action.grace];
+    case "moveChords":
+      return action.by === 1 ? text.chordsUp : text.chordsDown;
     case "setSlideOut":
       return action.slide === null ? text.clear.setSlideOut : text.slideOuts[action.slide];
     case "setSlideIn":
@@ -104,8 +106,13 @@ export function markName(score: ScoreJSON, { kind, partId, barId, voice, at, key
       return by(ofNote(kind), ({ type }) => text.bends[type], text.plain.bend);
     case "harmonic":
       return by(ofNote(kind), (harmonic) => text.harmonics[harmonic], text.plain.harmonic);
+    case "chord":
+      return by(beat?.chord, ({ name }) => text.chord(name), text.plain.chord);
     case "lyric":
-      return text.plain.lyrics;
+    case "lyric2":
+    case "lyric3":
+    case "lyric4":
+      return strings.score.lyrics(kind);
     case "slap":
     case "pop":
       return text.slapPops[kind];
